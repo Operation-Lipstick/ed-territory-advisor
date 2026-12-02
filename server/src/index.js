@@ -315,14 +315,16 @@ async function postRows(request, env, me, table) {
   const body = await readBody(request);
   const rows = Array.isArray(body.rows) ? body.rows.slice(0, MAX_BATCH) : [];
   // Daily row allowance per member, so one member cannot use up the free plan.
-  const day = now().slice(0, 10);
-  const used = me.rows_day === day ? (me.rows_today || 0) : 0;
-  if (used + rows.length > MAX_ROWS_PER_DAY) {
-    throw new HttpError(429, "Daily sync allowance used up for this commander. The rest is sent tomorrow.");
-  }
+  // Check and count in one statement, so parallel requests cannot slip past the cap.
   if (rows.length) {
-    await env.DB.prepare("UPDATE members SET rows_day = ?, rows_today = ? WHERE id = ?")
-      .bind(day, used + rows.length, me.id).run();
+    const day = now().slice(0, 10);
+    const res = await env.DB.prepare(
+      "UPDATE members SET rows_today = (CASE WHEN rows_day = ?1 THEN rows_today ELSE 0 END) + ?2, rows_day = ?1 " +
+      "WHERE id = ?3 AND (CASE WHEN rows_day = ?1 THEN rows_today ELSE 0 END) + ?2 <= ?4")
+      .bind(day, rows.length, me.id, MAX_ROWS_PER_DAY).run();
+    if (!res.meta?.changes) {
+      throw new HttpError(429, "Daily sync allowance used up for this commander. The rest is sent tomorrow.");
+    }
   }
   const stmts = [];
   for (const raw of rows) {
