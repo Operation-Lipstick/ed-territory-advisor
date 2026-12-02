@@ -17,6 +17,8 @@ python ~/.claude/skills/elite-territory/scripts/ed_territory.py region CENTER --
 python ~/.claude/skills/elite-territory/scripts/ed_territory.py campaign --our-faction X --target-faction Y --our-power P --goal "..."
 python ~/.claude/skills/elite-territory/scripts/ed_territory.py log SYSTEM FACTION "6 missions"
 python ~/.claude/skills/elite-territory/scripts/ed_territory.py playbook [TOPIC]
+python ~/.claude/skills/elite-territory/scripts/ed_territory.py targets [list|add|remove|clear|next] [SYSTEM]
+python ~/.claude/skills/elite-territory/scripts/ed_territory.py goal [missions|trade|data|organic|bounties COUNT] [--faction F]
 ```
 
 Start every session with `campaign` (no flags prints the saved campaign) and `brief` for the current system.
@@ -42,4 +44,6 @@ The in-game assistant uses the same logic through the plugin in `covas-plugin/ED
 - Install: copy the `EDTerritory` folder to `%APPDATA%\com.covas-next.ui\plugins\` and restart COVAS:NEXT.
 - Paste `covas-plugin/character-prompt.txt` into the Character settings.
 - EDCoPilot: in COVAS:NEXT go to Plugin Settings > EDCoPilot, turn on Enable EDCoPilot Integration. To have EDCoPilot speak the replies, pick EDCoPilot as TTS provider under Advanced Settings > TTS Settings.
-- Plugin actions: territory_system_brief, territory_region_scan, territory_set_campaign, territory_get_campaign, territory_log_op, territory_playbook.
+- Plugin actions: territory_system_brief, territory_region_scan, territory_set_campaign, territory_get_campaign, territory_log_op, territory_playbook, territory_targets, territory_next_target (chains to COVAS:NEXT's plotToTarget), territory_station_advice, territory_mission_review, territory_track_goal, territory_goal_status.
+- In game, missions, trade, data and bounty handins are logged automatically and count toward the tracked goal. Goals set here are picked up in game since the campaign file is shared.
+- Scope: one in-game action per request through COVAS:NEXT's own controls. Do not build or suggest loops that repeat gameplay unattended; that is botting under the Frontier terms.

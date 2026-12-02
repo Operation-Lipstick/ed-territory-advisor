@@ -5,6 +5,8 @@
   python ed_territory.py campaign [--our-faction X] [--target-faction Y] [--our-power P] [--target-power Q] [--goal G] [--home H]
   python ed_territory.py log SYSTEM FACTION ACTIVITY [--note N]
   python ed_territory.py playbook [TOPIC]
+  python ed_territory.py targets [list|add|remove|clear|next] [SYSTEM]
+  python ed_territory.py goal [ACTIVITY COUNT] [--faction F] [--system S]
 
 Campaign data is stored where COVAS:NEXT keeps it if the plugin is installed,
 so Claude and the in-game assistant share one campaign.
@@ -58,6 +60,16 @@ def main() -> None:
     pb = sub.add_parser("playbook")
     pb.add_argument("topic", nargs="?", default="")
 
+    t = sub.add_parser("targets")
+    t.add_argument("action", nargs="?", default="list", choices=["list", "add", "remove", "clear", "next"])
+    t.add_argument("system", nargs="?", default="")
+
+    g = sub.add_parser("goal")
+    g.add_argument("activity", nargs="?", default="")
+    g.add_argument("count", nargs="?", type=int, default=0)
+    g.add_argument("--faction", default="")
+    g.add_argument("--system", default="")
+
     a = p.parse_args()
     data_dir = os.environ.get("ED_TERRITORY_DATA") or shared_data_dir()
 
@@ -87,6 +99,17 @@ def main() -> None:
         print("logged")
     elif a.cmd == "playbook":
         print(core.playbook(a.topic or None))
+    elif a.cmd == "targets":
+        if a.action == "next":
+            loc = core.last_location() or {}
+            print(core.next_target(loc.get("StarSystem"), data_dir) or "No target systems saved.")
+        else:
+            print(core.targets(a.action, a.system, data_dir))
+    elif a.cmd == "goal":
+        if a.activity and a.count:
+            print(core.set_goal(a.activity, a.count, a.faction, a.system, data_dir))
+        else:
+            print(core.goal_status(data_dir))
 
 
 if __name__ == "__main__":

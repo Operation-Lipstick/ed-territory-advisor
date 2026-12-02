@@ -71,6 +71,24 @@ def last_location(max_files: int = 10) -> dict | None:
     return None
 
 
+def last_event(names: set[str], max_files: int = 3) -> dict | None:
+    """Most recent journal event whose name is in `names`."""
+    keys = [f'"event":"{n}"' for n in names]
+    for path in _journal_files()[:max_files]:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            if any(k in line for k in keys):
+                try:
+                    return json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+    return None
+
+
 def _states(entries: list | None) -> list[str]:
     return [e.get("State", "") for e in (entries or []) if e.get("State")]
 
@@ -418,6 +436,188 @@ def region_scan(center: str, radius: float, faction: str | None = None) -> dict:
         "faction": faction,
         "held_by_faction": held,
     }
+
+
+# ---------------------------------------------------------------- targets ---
+
+def targets(action: str, system: str = "", data_dir: str | None = None) -> str:
+    """Manage the ordered list of campaign target systems."""
+    camp = load_campaign(data_dir)
+    lst: list[str] = camp.setdefault("targets", [])
+    action = (action or "list").lower()
+    if action == "add" and system:
+        if system.lower() not in [t.lower() for t in lst]:
+            lst.append(system)
+        save_campaign(camp, data_dir)
+        return f"Added {system}. Targets: {', '.join(lst)}."
+    if action == "remove" and system:
+        camp["targets"] = [t for t in lst if t.lower() != system.lower()]
+        save_campaign(camp, data_dir)
+        return f"Removed {system}. Targets: {', '.join(camp['targets']) or 'none'}."
+    if action == "clear":
+        camp["targets"] = []
+        save_campaign(camp, data_dir)
+        return "Target list cleared."
+    return f"Targets: {', '.join(lst) or 'none'}."
+
+
+def next_target(current_system: str | None, data_dir: str | None = None) -> str | None:
+    """First target in the list that is not the current system."""
+    camp = load_campaign(data_dir)
+    for t in camp.get("targets", []):
+        if not current_system or t.lower() != current_system.lower():
+            return t
+    return None
+
+
+# ------------------------------------------------------- station/mission ---
+
+def faction_role(name: str | None, camp: dict, sysdata: dict | None = None) -> str:
+    """ours, target, or rival (anything else)."""
+    if not name:
+        return "unknown"
+    if camp.get("our_faction") and name.lower() == camp["our_faction"].lower():
+        return "ours"
+    if camp.get("target_faction") and name.lower() == camp["target_faction"].lower():
+        return "target"
+    if sysdata:
+        ctrl = sysdata.get("controlling_faction")
+        if not camp.get("target_faction") and ctrl and name.lower() == ctrl.lower():
+            return "target"
+    return "rival"
+
+
+def station_advice(station: str | None, station_faction: str | None,
+                   sysdata: dict | None, camp: dict) -> list[str]:
+    out = []
+    role = faction_role(station_faction, camp, sysdata)
+    where = f"{station or 'This station'} is run by {station_faction or 'an unknown faction'}"
+    if role == "ours":
+        out.append(f"{where}, our faction. Sell data here, trade at a profit here, take its missions.")
+    elif role == "target":
+        out.append(f"{where}, the target. Do not sell data or trade here. Skip its missions.")
+    elif role == "rival":
+        out.append(f"{where}, a rival of the target. Selling data and profitable trade here dilutes the target.")
+    else:
+        out.append(f"{where}.")
+    if sysdata and sysdata.get("factions"):
+        take, skip = [], []
+        for f in sysdata["factions"]:
+            r = faction_role(f["name"], camp, sysdata)
+            (skip if r == "target" else take).append(f["name"])
+        ours_first = sorted(take, key=lambda n: faction_role(n, camp, sysdata) != "ours")
+        out.append(f"On the mission board, take missions from: {', '.join(ours_first)}.")
+        if skip:
+            out.append(f"Skip missions from: {', '.join(skip)}.")
+        out.append("Prefer missions with the highest influence reward (most plus signs).")
+    return out
+
+
+def mission_review(active: list[dict], camp: dict) -> list[str]:
+    if not active:
+        return ["No active missions."]
+    by_role: dict[str, list[dict]] = {"ours": [], "rival": [], "target": [], "unknown": []}
+    for m in active:
+        by_role[faction_role(m.get("Faction"), camp)].append(m)
+    out = [f"{len(active)} active missions: {len(by_role['ours'])} for our faction, "
+           f"{len(by_role['rival'])} for rivals, {len(by_role['target'])} for the target."]
+    for m in by_role["target"]:
+        out.append(f"Helps the target: {m.get('LocalisedName') or m.get('Name')} "
+                   f"(influence {m.get('Influence', '?')}). Completing it raises the target.")
+    for m in by_role["ours"][:5]:
+        dest = m.get("DestinationSystem") or "here"
+        out.append(f"For us: {m.get('LocalisedName') or m.get('Name')} to {dest}, influence {m.get('Influence', '?')}.")
+    return out
+
+
+# ------------------------------------------------------------------ goals ---
+
+GOAL_ACTIVITIES = {
+    "missions": {"MissionCompleted"},
+    "trade": {"MarketSell"},
+    "data": {"SellExplorationData", "MultiSellExplorationData"},
+    "organic": {"SellOrganicData"},
+    "bounties": {"RedeemVoucher"},
+}
+
+
+def set_goal(activity: str, count: int, faction: str = "", system: str = "",
+             data_dir: str | None = None) -> str:
+    activity = activity.lower().strip()
+    if activity not in GOAL_ACTIVITIES:
+        return f"Unknown activity. Use one of: {', '.join(GOAL_ACTIVITIES)}."
+    camp = load_campaign(data_dir)
+    camp["goal_run"] = {"activity": activity, "count": max(1, int(count)), "done": 0,
+                        "faction": faction or camp.get("our_faction") or "",
+                        "system": system, "started": time.strftime("%Y-%m-%d %H:%M")}
+    save_campaign(camp, data_dir)
+    g = camp["goal_run"]
+    scope = f" for {g['faction']}" if g["faction"] else ""
+    scope += f" in {system}" if system else ""
+    return f"Tracking {g['count']} {activity}{scope}. I will count them as you complete them."
+
+
+def goal_status(data_dir: str | None = None) -> str:
+    g = load_campaign(data_dir).get("goal_run")
+    if not g:
+        return "No goal is being tracked."
+    left = max(0, g["count"] - g["done"])
+    return (f"{g['done']} of {g['count']} {g['activity']} done"
+            f"{' for ' + g['faction'] if g['faction'] else ''}. {left} to go.")
+
+
+def record_game_event(ev: dict, system: str | None, station_faction: str | None,
+                      data_dir: str | None = None) -> dict | None:
+    """Auto-log campaign-relevant work and advance the tracked goal.
+
+    Returns {'done', 'count', 'finished', 'activity'} when the goal moved.
+    """
+    name = ev.get("event")
+    activity = next((a for a, evs in GOAL_ACTIVITIES.items() if name in evs), None)
+    if not activity:
+        return None
+    camp = load_campaign(data_dir)
+
+    if activity == "missions":
+        faction = ev.get("Faction") or "?"
+        what = ev.get("LocalisedName") or ev.get("Name") or "mission"
+        effects = []
+        for fe in ev.get("FactionEffects") or []:
+            infl = "".join(i.get("Influence", "") for i in fe.get("Influence") or [])
+            if infl:
+                effects.append(f"{fe.get('Faction')} {infl}")
+        note = "; ".join(effects)
+    elif activity == "trade":
+        faction = station_faction or "?"
+        profit = (ev.get("SellPrice", 0) - ev.get("AvgPricePaid", 0)) * ev.get("Count", 0)
+        what = f"sold {ev.get('Count')} {ev.get('Type_Localised') or ev.get('Type')}"
+        note = f"profit {profit:,} cr"
+    elif activity == "bounties":
+        faction = ", ".join(f.get("Faction", "") for f in ev.get("Factions") or []) or ev.get("Faction") or "?"
+        what = f"redeemed {ev.get('Type', 'voucher')}"
+        note = f"{ev.get('Amount', 0):,} cr"
+    else:
+        faction = station_faction or "?"
+        what = f"sold {activity} data"
+        note = f"{ev.get('TotalEarnings') or ev.get('Value') or 0:,} cr"
+
+    camp.setdefault("log", []).append({
+        "time": time.strftime("%Y-%m-%d %H:%M"), "system": system or "?",
+        "faction": faction, "activity": what, "note": note, "auto": True,
+    })
+    camp["log"] = camp["log"][-200:]
+
+    moved = None
+    g = camp.get("goal_run")
+    if g and g["activity"] == activity and g["done"] < g["count"]:
+        ok_faction = not g.get("faction") or g["faction"].lower() in (faction or "").lower()
+        ok_system = not g.get("system") or (system or "").lower() == g["system"].lower()
+        if ok_faction and ok_system:
+            g["done"] += 1
+            moved = {"done": g["done"], "count": g["count"], "activity": activity,
+                     "finished": g["done"] >= g["count"]}
+    save_campaign(camp, data_dir)
+    return moved
 
 
 # ------------------------------------------------------------- formatting ---
