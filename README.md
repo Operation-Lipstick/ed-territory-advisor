@@ -30,6 +30,9 @@ Ask your assistant in plain speech or type it in chat. It picks the right tool o
 | "Take me to the next target" | Picks the next target and plots the route with COVAS:NEXT's own route plotter. |
 | "What should I do here?" (docked) | Whose station it is, whether to sell data or trade here, and whose missions to take or skip. |
 | "I'm going to run 8 missions for our faction" | Counts each one as you complete it and tells you when you're done. |
+| "Simulate this system" | Plays seven takeover strategies out hundreds of times on the current data and names the best three, with success chance, days and how visible each is. |
+| "We're running dilution" | Saves the strategy in use, so real results train the simulator. |
+| "What has the simulator learned?" | Model values, real win record per strategy, most successful strategies. |
 
 Missions, trade, data and bounty handins are logged automatically from game events, so nobody has to report their work.
 
@@ -53,8 +56,8 @@ When you ask to go somewhere, the plugin only picks the system. The route is plo
 
 | Tool | Actions | When it is offered |
 |---|---|---|
-| `territory_intel` | brief, region, changes, playbook | always |
-| `territory_campaign` | show, set, log, missions | always |
+| `territory_intel` | brief, region, changes, playbook, simulate, learnings | always |
+| `territory_campaign` | show, set (including strategy), log, missions | always |
 | `territory_targets` | list, add, remove, clear, next | always |
 | `territory_station` | (none) | only while docked in your ship |
 | `territory_goal` | start, status, stop | always |
@@ -72,6 +75,15 @@ The same analysis from Claude Code, for longer planning between sessions ("plan 
 ### The change report
 
 `python skills/elite-territory/scripts/ed_territory.py changes` compares every target system with the last check and writes `report.txt` next to the campaign file. It needs no AI at all, so you can schedule it after the daily tick with Windows Task Scheduler. Asking "what changed?" in game runs the same check.
+
+### The outcome simulator
+
+Exports a snapshot of a system as a JSON scenario, plays built-in or custom strategies out hundreds of times, and ranks them by success chance, speed and footprint. It learns from your squadron's logged work, the influence changes seen after each check, and real campaign results. Full guide: [docs/SIMULATOR.md](docs/SIMULATOR.md).
+
+```
+python skills/elite-territory/scripts/ed_territory.py simulate Gongali
+python skills/elite-territory/scripts/ed_territory.py simulate scenario.json --strategies direct,examples/strategies/slow_dilute_then_strike.json
+```
 
 ### What it does not do
 
@@ -156,6 +168,9 @@ Update later with `/plugin marketplace update operation-lipstick`.
 |---|---|
 | `covas-plugin/EDTerritory/EDTerritory.py` | COVAS:NEXT plugin: five tools, event tracking, phrase cache |
 | `covas-plugin/EDTerritory/ed_territory_core.py` | Journal reader, EDSM client, analysis, change report (shared by everything) |
+| `covas-plugin/EDTerritory/ed_territory_sim.py` | Outcome simulator, scenario export and learning |
+| `docs/SIMULATOR.md` | Simulator guide and file formats |
+| `examples/strategies/` | Example custom strategy files |
 | `covas-plugin/EDTerritory/playbook.md` | Tactics the assistant reads from |
 | `covas-plugin/EDTerritory/manifest.json` | COVAS:NEXT plugin manifest |
 | `covas-plugin/character-prompt.txt` | Text to paste into COVAS:NEXT Character |

@@ -20,7 +20,16 @@ python <skill dir>/scripts/ed_territory.py goal [missions|trade|data|organic|bou
 python <skill dir>/scripts/ed_territory.py changes
 python <skill dir>/scripts/ed_territory.py log SYSTEM FACTION "6 missions"
 python <skill dir>/scripts/ed_territory.py playbook [TOPIC]
+python <skill dir>/scripts/ed_territory.py scenario [SYSTEM] [-o FILE] [--goal flip|unseat] [--commanders N] [--hours H]
+python <skill dir>/scripts/ed_territory.py simulate [FILE or SYSTEM] [--strategies a,b,custom.json] [--days 30] [--runs 400]
+python <skill dir>/scripts/ed_territory.py strategies | calibrate | learnings
+python <skill dir>/scripts/ed_territory.py outcome SYSTEM STRATEGY success|fail [--days N]
+python <skill dir>/scripts/ed_territory.py campaign --strategy NAME
 ```
+
+## Simulator
+
+Before recommending a plan for a system, run `simulate` on it and base the recommendation on the ranking. To compare custom ideas, write a strategy JSON (format in the repo's docs/SIMULATOR.md) and pass it with `--strategies`. For what-ifs (more commanders, forced election, a lost station), export a scenario, edit the JSON and simulate the file. Results compare strategies; day counts are rough until `learnings` shows calibration on real observations. When the squadron picks a strategy, save it with `campaign --strategy` so the real result trains the model.
 
 Start every session with `campaign` (no flags prints the saved campaign) and `changes` (what moved since the last check). Keep script output in the answer short; summarise rather than paste it.
 

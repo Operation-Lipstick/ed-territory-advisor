@@ -33,6 +33,7 @@ else:
     sys.exit("ed_territory_core.py not found. Reinstall the skill or plugin.")
 
 import ed_territory_core as core  # noqa: E402
+import ed_territory_sim as sim  # noqa: E402
 
 
 def shared_data_dir() -> str:
@@ -59,8 +60,35 @@ def main() -> None:
     r.add_argument("--faction", default="")
 
     c = sub.add_parser("campaign")
-    for f in ("our-faction", "target-faction", "our-power", "target-power", "goal", "home"):
+    for f in ("our-faction", "target-faction", "our-power", "target-power", "goal", "home", "strategy"):
         c.add_argument(f"--{f}", default="")
+
+    sc = sub.add_parser("scenario", help="export a scenario JSON from live data")
+    sc.add_argument("system", nargs="?", default="")
+    sc.add_argument("-o", "--out", default="")
+    sc.add_argument("--goal", choices=["flip", "unseat"], default="flip")
+    sc.add_argument("--commanders", type=int, default=3)
+    sc.add_argument("--hours", type=float, default=1.5)
+
+    si = sub.add_parser("simulate", help="run strategies against a scenario file or a system")
+    si.add_argument("source", nargs="?", default="", help="scenario .json path, or a system name (empty: current)")
+    si.add_argument("--strategies", default="", help="comma list of built-in names, and/or paths to strategy .json files")
+    si.add_argument("--days", type=int, default=30)
+    si.add_argument("--runs", type=int, default=400)
+    si.add_argument("--budget", type=float, default=None, help="effort units per day (default from squadron)")
+    si.add_argument("--seed", type=int, default=None)
+    si.add_argument("--json", action="store_true")
+
+    sub.add_parser("strategies", help="list built-in strategies")
+    sub.add_parser("calibrate", help="refit the model from collected observations")
+    sub.add_parser("learnings", help="what the model has learned so far")
+
+    oc = sub.add_parser("outcome", help="record a real campaign result")
+    oc.add_argument("system")
+    oc.add_argument("strategy")
+    oc.add_argument("result", choices=["success", "fail"])
+    oc.add_argument("--days", type=int, default=None)
+    oc.add_argument("--note", default="")
 
     lg = sub.add_parser("log")
     lg.add_argument("system")
@@ -103,7 +131,7 @@ def main() -> None:
         fields = {
             "our_faction": a.our_faction, "target_faction": a.target_faction,
             "our_power": a.our_power, "target_power": a.target_power,
-            "goal": a.goal, "home_system": a.home,
+            "goal": a.goal, "home_system": a.home, "strategy": a.strategy,
         }
         camp = core.update_campaign(data_dir, **fields)
         print(json.dumps(camp, indent=2))
@@ -120,6 +148,39 @@ def main() -> None:
             print(core.targets(a.action, a.system, data_dir))
     elif a.cmd == "changes":
         print(core.changes(data_dir))
+    elif a.cmd == "scenario":
+        camp = core.load_campaign(data_dir)
+        scn = sim.scenario_from_system(a.system or None, camp, a.goal, a.commanders, a.hours)
+        print(sim.save_scenario(scn, a.out or None, data_dir))
+    elif a.cmd == "simulate":
+        src = a.source
+        if src.lower().endswith(".json") and os.path.isfile(src):
+            scn = sim.load_scenario(src)
+        else:
+            scn = sim.scenario_from_system(src or None, core.load_campaign(data_dir))
+        strategies = None
+        if a.strategies:
+            strategies = {}
+            for item in [s.strip() for s in a.strategies.split(",") if s.strip()]:
+                if item.lower().endswith(".json"):
+                    with open(item, encoding="utf-8") as fh:
+                        st = json.load(fh)
+                    strategies[st.get("name") or os.path.basename(item)] = st
+                elif item in sim.BUILTIN_STRATEGIES:
+                    strategies[item] = sim.BUILTIN_STRATEGIES[item]
+                else:
+                    sys.exit(f"Unknown strategy {item}. Built-in: {', '.join(sim.BUILTIN_STRATEGIES)}")
+        res = sim.simulate(scn, strategies, a.days, a.runs, a.budget, a.seed, data_dir)
+        print(json.dumps(res, indent=2) if a.json else sim.format_result(res))
+    elif a.cmd == "strategies":
+        for n, s in sim.BUILTIN_STRATEGIES.items():
+            print(f"{n}: {s['description']}")
+    elif a.cmd == "calibrate":
+        print(sim.calibrate(data_dir))
+    elif a.cmd == "learnings":
+        print(sim.learnings(data_dir))
+    elif a.cmd == "outcome":
+        print(sim.record_outcome(a.system, a.strategy, a.result == "success", a.days, a.note, data_dir))
     elif a.cmd == "goal":
         if a.activity and a.count:
             print(core.set_goal(a.activity, a.count, a.faction, a.system, data_dir))
@@ -128,4 +189,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, OSError) as e:
+        sys.exit(f"Error: {e}")

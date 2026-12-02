@@ -190,6 +190,15 @@ def system_from_edsm(name: str) -> dict | None:
     }
 
 
+def edsm_population(name: str) -> int | None:
+    try:
+        q = urllib.parse.urlencode({"systemName": name, "showInformation": 1})
+        data = _get_json(f"https://www.edsm.net/api-v1/system?{q}")
+        return ((data or {}).get("information") or {}).get("population")
+    except Exception:
+        return None
+
+
 def sphere(center: str, radius: float = 20.0) -> list[dict]:
     radius = max(1.0, min(float(radius), 100.0))
     q = urllib.parse.urlencode({
@@ -249,6 +258,8 @@ def update_campaign(data_dir: str | None = None, **fields) -> dict:
     camp = load_campaign(data_dir)
     for k, v in fields.items():
         if v not in (None, ""):
+            if k == "strategy" and v != camp.get("strategy"):
+                camp["strategy_started"] = time.strftime("%Y-%m-%d %H:%M")
             camp[k] = v
     save_campaign(camp, data_dir)
     return camp
@@ -507,8 +518,11 @@ def changes(data_dir: str | None = None, min_move: float = 1.0) -> str:
             continue
         cur = {f["name"]: {"inf": f["influence"], "states": sorted(set(f["active"]) | set(f["pending"]))}
                for f in data["factions"]}
-        new[name] = {"controller": data["controlling_faction"], "factions": cur}
         prev = old.get(name)
+        pop = (prev or {}).get("population")
+        if pop is None:
+            pop = edsm_population(name)
+        new[name] = {"controller": data["controlling_faction"], "factions": cur, "population": pop}
         if not prev:
             lines.append(f"{name}: first snapshot, controller {data['controlling_faction']}.")
             continue
@@ -528,8 +542,30 @@ def changes(data_dir: str | None = None, min_move: float = 1.0) -> str:
         for fname in set(prev["factions"]) - set(cur):
             bits.append(f"{fname} left")
         lines.append(f"{name}: " + ("; ".join(bits) if bits else "no real change") + ".")
+        # A target flipped to us: record the real outcome for the strategy in use.
+        if prev and prev.get("controller") != data["controlling_faction"] and camp.get("strategy") \
+                and camp.get("our_faction") and data["controlling_faction"] == camp["our_faction"]:
+            try:
+                import ed_territory_sim as sim
+                started = camp.get("strategy_started")
+                days = None
+                if started:
+                    days = max(1, round((time.time() - time.mktime(time.strptime(started, "%Y-%m-%d %H:%M"))) / 86400))
+                sim.record_outcome(name, camp["strategy"], True, days, "auto: controller flipped", data_dir)
+                lines.append(f"{name}: recorded as a win for the '{camp['strategy']}' strategy.")
+            except Exception:
+                pass
+    new["_time"] = time.strftime("%Y-%m-%d %H:%M")
     with open(_snapshot_path(data_dir), "w", encoding="utf-8") as fh:
         json.dump(new, fh, indent=1)
+    # Feed the simulator: logged work since the last check vs influence seen.
+    try:
+        import ed_territory_sim as sim
+        n = sim.record_observations(old, new, old.get("_time"), data_dir)
+        if n:
+            lines.append(f"Saved {n} observations for the simulator.")
+    except Exception:
+        pass
     report = f"Changes since last check ({time.strftime('%Y-%m-%d %H:%M')}):\n" + "\n".join(lines)
     with open(report_path(data_dir), "w", encoding="utf-8") as fh:
         fh.write(report)
@@ -651,35 +687,44 @@ def record_game_event(ev: dict, system: str | None, station_faction: str | None,
     if not activity:
         return None
     camp = load_campaign(data_dir)
+    # Raw effort is kept on each entry so the simulator can learn from it.
+    raw: dict = {"kind": activity}
 
     if activity == "missions":
         faction = ev.get("Faction") or "?"
         what = ev.get("LocalisedName") or ev.get("Name") or "mission"
-        effects = []
+        effects, plus = [], {}
         for fe in ev.get("FactionEffects") or []:
             infl = "".join(i.get("Influence", "") for i in fe.get("Influence") or [])
-            if infl:
+            if infl and fe.get("Faction"):
                 effects.append(f"{fe.get('Faction')} {infl}")
+                plus[fe["Faction"]] = plus.get(fe["Faction"], 0) + infl.count("+") - infl.count("-")
         note = "; ".join(effects)
+        raw["effects"] = plus
     elif activity == "trade":
         faction = station_faction or "?"
         profit = (ev.get("SellPrice", 0) - ev.get("AvgPricePaid", 0)) * ev.get("Count", 0)
         what = f"sold {ev.get('Count')} {ev.get('Type_Localised') or ev.get('Type')}"
         note = f"profit {profit:,} cr"
+        raw["value_cr"] = profit
     elif activity == "bounties":
-        faction = ", ".join(f.get("Faction", "") for f in ev.get("Factions") or []) or ev.get("Faction") or "?"
+        facs = [f.get("Faction", "") for f in ev.get("Factions") or [] if f.get("Faction")]
+        faction = facs[0] if facs else (ev.get("Faction") or "?")
         what = f"redeemed {ev.get('Type', 'voucher')}"
         note = f"{ev.get('Amount', 0):,} cr"
+        raw["value_cr"] = ev.get("Amount", 0)
     else:
         faction = station_faction or "?"
         what = f"sold {activity} data"
-        note = f"{ev.get('TotalEarnings') or ev.get('Value') or 0:,} cr"
+        value = ev.get("TotalEarnings") or ev.get("Value") or 0
+        note = f"{value:,} cr"
+        raw["value_cr"] = value
 
     camp.setdefault("log", []).append({
         "time": time.strftime("%Y-%m-%d %H:%M"), "system": system or "?",
-        "faction": faction, "activity": what, "note": note, "auto": True,
+        "faction": faction, "activity": what, "note": note, "auto": True, **raw,
     })
-    camp["log"] = camp["log"][-200:]
+    camp["log"] = camp["log"][-500:]
 
     moved = None
     g = camp.get("goal_run")

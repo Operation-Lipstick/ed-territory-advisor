@@ -34,6 +34,7 @@ if PLUGIN_DIR not in sys.path:
     sys.path.insert(0, PLUGIN_DIR)
 
 import ed_territory_core as core  # noqa: E402
+import ed_territory_sim as sim  # noqa: E402
 
 GOAL_EVENT = "territory_goal_done"
 
@@ -58,9 +59,10 @@ class Lean(BaseModel):
 
 
 class IntelArgs(Lean):
-    action: Literal["brief", "region", "changes", "playbook"] = Field(
+    action: Literal["brief", "region", "changes", "playbook", "simulate", "learnings"] = Field(
         default="brief",
-        description="brief: one system. region: who holds what nearby. changes: what moved in target systems since last check. playbook: tactics.")
+        description="brief: one system. region: who holds what nearby. changes: what moved since last check. "
+                    "playbook: tactics. simulate: rank takeover strategies for a system. learnings: what the simulator has learned.")
     system_name: str = Field(default="", description="System. Empty means the current system.")
     radius_ly: float = Field(default=20, description="Region radius in ly.")
     faction_name: str = Field(default="", description="Region: faction to list holdings for.")
@@ -77,6 +79,7 @@ class CampaignArgs(Lean):
     target_power: str = ""
     goal: str = ""
     home_system: str = ""
+    strategy: str = Field(default="", description="set: strategy now in use, e.g. dilution. Real results train the simulator.")
     system_name: str = Field(default="", description="log: where.")
     faction_name: str = Field(default="", description="log: which faction it helped.")
     activity: str = Field(default="", description="log: what was done.")
@@ -109,6 +112,8 @@ CACHE_PHRASES: dict[str, tuple[str, dict]] = {
     "brief me on this system": ("territory_intel", {"action": "brief"}),
     "what changed": ("territory_intel", {"action": "changes"}),
     "what changed since last time": ("territory_intel", {"action": "changes"}),
+    "simulate this system": ("territory_intel", {"action": "simulate"}),
+    "run the simulator": ("territory_intel", {"action": "simulate"}),
     "campaign status": ("territory_campaign", {"action": "show"}),
     "check my missions": ("territory_campaign", {"action": "missions"}),
     "next target": ("territory_targets", {"action": "next"}),
@@ -234,6 +239,16 @@ class EDTerritory(PluginBase):
         camp = core.load_campaign(self.data_dir)
         if args.action == "playbook":
             return core.playbook(args.topic or None)
+        if args.action == "learnings":
+            return sim.learnings(self.data_dir)
+        if args.action == "simulate":
+            try:
+                scn = sim.scenario_from_system(args.system_name.strip() or None, camp)
+                sim.save_scenario(scn, None, self.data_dir)
+                res = sim.simulate(scn, days=30, runs=200, data_dir=self.data_dir)
+            except Exception as e:
+                return f"Simulation failed: {e}"
+            return sim.format_result(res, top=3)
         if args.action == "changes":
             return core.changes(self.data_dir)
         if args.action == "region":
@@ -258,9 +273,9 @@ class EDTerritory(PluginBase):
     def campaign(self, args: CampaignArgs, projected_states) -> str:
         if args.action == "set":
             fields = {k: getattr(args, k) for k in
-                      ("our_faction", "target_faction", "our_power", "target_power", "goal", "home_system")}
+                      ("our_faction", "target_faction", "our_power", "target_power", "goal", "home_system", "strategy")}
             camp = core.update_campaign(self.data_dir, **fields)
-            return "Saved: " + ", ".join(f"{k} {v}" for k, v in camp.items() if isinstance(v, str) and v)
+            return "Saved: " + ", ".join(f"{k} {camp[k]}" for k in fields if camp.get(k))
         if args.action == "log":
             if not args.activity:
                 return "Say what was done."

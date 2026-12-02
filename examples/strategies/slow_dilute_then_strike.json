@@ -1,0 +1,16 @@
+{
+  "name": "slow_dilute_then_strike",
+  "description": "Ten quiet days diluting at reduced effort, then a full push that fights whatever conflict comes up.",
+  "phases": [
+    {
+      "until_day": 10,
+      "budget_factor": 0.6,
+      "alloc": {"ours": 0.4, "rival1": 0.3, "rival2": 0.3},
+      "conflict_mode": "noncombat"
+    },
+    {
+      "alloc": {"ours": 1.0},
+      "conflict_mode": "match"
+    }
+  ]
+}

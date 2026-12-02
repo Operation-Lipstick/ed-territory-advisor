@@ -2,6 +2,36 @@
 
 What changed in each version and why. Newest first.
 
+## 2.1.0: outcome simulator that learns
+
+Goal of this release: try takeover strategies against real data before committing a week of squadron time to one, and have the tool get more accurate the more you play.
+
+### What was added
+
+- **Scenario export** (`scenario`): saves everything a simulation needs as a JSON file: faction influence, governments, states, how many stations each faction owns (from EDSM), population, the campaign roles and the squadron's daily effort. Why: a frozen snapshot lets you compare strategies fairly and edit what-ifs by hand.
+- **Simulator** (`simulate`, and "simulate this system" in game): plays each strategy out hundreds of times over a set number of days with random background traffic, then ranks strategies by success chance, days to success and footprint. Seven built-in strategies, plus custom strategies as JSON with phases, effort splits, negative pressure and conflict behaviour. Why: comparing direct pushes, dilution and negative pressure on the same numbers shows the trade-off between speed and visibility instead of guessing.
+- **Learning**:
+  - Work logs now keep the raw size of each piece of work (+ count per faction for missions, credits for trade, data and bounties).
+  - `changes` pairs that work with the influence change seen at the next check and stores it as an observation.
+  - `calibrate` refits the model from those observations.
+  - When a target system flips to our faction while a strategy is set, the win is recorded automatically. Failures can be recorded with `outcome`.
+  - Rankings blend real results with simulated ones.
+
+  Why: Frontier's BGS formula is not public. The only way to get accurate numbers is to measure your own results, and this does it without extra work.
+- **`learnings`**: shows what the model has learned, the real win record per strategy and which strategies the simulator ranks best most often.
+- **Campaign strategy field**: set which strategy the squadron is running, so real results are credited to it.
+- **docs/SIMULATOR.md**: file formats, how a simulated day works, how learning works, and the limits.
+
+### Fixed during testing
+
+- A conflict day could be credited to the wrong faction when our faction was listed second in the pair, which made "election only" look better than fighting. Fixed before release, and the results now rank as expected.
+- A faction overtaking the controller now triggers a conflict even when it jumps past the 5-point window in a single day.
+- Calibration always shrinks toward the built-in starting values, so running it twice gives the same answer. Background noise is measured only in systems where nobody logged work.
+
+### Token cost
+
+The simulator adds two words to the `territory_intel` action list and one field to `territory_campaign`. All the simulation runs on your PC and costs no tokens; only the three-line result is read back to the AI.
+
 ## 2.0.0: lower token use, Claude Code plugin
 
 Goal of this release: get the same results while sending far less text to the AI on every request, and make the Claude side easy to install and update.
