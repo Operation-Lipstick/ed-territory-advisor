@@ -7,6 +7,7 @@
 
 const MAX_BODY = 256 * 1024;
 const MAX_BATCH = 500;
+const MAX_ROW = 4000;
 const MAX_MEMBERS = 100;
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
 const SHARED_FIELDS = [
@@ -74,6 +75,27 @@ function cleanSettings(input) {
       } else out[k] = null;
     } else {
       out[k] = v == null || v === "" ? null : clip(v, 200);
+    }
+  }
+  return out;
+}
+
+// Keep only flat, short fields so every stored row parses back and stays small.
+function cleanRow(r) {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(r).slice(0, 30)) {
+    const key = String(k).slice(0, 30);
+    if (key === "effects" && v && typeof v === "object" && !Array.isArray(v)) {
+      const eff = {};
+      for (const [f, n] of Object.entries(v).slice(0, 20)) {
+        if (Number.isFinite(n)) eff[String(f).slice(0, 80)] = n;
+      }
+      out[key] = eff;
+    } else if (typeof v === "string") {
+      out[key] = v.slice(0, 200);
+    } else if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean" || v === null) {
+      out[key] = v;
     }
   }
   return out;
@@ -170,6 +192,11 @@ async function joinCampaign(request, env) {
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM members WHERE campaign_id = ? AND removed = 0")
     .bind(c.id).first();
   if (count.n >= MAX_MEMBERS) throw new HttpError(409, "This campaign is full.");
+  // Names identify members in remove/promote, so they must be unique per campaign.
+  const taken = await env.DB.prepare(
+    "SELECT 1 FROM members WHERE campaign_id = ? AND removed = 0 AND lower(commander) = lower(?)")
+    .bind(c.id, commander).first();
+  if (taken) throw new HttpError(409, "A commander with that name is already in this campaign.");
   const m = await newMember(env, c.id, commander, "member");
   return json({ campaign_id: c.id, name: c.name, member_id: m.id, token: m.token, role: "member",
     settings: JSON.parse(c.settings || "{}") }, 201);
@@ -197,9 +224,12 @@ async function findMember(env, me, who) {
   const rows = (await env.DB.prepare(
     "SELECT id, commander, role FROM members WHERE campaign_id = ? AND removed = 0").bind(me.campaign_id).all()).results;
   const w = String(who || "").toLowerCase();
-  const m = rows.find((r) => r.id === who) || rows.find((r) => r.commander.toLowerCase() === w);
-  if (!m) throw new HttpError(404, "No member by that name.");
-  return m;
+  const byId = rows.find((r) => r.id === who);
+  if (byId) return byId;
+  const named = rows.filter((r) => r.commander.toLowerCase() === w);
+  if (named.length > 1) throw new HttpError(409, "More than one member has that name; use their member id.");
+  if (!named.length) throw new HttpError(404, "No member by that name.");
+  return named[0];
 }
 
 async function removeMember(request, env, me) {
@@ -240,9 +270,11 @@ async function postRows(request, env, me, table) {
   const body = await readBody(request);
   const rows = Array.isArray(body.rows) ? body.rows.slice(0, MAX_BATCH) : [];
   const stmts = [];
-  for (const r of rows) {
-    if (!r || typeof r !== "object") continue;
-    const data = JSON.stringify(r).slice(0, 4000);
+  for (const raw of rows) {
+    const r = cleanRow(raw);
+    if (!r) continue;
+    const data = JSON.stringify(r);
+    if (data.length > MAX_ROW) continue;  // never store a cut-off (unparseable) row
     if (table === "work") {
       if (!r.client_id) continue;
       stmts.push(env.DB.prepare(
@@ -280,8 +312,14 @@ async function getRows(url, env, me, table) {
   const res = await env.DB.prepare(
     `SELECT t.seq, t.member_id, t.data, m.commander FROM ${table} t LEFT JOIN members m ON m.id = t.member_id ` +
     "WHERE t.campaign_id = ? AND t.seq > ? ORDER BY t.seq LIMIT ?").bind(me.campaign_id, after, limit).all();
-  const rows = res.results.map((r) => ({ ...JSON.parse(r.data), seq: r.seq, member_id: r.member_id, commander: r.commander }));
-  return json({ rows, last: rows.length ? rows[rows.length - 1].seq : after, more: rows.length === limit });
+  const rows = [];
+  for (const r of res.results) {
+    let data;
+    try { data = JSON.parse(r.data); } catch { continue; }  // skip a damaged row instead of failing the sync
+    rows.push({ ...data, seq: r.seq, member_id: r.member_id, commander: r.commander });
+  }
+  const last = res.results.length ? res.results[res.results.length - 1].seq : after;
+  return json({ rows, last, more: res.results.length === limit });
 }
 
 const TABLES = { work: "work", observations: "observations", outcomes: "outcomes" };

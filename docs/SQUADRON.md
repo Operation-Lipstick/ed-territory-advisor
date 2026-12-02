@@ -34,9 +34,9 @@ In game, by voice or typed in the COVAS:NEXT chat:
 | "Squadron status" | Members and roles, the squadron goal with each commander's share, and teammates' work today. |
 | "Squadron goal: 40 missions for our faction" | A goal counted across everyone. |
 | "Goal status" | Your personal goal and the squadron goal. |
-| "Make Bravo an officer" / "Demote Bravo" | Changes roles (owner only). |
-| "Remove Charlie from the campaign" | Cuts their access. |
-| "Make a new invite code" | The old code stops working; members already in are not affected. |
+| "Make Bravo an officer" / "Demote Bravo" | Changes roles (owner only). The assistant asks you to confirm first. |
+| "Remove Charlie from the campaign" | Cuts their access, after you confirm. |
+| "Make a new invite code" | The old code stops working; members already in are not affected. Asks you to confirm first. |
 | "Leave the squadron campaign" | Stops syncing. Your local copy of the campaign is kept. |
 
 From the command line (or Claude):
@@ -91,6 +91,14 @@ Optional: so people can create campaigns by voice without saying the address, pu
 - Work entries (system, faction, activity, influence effects or credits), simulator observations and real results.
 
 No email addresses, account names, real names or IP addresses are stored. Only the server owner can read the database.
+
+## Safety rules built in
+
+- **https only.** Every request carries the member's private token, so the plugin refuses a plain `http://` server unless it runs on the same PC (for testing).
+- **Unique names.** Two members of one campaign cannot use the same commander name, so "remove Bravo" always means one person.
+- **Teammate data is treated as data.** Text from other players (commander names, systems, factions, manual log notes, officers' settings) is shortened and stripped of markup before the assistant sees it, and work entries are labelled with the teammate's name. Free-text log notes from teammates are not passed on, so nobody can slip instructions to your assistant through the campaign.
+- **Confirm before membership changes.** Removing, promoting or demoting someone, or renewing the invite, only happens after the assistant asks you and you say yes.
+- **Clean rows.** The server keeps only short, flat fields from each entry and rejects anything oversized, so one bad entry cannot break syncing for everyone.
 
 ## If the server is down
 

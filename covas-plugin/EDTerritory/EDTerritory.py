@@ -21,6 +21,7 @@ import os
 import random
 import sys
 import threading
+import time
 from typing import Any, Literal, override
 
 from pydantic import BaseModel, Field
@@ -155,6 +156,8 @@ class EDTerritory(PluginBase):
         self.helper: PluginHelper | None = None
         self.station = None
         self.station_faction = None
+        self.pending_change = None
+        self.pending_time = 0.0
 
     @override
     def on_chat_start(self, helper: PluginHelper):
@@ -310,11 +313,22 @@ class EDTerritory(PluginBase):
             return sync.join(args.code.strip(), data_dir=self.data_dir)
         if args.action == "leave":
             return sync.leave(self.data_dir)
-        if args.action in ("invite", "new_code"):
-            return sync.invite(args.action == "new_code", self.data_dir)
-        if args.action in ("remove", "promote", "demote"):
-            if not args.member.strip():
+        if args.action == "invite":
+            return sync.invite(False, self.data_dir)
+        if args.action in ("new_code", "remove", "promote", "demote"):
+            if args.action != "new_code" and not args.member.strip():
                 return "Say which commander."
+            # Membership changes need the commander's spoken yes, never a request
+            # that only appeared in squadron data: ask first, act on the repeat.
+            key = (args.action, args.member.strip().lower())
+            if self.pending_change != key or time.time() - self.pending_time > 120:
+                self.pending_change, self.pending_time = key, time.time()
+                what = "make a new invite code" if args.action == "new_code" else f"{args.action} {args.member.strip()}"
+                return (f"Ask the commander to confirm: {what}? Only if they say yes, call this again "
+                        "with the same action within two minutes.")
+            self.pending_change = None
+            if args.action == "new_code":
+                return sync.invite(True, self.data_dir)
             if args.action == "remove":
                 return sync.remove(args.member.strip(), self.data_dir)
             return sync.set_role(args.member.strip(), "officer" if args.action == "promote" else "member", self.data_dir)
@@ -331,7 +345,8 @@ class EDTerritory(PluginBase):
         camp = core.load_campaign(self.data_dir)
         head = ", ".join(f"{k} {v}" for k, v in camp.items() if isinstance(v, str) and v)
         recent = core.campaign_log(self.data_dir)[-5:]
-        ops = "; ".join(f"{o['system']}: {o['activity']} ({o['faction']})" for o in recent)
+        ops = "; ".join(f"{o['system']}: {o['activity']} ({o['faction']})"
+                        + (f" by teammate {o.get('commander')}" if o.get("teammate") else "") for o in recent)
         return (f"Campaign: {head or 'not set'}. Targets: {', '.join(camp.get('targets', [])) or 'none'}. "
                 f"Goal: {core.goal_status(self.data_dir)} Recent: {ops or 'none'}.")
 

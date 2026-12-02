@@ -22,6 +22,14 @@ Goal of this release: let a whole squadron run one campaign together, with invit
 
 The server stores campaign data and in-game commander names only: no emails, account names, real names or IP addresses. Each member has a private token, stored on the server only as a hash. The server address appears in invites, so the guide explains how to keep a personal name out of it.
 
+### Security hardening (from a review before release)
+
+- The plugin only talks to the server over https (plain http only for a test server on the same PC), because every request carries a member's token.
+- Commander names are unique within a campaign, so removing or promoting someone by name can never hit the wrong person.
+- Everything that comes from other players is shortened, stripped of markup and labelled before the AI reads it, and teammates' free-text notes are not passed on. Why: shared data reaches your assistant, and a teammate should not be able to slip instructions into it.
+- Removing, promoting or demoting members and renewing the invite need the commander's spoken yes first.
+- The server keeps only short, flat fields per entry and rejects oversized ones, instead of cutting them mid-way, so a bad entry can never break syncing.
+
 ### Token cost
 
 The squadron actions add about 140 tokens to the tool list sent with each request (558 characters of schema). Two new phrases skip the AI's tool-picking step: "squadron status" and "what's the invite code".
