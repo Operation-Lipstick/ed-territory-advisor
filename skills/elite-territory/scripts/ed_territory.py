@@ -7,6 +7,7 @@
   python ed_territory.py playbook [TOPIC]
   python ed_territory.py targets [list|add|remove|clear|next] [SYSTEM]
   python ed_territory.py goal [ACTIVITY COUNT] [--faction F] [--system S]
+  python ed_territory.py changes        (no AI needed; safe to schedule after the daily tick)
 
 Campaign data is stored where COVAS:NEXT keeps it if the plugin is installed,
 so Claude and the in-game assistant share one campaign.
@@ -18,8 +19,18 @@ import os
 import sys
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CORE_DIR = os.path.join(SKILL_DIR, "covas-plugin", "EDTerritory")
-sys.path.insert(0, CORE_DIR)
+# The shared core sits in a different place depending on how this was installed.
+_CORE_CANDIDATES = [
+    os.path.join(SKILL_DIR, "covas-plugin", "EDTerritory"),                 # standalone skill
+    os.path.join(SKILL_DIR, "..", "..", "covas-plugin", "EDTerritory"),     # Claude Code plugin / repo
+    os.path.join(os.environ.get("APPDATA", ""), "com.covas-next.ui", "plugins", "EDTerritory"),  # COVAS:NEXT
+]
+for _c in _CORE_CANDIDATES:
+    if os.path.isfile(os.path.join(_c, "ed_territory_core.py")):
+        sys.path.insert(0, os.path.abspath(_c))
+        break
+else:
+    sys.exit("ed_territory_core.py not found. Reinstall the skill or plugin.")
 
 import ed_territory_core as core  # noqa: E402
 
@@ -29,7 +40,7 @@ def shared_data_dir() -> str:
     covas = os.path.join(appdata, "com.covas-next.ui")
     if os.path.isdir(covas):
         return os.path.join(covas, "plugin_data", "EDTerritory")
-    return os.path.join(SKILL_DIR, "data")
+    return os.path.join(os.path.expanduser("~"), ".ed-territory")
 
 
 def main() -> None:
@@ -63,6 +74,8 @@ def main() -> None:
     t = sub.add_parser("targets")
     t.add_argument("action", nargs="?", default="list", choices=["list", "add", "remove", "clear", "next"])
     t.add_argument("system", nargs="?", default="")
+
+    sub.add_parser("changes")
 
     g = sub.add_parser("goal")
     g.add_argument("activity", nargs="?", default="")
@@ -105,6 +118,8 @@ def main() -> None:
             print(core.next_target(loc.get("StarSystem"), data_dir) or "No target systems saved.")
         else:
             print(core.targets(a.action, a.system, data_dir))
+    elif a.cmd == "changes":
+        print(core.changes(data_dir))
     elif a.cmd == "goal":
         if a.activity and a.count:
             print(core.set_goal(a.activity, a.count, a.faction, a.system, data_dir))

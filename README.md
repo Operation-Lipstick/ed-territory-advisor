@@ -2,28 +2,34 @@
 
 A strategy assistant for Elite Dangerous squadrons who want to take over systems and whole regions through the background simulation (BGS) and Powerplay, with as little open combat and as small a footprint as possible.
 
-It comes in two parts that share the same logic:
+It comes in three forms that share the same code:
 
-- **COVAS:NEXT plugin**: gives your in-game voice assistant new tools. Works with any AI provider COVAS:NEXT supports (OpenAI, Claude, local models and others), and can speak through EDCoPilot.
-- **Claude Code skill** (optional): the same analysis from a desktop chat, for longer planning sessions between play.
+- **COVAS:NEXT plugin**: gives your in-game voice assistant (COVAS:NEXT, which some call Clovis) new tools. Works with any AI provider COVAS:NEXT supports, including OpenAI, and can speak through EDCoPilot. This is the main piece.
+- **Claude Code plugin** (optional): the planning skill for Claude Code, installed and updated with one command.
+- **Standalone Claude skill** (optional): the same skill as a plain folder, for people who do not want plugin updates.
+
+Pick one of the two Claude options, not both, or Claude Code loads the skill twice.
+
+See [CHANGES.md](CHANGES.md) for what changed between versions and why.
 
 ## What it does
 
-Ask your assistant in plain speech. It picks the right tool on its own.
+Ask your assistant in plain speech or type it in chat. It picks the right tool on its own.
 
 | Ask something like | What happens |
 |---|---|
-| "Brief me on this system" | Reads your game journal and reports every faction's influence, government, active and pending states, running wars or elections with days won, and Powerplay progress. Ends with recommended quiet moves. |
+| "Brief me on this system" | Every faction's influence, government, active and pending states, running wars or elections with days won, and Powerplay progress, ending with recommended quiet moves. |
 | "What's the situation in Gongali?" | Same brief for any system, using EDSM data (can be hours or days old). |
-| "Scan 30 light years around our home" | Lists who controls every populated system in range, and which systems your target faction holds. |
-| "Set our campaign: our faction X, target Y, our power Z" | Saves the campaign so every later brief is tailored to it. |
-| "Log that I ran six missions for X in Y" | Keeps a running log of the work done. |
-| "What's the playbook on elections?" | Reads out tactics on a topic. |
-| "Add Gongali to our targets" | Keeps an ordered list of campaign target systems. |
-| "Take me to the next target" | Picks the next target system and plots the route with COVAS:NEXT's own route plotter. |
-| "What should I do at this station?" | Says whose station it is, whether to sell data or trade here, and whose missions to take or skip. |
+| "Scan 30 light years around our home" | Who controls every populated system in range, and which systems the target holds. |
+| "What changed?" | What moved in your target systems since the last check. |
+| "What's the playbook on elections?" | Tactics on a topic. |
+| "Set our campaign: our faction X, target Y, our power Z" | Saves the campaign so every later answer is tailored to it. |
+| "Campaign status" | Campaign, targets, goal progress and recent work. |
 | "Check my missions" | Sorts your active missions into ones that help us and ones that help the target. |
-| "I'm going to run 8 missions for our faction" | Counts each one as you complete it, tells you at halfway and when you're done. |
+| "Add Gongali to our targets" | Keeps an ordered list of target systems. |
+| "Take me to the next target" | Picks the next target and plots the route with COVAS:NEXT's own route plotter. |
+| "What should I do here?" (docked) | Whose station it is, whether to sell data or trade here, and whose missions to take or skip. |
+| "I'm going to run 8 missions for our faction" | Counts each one as you complete it and tells you when you're done. |
 
 Missions, trade, data and bounty handins are logged automatically from game events, so nobody has to report their work.
 
@@ -31,37 +37,41 @@ Missions, trade, data and bounty handins are logged automatically from game even
 
 Say you jump into a system and ask "Can we take this one?":
 
-- COVAS:NEXT turns your speech into text and sends it to your AI provider, together with the list of tools this plugin adds.
-- The AI decides it needs data and calls `territory_system_brief` itself.
+- COVAS:NEXT turns your speech into text and sends it to your AI provider with the list of available tools.
+- The AI calls `territory_intel` itself.
 - The plugin runs on your PC, reads your newest game journal and pulls the faction data the game wrote when you arrived.
 - It runs the analysis and hands a short text report back to the AI.
 - The AI turns the report into a spoken answer.
 
 The AI never guesses influence numbers. They come straight from the game, or from EDSM for systems you are not in.
 
-When you ask to go somewhere, the plugin only picks the system. The route is plotted by COVAS:NEXT's built-in `plotToTarget` action, the same one it uses for any "plot a route" request. The plugin never presses keys itself.
+Some common phrases skip the AI's tool-picking step entirely, through COVAS:NEXT's own action cache: "brief me", "what changed", "campaign status", "check my missions", "next target", "list targets", "goal status", "how many left", "station advice", "what should I do here".
+
+When you ask to go somewhere, the plugin only picks the system. The route is plotted by COVAS:NEXT's built-in `plotToTarget` action. The plugin never presses keys itself.
 
 ### Tools the assistant can call
 
-| Tool | Purpose |
-|---|---|
-| `territory_system_brief` | Factions, states, conflicts, Powerplay and recommended moves |
-| `territory_region_scan` | Who controls what around a centre system |
-| `territory_set_campaign` / `territory_get_campaign` | Save and read the campaign |
-| `territory_targets` / `territory_next_target` | Target list and next system to fly to |
-| `territory_station_advice` | What to do at the station you are docked at |
-| `territory_mission_review` | Active missions sorted by who they help |
-| `territory_track_goal` / `territory_goal_status` | Count a repeatable activity you are doing |
-| `territory_log_op` | Log work that is not tracked automatically |
-| `territory_playbook` | Tactics by topic |
+| Tool | Actions | When it is offered |
+|---|---|---|
+| `territory_intel` | brief, region, changes, playbook | always |
+| `territory_campaign` | show, set, log, missions | always |
+| `territory_targets` | list, add, remove, clear, next | always |
+| `territory_station` | (none) | only while docked in your ship |
+| `territory_goal` | start, status, stop | always |
+
+All tools need **Actions** turned on in COVAS:NEXT, the same switch its own ship controls use.
 
 ### What the character prompt does
 
-It tells the AI when to use each tool, to prefer dilution and elections over combat, to keep spoken answers short, and never to invent numbers.
+It is a short block sent with every request: the strategy order (dilution, elections, starving the target, combat last), the rule never to invent numbers, to chain route plotting, and to keep spoken answers to two sentences. Everything else lives in the tool descriptions.
 
-### The Claude Code skill
+### The Claude skill
 
-The same analysis from a desktop chat, for longer planning between sessions ("plan our week across these six systems"). It reads and writes the same campaign file, so targets and goals set in Claude show up in game and the other way round.
+The same analysis from Claude Code, for longer planning between sessions ("plan our week across these six systems"). It reads and writes the same campaign file, so targets and goals set in Claude show up in game and the other way round.
+
+### The change report
+
+`python skills/elite-territory/scripts/ed_territory.py changes` compares every target system with the last check and writes `report.txt` next to the campaign file. It needs no AI at all, so you can schedule it after the daily tick with Windows Task Scheduler. Asking "what changed?" in game runs the same check.
 
 ### What it does not do
 
@@ -87,60 +97,73 @@ EDSM public API ──────────┐      │
          spoken reply, through COVAS:NEXT or EDCoPilot voice
 ```
 
-- **Journal**: the game writes every jump to `Saved Games\Frontier Developments\Elite Dangerous`. The jump event already holds exact faction influence, states, conflicts and Powerplay progress for the system you arrive in. This is the freshest data you can get.
-- **EDSM**: used for systems you are not in and for region scans. Powerplay data is not available from EDSM, only from your journal.
-- **Analysis**: sorts factions, flags pairs within about 5 points of each other (conflict risk), factions near 75% (expansion) or under 2.5% (retreat), and compares your faction to the target. It then suggests a method: close the gap, dilute a dominant faction, steer toward an election, or block an expansion.
-- **Campaign file**: stored at `%APPDATA%\com.covas-next.ui\plugin_data\EDTerritory\campaign.json`. Each player has their own.
-- Nothing is sent anywhere except a normal EDSM lookup by system name. The plugin itself sends no game input.
+- **Journal**: the game writes every jump to `Saved Games\Frontier Developments\Elite Dangerous`. The jump event holds exact faction influence, states, conflicts and Powerplay progress for the system you arrive in.
+- **EDSM**: used for systems you are not in, region scans and the change report. No Powerplay data.
+- **Analysis**: flags faction pairs within about 5 points (conflict risk), factions near 75% (expansion) or under 2.5% (retreat), compares your faction to the target, then suggests a method: close the gap, dilute a dominant faction, steer toward an election, or block an expansion.
+- **Campaign file**: `%APPDATA%\com.covas-next.ui\plugin_data\EDTerritory\campaign.json`. Each player has their own.
 
 ## Strategy in one paragraph
 
 Influence in a system always adds up to 100%, so every point you give a rival comes out of the target. Raise our faction and its rivals instead of attacking the target directly, give the target no work at its stations, and steer conflicts toward elections, which are won with missions, trade and data rather than combat. Hold negative actions (mission failures, loss trades, settlement crimes) for late in a push and use them in small doses. Spread work over several days and several commanders so the influence curve looks like normal traffic. The thresholds are community observations, so check them against current patch notes.
 
-## Install for your friends
+## Install
 
 ### What each person needs
 
 - Elite Dangerous on Windows
-- [COVAS:NEXT](https://ratherrude.github.io/Elite-Dangerous-AI-Integration/) set up with an AI provider (their own API key)
-- Optional: EDCoPilot, Claude Code
+- [COVAS:NEXT](https://ratherrude.github.io/Elite-Dangerous-AI-Integration/) set up with an AI provider (their own API key), with Actions turned on
+- Optional: EDCoPilot, Claude Code, Python 3.10 or newer (for the Claude skill and the change report)
 
 ### COVAS:NEXT plugin
 
 - Download this repo (Code > Download ZIP) and unzip it, or unzip `ED-Territory-Advisor.zip` if someone sent you that.
 - Copy the `EDTerritory` folder (in the repo it is at `covas-plugin/EDTerritory`) into `%APPDATA%\com.covas-next.ui\plugins\` (paste that path into the File Explorer address bar).
-- Restart COVAS:NEXT. "ED Territory Advisor" should now be loaded.
+- Fully close and restart COVAS:NEXT.
 - Open `character-prompt.txt`, copy the block under "PROMPT STARTS BELOW" and paste it into COVAS:NEXT > Character, added to the existing character text.
 - Say "set our campaign" with your squadron's faction, target and power.
+- Tip: a small, fast model is enough for the assistant. The analysis is done by the plugin's code; the model only picks a tool and talks.
 
 ### EDCoPilot (optional)
 
 - In COVAS:NEXT go to Plugin Settings > EDCoPilot and turn on **Enable EDCoPilot Integration**.
 - To hear replies in an EDCoPilot voice, choose EDCoPilot as the provider in Advanced Settings > TTS Settings (a little slower).
 
-### Claude Code skill (optional)
+### Claude Code plugin (optional, gets updates)
 
-- Copy the whole `elite-territory` folder to `%USERPROFILE%\.claude\skills\`.
-- Start Claude Code and ask about a system or campaign. The skill loads on its own.
-- Python 3.10 or newer is needed for the script.
+The repo is private, so your git must be signed in to a GitHub account that has access. Then, in Claude Code:
+
+```
+/plugin marketplace add Operation-Lipstick/ed-territory-advisor
+/plugin install ed-territory-advisor@operation-lipstick
+```
+
+Update later with `/plugin marketplace update operation-lipstick`.
+
+### Standalone Claude skill (optional, no updates)
+
+- Run `python tools/build.py`, or take the `elite-territory` folder from the zip.
+- Copy `elite-territory` to `%USERPROFILE%\.claude\skills\`.
 
 ## Sharing it
 
-- **Zip file**: send `ED-Territory-Advisor.zip` over Discord or Drive. Simplest option.
-- **Private GitHub repo**: lets everyone pull updates with one command. Keep it private: the campaign plan is your opsec.
-- **Same campaign for the whole squadron**: each install keeps its own campaign file. Agree on the faction names and targets in voice chat and have everyone set the same campaign. The work log stays per player.
+- **Zip file**: `python tools/build.py` makes `dist/ED-Territory-Advisor.zip`. Send it over Discord or Drive.
+- **This repo**: collaborators get updates by downloading again or with `git pull`. Keep it private: the campaign plan is your opsec.
+- **Same campaign for the whole squadron**: each install keeps its own campaign file. Agree on the faction names and targets and have everyone set the same campaign. The work log stays per player.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `covas-plugin/EDTerritory/EDTerritory.py` | COVAS:NEXT plugin, registers the twelve tools and the event tracking |
-| `covas-plugin/EDTerritory/ed_territory_core.py` | Journal reader, EDSM client, analysis |
+| `covas-plugin/EDTerritory/EDTerritory.py` | COVAS:NEXT plugin: five tools, event tracking, phrase cache |
+| `covas-plugin/EDTerritory/ed_territory_core.py` | Journal reader, EDSM client, analysis, change report (shared by everything) |
 | `covas-plugin/EDTerritory/playbook.md` | Tactics the assistant reads from |
-| `covas-plugin/EDTerritory/manifest.json` | Plugin manifest |
+| `covas-plugin/EDTerritory/manifest.json` | COVAS:NEXT plugin manifest |
 | `covas-plugin/character-prompt.txt` | Text to paste into COVAS:NEXT Character |
-| `SKILL.md` | Claude Code skill definition |
-| `scripts/ed_territory.py` | Command line version for the skill |
+| `skills/elite-territory/SKILL.md` | Claude skill definition |
+| `skills/elite-territory/scripts/ed_territory.py` | Command line used by the Claude skill and the change report |
+| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin packaging |
+| `tools/build.py` | Builds the standalone skill folder and the share zip |
+| `CHANGES.md` | What changed and why |
 
 ## Ground rules
 

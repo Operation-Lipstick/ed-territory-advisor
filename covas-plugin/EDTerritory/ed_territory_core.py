@@ -470,6 +470,80 @@ def next_target(current_system: str | None, data_dir: str | None = None) -> str 
     return None
 
 
+# ---------------------------------------------------------------- changes ---
+
+def _snapshot_path(data_dir: str | None) -> str:
+    return os.path.join(os.path.dirname(_campaign_path(data_dir)), "snapshot.json")
+
+
+def report_path(data_dir: str | None) -> str:
+    return os.path.join(os.path.dirname(_campaign_path(data_dir)), "report.txt")
+
+
+def changes(data_dir: str | None = None, min_move: float = 1.0) -> str:
+    """Compare every target system with the last snapshot (EDSM), save a new
+    snapshot and a plain-text report. Runs without any AI model, so it can be
+    scheduled after the daily tick."""
+    camp = load_campaign(data_dir)
+    systems = camp.get("targets") or []
+    if camp.get("home_system") and camp["home_system"] not in systems:
+        systems = [camp["home_system"]] + systems
+    if not systems:
+        return "No target systems saved."
+    try:
+        with open(_snapshot_path(data_dir), encoding="utf-8") as fh:
+            old = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        old = {}
+    new, lines = {}, []
+    for name in systems:
+        try:
+            data = system_from_edsm(name)
+        except Exception as e:  # network or EDSM outage
+            lines.append(f"{name}: could not fetch ({e}).")
+            continue
+        if not data:
+            lines.append(f"{name}: no data on EDSM.")
+            continue
+        cur = {f["name"]: {"inf": f["influence"], "states": sorted(set(f["active"]) | set(f["pending"]))}
+               for f in data["factions"]}
+        new[name] = {"controller": data["controlling_faction"], "factions": cur}
+        prev = old.get(name)
+        if not prev:
+            lines.append(f"{name}: first snapshot, controller {data['controlling_faction']}.")
+            continue
+        bits = []
+        if prev.get("controller") != data["controlling_faction"]:
+            bits.append(f"controller changed from {prev.get('controller')} to {data['controlling_faction']}")
+        for fname, now in cur.items():
+            was = prev["factions"].get(fname)
+            if not was:
+                bits.append(f"{fname} arrived at {now['inf']}%")
+                continue
+            d = round(now["inf"] - was["inf"], 1)
+            if abs(d) >= min_move:
+                bits.append(f"{fname} {'+' if d > 0 else ''}{d} to {now['inf']}%")
+            for st in sorted(set(now["states"]) - set(was["states"])):
+                bits.append(f"{fname} now {st}")
+        for fname in set(prev["factions"]) - set(cur):
+            bits.append(f"{fname} left")
+        lines.append(f"{name}: " + ("; ".join(bits) if bits else "no real change") + ".")
+    with open(_snapshot_path(data_dir), "w", encoding="utf-8") as fh:
+        json.dump(new, fh, indent=1)
+    report = f"Changes since last check ({time.strftime('%Y-%m-%d %H:%M')}):\n" + "\n".join(lines)
+    with open(report_path(data_dir), "w", encoding="utf-8") as fh:
+        fh.write(report)
+    return report
+
+
+def last_report(data_dir: str | None = None) -> str | None:
+    try:
+        with open(report_path(data_dir), encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
 # ------------------------------------------------------- station/mission ---
 
 def faction_role(name: str | None, camp: dict, sysdata: dict | None = None) -> str:

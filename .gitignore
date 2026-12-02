@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 data/
 campaign.json
+snapshot.json
+report.txt
+dist/

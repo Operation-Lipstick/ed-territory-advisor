@@ -1,0 +1,10 @@
+{
+  "name": "ed-territory-advisor",
+  "version": "2.0.0",
+  "description": "Elite Dangerous BGS and Powerplay territory strategist: system briefs, region scans, campaign targets, goal tracking and a quiet-takeover playbook. Shares its campaign with the COVAS:NEXT plugin.",
+  "author": {
+    "name": "Operation Lipstick"
+  },
+  "repository": "https://github.com/Operation-Lipstick/ed-territory-advisor",
+  "keywords": ["elite-dangerous", "bgs", "powerplay", "covas-next"]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "operation-lipstick",
+  "owner": {
+    "name": "Operation Lipstick"
+  },
+  "plugins": [
+    {
+      "name": "ed-territory-advisor",
+      "source": "./",
+      "description": "Elite Dangerous BGS and Powerplay territory strategist for Claude Code.",
+      "version": "2.0.0"
+    }
+  ]
+}
