@@ -142,7 +142,7 @@ Influence in a system always adds up to 100%, so every point you give a rival co
 
 ### Claude Code plugin (optional, gets updates)
 
-The repo is private, so your git must be signed in to a GitHub account that has access. Then, in Claude Code:
+In Claude Code:
 
 ```
 /plugin marketplace add Operation-Lipstick/ed-territory-advisor
@@ -159,7 +159,7 @@ Update later with `/plugin marketplace update operation-lipstick`.
 ## Sharing it
 
 - **Zip file**: `python tools/build.py` makes `dist/ED-Territory-Advisor.zip`. Send it over Discord or Drive.
-- **This repo**: collaborators get updates by downloading again or with `git pull`. Keep it private: the campaign plan is your opsec.
+- **This repo**: anyone can download it or `git clone` it, and get updates by downloading again or with `git pull`. Your campaign plan, targets, logs and simulator data stay in each player's own data folder and are never part of the repo, so keep that folder to your squadron.
 - **Same campaign for the whole squadron**: each install keeps its own campaign file. Agree on the faction names and targets and have everyone set the same campaign. The work log stays per player.
 
 ## Files
