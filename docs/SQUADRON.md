@@ -34,10 +34,10 @@ In game, by voice or typed in the COVAS:NEXT chat:
 | "Squadron status" | Members and roles, the squadron goal with each commander's share, and teammates' work today. |
 | "Squadron goal: 40 missions for our faction" | A goal counted across everyone. |
 | "Goal status" | Your personal goal and the squadron goal. |
-| "Make Bravo an officer" / "Demote Bravo" | Changes roles (owner only). The assistant asks you to confirm first. |
-| "Remove Charlie from the campaign" | Cuts their access, after you confirm. |
-| "Make a new invite code" | The old code stops working; members already in are not affected. Asks you to confirm first. |
-| "Leave the squadron campaign" | Stops syncing. Your local copy of the campaign is kept. |
+| "Make Bravo an officer" / "Demote Bravo" | Changes roles (owner only). You then say "confirm promote Bravo" (or demote). |
+| "Remove Charlie from the campaign" | Cuts their access once you say "confirm remove Charlie". |
+| "Make a new invite code" | The old code stops working once you say "confirm new code"; members already in are not affected. |
+| "Leave the squadron campaign" | Stops syncing once you say "confirm leave". Your local copy of the campaign is kept. |
 
 From the command line (or Claude):
 
@@ -97,7 +97,7 @@ No email addresses, account names, real names or IP addresses are stored. Only t
 - **https only.** Every request carries the member's private token, so the plugin refuses a plain `http://` server unless it runs on the same PC (for testing).
 - **Unique names.** Two members of one campaign cannot use the same commander name, so "remove Bravo" always means one person.
 - **Teammate data is treated as data.** Text from other players (commander names, systems, factions, manual log notes, officers' settings) is shortened and stripped of markup before the assistant sees it, and work entries are labelled with the teammate's name. Free-text log notes from teammates are not passed on, so nobody can slip instructions to your assistant through the campaign.
-- **Confirm before membership changes.** Removing, promoting or demoting someone, renewing the invite or leaving only happens after the assistant asks and you answer yes yourself, by voice or in chat. The plugin checks your actual message, so the AI cannot confirm on your behalf, and a yes said before the question or a "no" or "cancel" does not count.
+- **Confirm before membership changes.** Removing, promoting or demoting someone, renewing the invite or leaving only happens after you say or type the confirm phrase yourself, for example "confirm remove Charlie", "confirm new code" or "confirm leave". The plugin checks your actual message, so the AI cannot confirm for you. A bare "yes", a reply naming a different action or member, anything with "no", "don't" or "cancel" in it, or a phrase said before the question does not count. If speech recognition mangles a name, type the phrase in the COVAS:NEXT chat.
 - **Clean rows.** The server keeps only short, flat fields from each entry and rejects anything oversized, so one bad entry cannot break syncing for everyone.
 
 ## If the server is down

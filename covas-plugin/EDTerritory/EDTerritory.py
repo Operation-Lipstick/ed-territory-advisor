@@ -136,18 +136,38 @@ CACHE_PHRASES: dict[str, tuple[str, dict]] = {
 }
 
 
-_YES = {"yes", "yeah", "yep", "yup", "confirm", "confirmed", "affirmative", "sure", "correct", "ok", "okay"}
-_YES_PHRASES = ("do it", "go ahead")
-_NO = {"no", "nope", "not", "don't", "dont", "cancel", "stop", "negative", "wait", "never"}
+_CONFIRM_START = {"yes", "yeah", "yep", "confirm", "confirmed", "affirmative"}
+_NO = {"no", "nope", "not", "cancel", "stop", "negative", "wait", "never", "dont", "cant", "wont",
+       "shouldnt", "didnt", "isnt", "abort"}
+_VERBS = {"remove": {"remove", "kick"}, "promote": {"promote"}, "demote": {"demote"},
+          "new_code": {"code"}, "leave": {"leave"}}
 
 
-def _is_yes(text: str) -> bool:
-    """A plain yes from the commander, with no 'no' or 'cancel' in it."""
-    t = (text or "").lower()
-    words = {w.strip(".,!?'\"") for w in t.split()}
-    if words & _NO:
+def confirm_phrase(action: str, member: str) -> str:
+    return {"new_code": "confirm new code", "leave": "confirm leave"}.get(action, f"confirm {action} {member}")
+
+
+def _confirms(text: str, action: str, member: str) -> bool:
+    """True only for a short reply from the commander that starts with a yes,
+    names the action (and the member), and has no negative word in it.
+    So a yes cannot be lifted from a question the commander did not hear."""
+    t = (text or "").lower().replace("’", "'")
+    words = ["".join(ch for ch in w if ch.isalnum() or ch == "'").replace("'", "") for w in t.split()]
+    raw = [w for w in t.split()]
+    words = [w for w in words if w]
+    if not words or len(words) > 10 or words[0] not in _CONFIRM_START:
         return False
-    return bool(words & _YES) or any(p in t for p in _YES_PHRASES)
+    if set(words) & _NO or any(w.rstrip(".,!?").endswith("n't") for w in raw):
+        return False
+    if not set(words) & _VERBS[action]:
+        return False
+    if member:
+        name = ["".join(ch for ch in w if ch.isalnum()) for w in member.lower().split()]
+        name = [w for w in name if w and w not in ("cmdr", "commander")]
+        name = [w for w in name if len(w) >= 3] or name
+        if not any(w in words for w in name):
+            return False
+    return True
 
 
 def _state(projected_states: Any, key: str) -> dict:
@@ -341,13 +361,15 @@ class EDTerritory(PluginBase):
             # that arrives after this question counts, read in on_event.
             key = (args.action, args.member.strip().lower())
             confirmed = (self.pending_change == key and time.time() - self.pending_time <= 120
-                         and self.last_user_time > self.pending_time and _is_yes(self.last_user_text))
+                         and self.last_user_time > self.pending_time
+                         and _confirms(self.last_user_text, args.action, args.member.strip()))
             if not confirmed:
                 self.pending_change, self.pending_time = key, time.time()
                 what = {"new_code": "make a new invite code", "leave": "leave the squadron campaign"}.get(
                     args.action, f"{args.action} {args.member.strip()}")
-                return (f"Not done yet. Ask the commander: {what}? It only happens if the commander "
-                        "answers yes; then call this again with the same action within two minutes.")
+                phrase = confirm_phrase(args.action, args.member.strip())
+                return (f"Not done yet. Ask the commander: {what}? To go ahead they must say or type "
+                        f"'{phrase}' themselves; then call this again with the same action within two minutes.")
             self.pending_change = None
             if args.action == "leave":
                 return sync.leave(self.data_dir)
