@@ -136,38 +136,34 @@ CACHE_PHRASES: dict[str, tuple[str, dict]] = {
 }
 
 
-_CONFIRM_START = {"yes", "yeah", "yep", "confirm", "confirmed", "affirmative"}
-_NO = {"no", "nope", "not", "cancel", "stop", "negative", "wait", "never", "dont", "cant", "wont",
-       "shouldnt", "didnt", "isnt", "abort"}
-_VERBS = {"remove": {"remove", "kick"}, "promote": {"promote"}, "demote": {"demote"},
-          "new_code": {"code"}, "leave": {"leave"}}
+_TITLES = {"cmdr", "commander"}
+_LEADING_YES = {"yes", "yeah", "yep", "affirmative"}
 
 
 def confirm_phrase(action: str, member: str) -> str:
     return {"new_code": "confirm new code", "leave": "confirm leave"}.get(action, f"confirm {action} {member}")
 
 
+def _norm_words(text: str) -> list[str]:
+    """Lowercase words of letters and digits only, without the CMDR title."""
+    out = []
+    for w in (text or "").lower().split():
+        w = "".join(ch for ch in w if ch.isalnum())
+        if w and w not in _TITLES:
+            out.append(w)
+    return out
+
+
 def _confirms(text: str, action: str, member: str) -> bool:
-    """True only for a short reply from the commander that starts with a yes,
-    names the action (and the member), and has no negative word in it.
-    So a yes cannot be lifted from a question the commander did not hear."""
-    t = (text or "").lower().replace("’", "'")
-    words = ["".join(ch for ch in w if ch.isalnum() or ch == "'").replace("'", "") for w in t.split()]
-    raw = [w for w in t.split()]
-    words = [w for w in words if w]
-    if not words or len(words) > 10 or words[0] not in _CONFIRM_START:
-        return False
-    if set(words) & _NO or any(w.rstrip(".,!?").endswith("n't") for w in raw):
-        return False
-    if not set(words) & _VERBS[action]:
-        return False
-    if member:
-        name = ["".join(ch for ch in w if ch.isalnum()) for w in member.lower().split()]
-        name = [w for w in name if w and w not in ("cmdr", "commander")]
-        name = [w for w in name if len(w) >= 3] or name
-        if not any(w in words for w in name):
-            return False
-    return True
+    """True only if the commander's reply is exactly the confirm phrase for this
+    change (for example 'confirm remove Charlie Nine'), optionally after one
+    leading 'yes'. Case, punctuation and the CMDR title are ignored; nothing
+    else may be added or left out."""
+    want = _norm_words(confirm_phrase(action, member))
+    got = _norm_words(text)
+    if len(got) == len(want) + 1 and got[0] in _LEADING_YES:
+        got = got[1:]
+    return bool(want) and got == want
 
 
 def _state(projected_states: Any, key: str) -> dict:

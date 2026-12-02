@@ -27,7 +27,7 @@ The server stores campaign data and in-game commander names only: no emails, acc
 - The plugin only talks to the server over https (plain http only for a test server on the same PC), because every request carries a member's token.
 - Commander names are unique within a campaign, so removing or promoting someone by name can never hit the wrong person.
 - Everything that comes from other players is shortened, stripped of markup and labelled before the AI reads it, and teammates' free-text notes are not passed on. Why: shared data reaches your assistant, and a teammate should not be able to slip instructions into it.
-- Removing, promoting or demoting members, renewing the invite and leaving need the commander to say or type a confirm phrase that names the change, like "confirm remove Charlie". The plugin reads the commander's real message from COVAS:NEXT, so the AI cannot confirm by itself or get a yes for something the commander did not hear.
+- Removing, promoting or demoting members, renewing the invite and leaving need the commander to say or type the exact confirm phrase, like "confirm remove Charlie Nine" with the full commander name. The plugin reads the commander's real message from COVAS:NEXT and compares it word for word, so the AI cannot confirm by itself or get a yes for something the commander did not hear.
 - The server keeps only short, flat fields per entry and rejects oversized ones, instead of cutting them mid-way, so a bad entry can never break syncing.
 
 ### Token cost
