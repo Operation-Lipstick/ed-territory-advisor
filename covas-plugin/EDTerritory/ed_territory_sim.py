@@ -123,6 +123,24 @@ def _read_jsonl(data_dir: str | None, name: str) -> list[dict]:
         return []
 
 
+def _rows(data_dir: str | None, kind: str) -> list[dict]:
+    """Own observations or outcomes plus teammates' ones from a squadron
+    campaign. Observations of the same system, faction and day count once."""
+    own = _read_jsonl(data_dir, f"{kind}.jsonl")
+    sync = core._sync()
+    team = sync.team_rows(kind, data_dir) if sync else []
+    if kind != "observations":
+        return own + team
+    seen, out = set(), []
+    for o in own + team:
+        key = (o.get("system"), o.get("faction"), (o.get("utc") or o.get("time") or "")[:10])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(o)
+    return out
+
+
 def pop_scale(population: float | None, model: dict) -> float:
     pop = max(float(population or model["pop_reference"]), 100.0)
     s = (model["pop_reference"] / pop) ** model["pop_exponent"]
@@ -517,8 +535,7 @@ def work_units(entry: dict, model: dict) -> dict[str, float]:
 def record_observations(old_snap: dict, new_snap: dict, since: str | None, data_dir: str | None = None) -> int:
     """Pair logged work between two snapshots with the influence change seen."""
     model = load_model(data_dir)
-    camp = core.load_campaign(data_dir)
-    entries = [e for e in camp.get("log", []) if e.get("kind") and (not since or e.get("time", "") > since)]
+    entries = [e for e in core.campaign_log(data_dir) if e.get("kind") and (not since or e.get("time", "") > since)]
     n = 0
     for system, now in new_snap.items():
         if system.startswith("_"):
@@ -538,11 +555,13 @@ def record_observations(old_snap: dict, new_snap: dict, since: str | None, data_
             if not was:
                 continue
             in_conflict = any(s in core.CONFLICT_STATES for s in cur["states"] + was["states"])
-            _append(data_dir, "observations.jsonl", {
+            row = {
                 "time": time.strftime("%Y-%m-%d %H:%M"), "system": system, "faction": f,
                 "population": pop, "units": round(units.get(f, 0.0), 3),
                 "delta": round(cur["inf"] - was["inf"], 3), "conflict": in_conflict,
-            })
+            }
+            _append(data_dir, "observations.jsonl", row)
+            core._queue("observations", row, data_dir)
             n += 1
     return n
 
@@ -554,7 +573,10 @@ def calibrate(data_dir: str | None = None) -> str:
     so a handful of noisy days cannot swing the model wildly.
     """
     model = load_model(data_dir)
-    obs = [o for o in _read_jsonl(data_dir, "observations.jsonl") if not o.get("conflict")]
+    sync = core._sync()
+    if sync and sync.linked(data_dir):
+        sync.pull(data_dir, force=True)
+    obs = [o for o in _rows(data_dir, "observations") if not o.get("conflict")]
     if not obs:
         return "No observations yet. Run 'changes' daily while logging work to collect them."
     worked = [o for o in obs if o["units"] > 0]
@@ -592,17 +614,17 @@ def calibrate(data_dir: str | None = None) -> str:
 
 def record_outcome(system: str, strategy: str, success: bool, days: int | None = None,
                    note: str = "", data_dir: str | None = None) -> str:
-    _append(data_dir, "outcomes.jsonl", {
-        "time": time.strftime("%Y-%m-%d %H:%M"), "system": system, "strategy": strategy,
-        "success": bool(success), "days": days, "note": note,
-    })
+    row = {"time": time.strftime("%Y-%m-%d %H:%M"), "system": system, "strategy": strategy,
+           "success": bool(success), "days": days, "note": note}
+    _append(data_dir, "outcomes.jsonl", row)
+    core._queue("outcomes", row, data_dir)
     rec = outcome_record(data_dir).get(strategy, {})
     return f"Recorded. {strategy}: {rec.get('successes', 0)} of {rec.get('trials', 0)} real campaigns succeeded."
 
 
 def outcome_record(data_dir: str | None = None) -> dict[str, dict]:
     out: dict[str, dict] = {}
-    for o in _read_jsonl(data_dir, "outcomes.jsonl"):
+    for o in _rows(data_dir, "outcomes"):
         r = out.setdefault(o["strategy"], {"trials": 0, "successes": 0, "days": []})
         r["trials"] += 1
         if o["success"]:
@@ -614,7 +636,7 @@ def outcome_record(data_dir: str | None = None) -> dict[str, dict]:
 
 def learnings(data_dir: str | None = None) -> str:
     model = load_model(data_dir)
-    obs = _read_jsonl(data_dir, "observations.jsonl")
+    obs = _rows(data_dir, "observations")
     sims = _read_jsonl(data_dir, "sim_history.jsonl")
     rec = outcome_record(data_dir)
     lines = [f"Model: influence per unit {model['influence_per_unit']}, background noise {model['background_noise']}, "

@@ -1,0 +1,9 @@
+name = "ed-territory-sync"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ed-territory-sync"
+# Replace with the id printed by: npx wrangler d1 create ed-territory-sync
+database_id = "00000000-0000-0000-0000-000000000000"

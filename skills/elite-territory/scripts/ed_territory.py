@@ -8,6 +8,7 @@
   python ed_territory.py targets [list|add|remove|clear|next] [SYSTEM]
   python ed_territory.py goal [ACTIVITY COUNT] [--faction F] [--system S]
   python ed_territory.py changes        (no AI needed; safe to schedule after the daily tick)
+  python ed_territory.py squadron [status|create|join|leave|invite|new-code|remove|promote|demote|sync] [ARG]
 
 Campaign data is stored where COVAS:NEXT keeps it if the plugin is installed,
 so Claude and the in-game assistant share one campaign.
@@ -34,6 +35,7 @@ else:
 
 import ed_territory_core as core  # noqa: E402
 import ed_territory_sim as sim  # noqa: E402
+import ed_territory_sync as sync  # noqa: E402
 
 
 def shared_data_dir() -> str:
@@ -110,6 +112,15 @@ def main() -> None:
     g.add_argument("count", nargs="?", type=int, default=0)
     g.add_argument("--faction", default="")
     g.add_argument("--system", default="")
+    g.add_argument("--squadron", action="store_true", help="a goal counted across the whole squadron campaign")
+    g.add_argument("--stop", action="store_true")
+
+    sq = sub.add_parser("squadron", help="shared campaign with other commanders")
+    sq.add_argument("action", nargs="?", default="status",
+                    choices=["status", "create", "join", "leave", "invite", "new-code", "remove", "promote", "demote", "sync"])
+    sq.add_argument("arg", nargs="?", default="", help="create: campaign name. join: invite. remove/promote/demote: commander")
+    sq.add_argument("--server", default="", help="squadron server address (create, or join with a bare code)")
+    sq.add_argument("--commander", default="", help="your commander name if the journal has none")
 
     a = p.parse_args()
     data_dir = os.environ.get("ED_TERRITORY_DATA") or shared_data_dir()
@@ -133,8 +144,15 @@ def main() -> None:
             "our_power": a.our_power, "target_power": a.target_power,
             "goal": a.goal, "home_system": a.home, "strategy": a.strategy,
         }
-        camp = core.update_campaign(data_dir, **fields)
+        sync.pull(data_dir)
+        try:
+            camp = core.update_campaign(data_dir, **fields)
+        except PermissionError as e:
+            sys.exit(str(e))
+        note = camp.pop("_sync", "")
         print(json.dumps(camp, indent=2))
+        if note.strip():
+            print(note.strip())
     elif a.cmd == "log":
         core.log_op(a.system, a.faction, a.activity, a.note, data_dir)
         print("logged")
@@ -182,10 +200,47 @@ def main() -> None:
     elif a.cmd == "outcome":
         print(sim.record_outcome(a.system, a.strategy, a.result == "success", a.days, a.note, data_dir))
     elif a.cmd == "goal":
-        if a.activity and a.count:
-            print(core.set_goal(a.activity, a.count, a.faction, a.system, data_dir))
+        if a.stop:
+            if a.squadron:
+                print(core.stop_squad_goal(data_dir))
+            else:
+                camp = core.load_campaign(data_dir)
+                camp.pop("goal_run", None)
+                core.save_campaign(camp, data_dir)
+                print("Goal tracking stopped.")
+        elif a.activity and a.count:
+            if a.squadron:
+                print(core.set_squad_goal(a.activity, a.count, a.faction, a.system, data_dir))
+            else:
+                print(core.set_goal(a.activity, a.count, a.faction, a.system, data_dir))
         else:
             print(core.goal_status(data_dir))
+    elif a.cmd == "squadron":
+        act, arg = a.action, a.arg.strip()
+        if act == "status":
+            print(sync.status(data_dir))
+        elif act == "create":
+            print(sync.create(arg, a.commander, a.server, data_dir))
+        elif act == "join":
+            if not arg:
+                sys.exit("Give the invite, like ABCD-EFGH@server.")
+            print(sync.join(arg, a.commander, a.server, data_dir))
+        elif act == "leave":
+            print(sync.leave(data_dir))
+        elif act in ("invite", "new-code"):
+            print(sync.invite(act == "new-code", data_dir))
+        elif act == "sync":
+            sent = sync.flush(data_dir)
+            view = sync.pull(data_dir, force=True)
+            print(f"Sent {sent} rows, {sync.pending(data_dir)} still waiting. "
+                  + ("Pulled the latest from the squadron." if view else "Could not reach the server."))
+        else:
+            if not arg:
+                sys.exit("Give the commander name.")
+            if act == "remove":
+                print(sync.remove(arg, data_dir))
+            else:
+                print(sync.set_role(arg, "officer" if act == "promote" else "member", data_dir))
 
 
 if __name__ == "__main__":

@@ -5,3 +5,10 @@ campaign.json
 snapshot.json
 report.txt
 dist/
+server/node_modules/
+server/.wrangler/
+sync.json
+outbox.jsonl
+team_log.json
+team_*.jsonl
+covas-plugin/EDTerritory/server.txt

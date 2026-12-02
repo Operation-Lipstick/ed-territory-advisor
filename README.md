@@ -33,6 +33,8 @@ Ask your assistant in plain speech or type it in chat. It picks the right tool o
 | "Simulate this system" | Plays seven takeover strategies out hundreds of times on the current data and names the best three, with success chance, days and how visible each is. |
 | "We're running dilution" | Saves the strategy in use, so real results train the simulator. |
 | "What has the simulator learned?" | Model values, real win record per strategy, most successful strategies. |
+| "Create a squadron campaign" / "Join campaign ABCD-EFGH@server" | Shares one campaign with your squadron: same targets and plan, everyone's work counted, pooled learning. |
+| "Squadron status" | Members, the squadron goal with each commander's share, teammates' work today. |
 
 Missions, trade, data and bounty handins are logged automatically from game events, so nobody has to report their work.
 
@@ -48,7 +50,7 @@ Say you jump into a system and ask "Can we take this one?":
 
 The AI never guesses influence numbers. They come straight from the game, or from EDSM for systems you are not in.
 
-Some common phrases skip the AI's tool-picking step entirely, through COVAS:NEXT's own action cache: "brief me", "what changed", "campaign status", "check my missions", "next target", "list targets", "goal status", "how many left", "station advice", "what should I do here".
+Some common phrases skip the AI's tool-picking step entirely, through COVAS:NEXT's own action cache: "brief me", "what changed", "simulate this system", "run the simulator", "campaign status", "check my missions", "squadron status", "what's the invite code", "next target", "list targets", "goal status", "how many left", "station advice", "what should I do here".
 
 When you ask to go somewhere, the plugin only picks the system. The route is plotted by COVAS:NEXT's built-in `plotToTarget` action. The plugin never presses keys itself.
 
@@ -57,10 +59,10 @@ When you ask to go somewhere, the plugin only picks the system. The route is plo
 | Tool | Actions | When it is offered |
 |---|---|---|
 | `territory_intel` | brief, region, changes, playbook, simulate, learnings | always |
-| `territory_campaign` | show, set (including strategy), log, missions | always |
+| `territory_campaign` | show, set (including strategy), log, missions, and squadron: squadron, create, join, leave, invite, new_code, remove, promote, demote | always |
 | `territory_targets` | list, add, remove, clear, next | always |
 | `territory_station` | (none) | only while docked in your ship |
-| `territory_goal` | start, status, stop | always |
+| `territory_goal` | start, status, stop (personal or squadron) | always |
 
 All tools need **Actions** turned on in COVAS:NEXT, the same switch its own ship controls use.
 
@@ -85,10 +87,14 @@ python skills/elite-territory/scripts/ed_territory.py simulate Gongali
 python skills/elite-territory/scripts/ed_territory.py simulate scenario.json --strategies direct,examples/strategies/slow_dilute_then_strike.json
 ```
 
+### Squadron campaigns
+
+One commander creates a campaign and shares an invite like `ABCD-EFGH@sync.example.com`; everyone who joins gets the same targets and plan, their work counts toward a squadron goal, and the simulator learns from all of them. Owners and officers steer the plan; members add work. It runs on a small server your squadron hosts on Cloudflare's free plan (code in `server/`). Full guide, including the one-time server setup: [docs/SQUADRON.md](docs/SQUADRON.md).
+
 ### What it does not do
 
 - It does not fly, fight, accept or complete missions, or repeat any activity for you. Goal tracking only counts what you do yourself.
-- It sends nothing anywhere except EDSM lookups by system name.
+- It sends nothing anywhere except EDSM lookups by system name, and, only if you join a squadron campaign, campaign data and your commander name to your squadron's own server.
 - It cannot read the mission board itself (the game does not log it), so it tells you which factions' missions to pick.
 
 Playbook topics: layers, influence basics, raise influence, quiet pressure, conflicts, states, elections, dilution, regional campaign, powerplay, undermining, opsec.
@@ -160,7 +166,7 @@ Update later with `/plugin marketplace update operation-lipstick`.
 
 - **Zip file**: `python tools/build.py` makes `dist/ED-Territory-Advisor.zip`. Send it over Discord or Drive.
 - **This repo**: anyone can download it or `git clone` it, and get updates by downloading again or with `git pull`. Your campaign plan, targets, logs and simulator data stay in each player's own data folder and are never part of the repo, so keep that folder to your squadron.
-- **Same campaign for the whole squadron**: each install keeps its own campaign file. Agree on the faction names and targets and have everyone set the same campaign. The work log stays per player.
+- **Same campaign for the whole squadron**: use a squadron campaign (see above). Without one, each install keeps its own campaign file and work log.
 
 ## Files
 
@@ -169,7 +175,10 @@ Update later with `/plugin marketplace update operation-lipstick`.
 | `covas-plugin/EDTerritory/EDTerritory.py` | COVAS:NEXT plugin: five tools, event tracking, phrase cache |
 | `covas-plugin/EDTerritory/ed_territory_core.py` | Journal reader, EDSM client, analysis, change report (shared by everything) |
 | `covas-plugin/EDTerritory/ed_territory_sim.py` | Outcome simulator, scenario export and learning |
+| `covas-plugin/EDTerritory/ed_territory_sync.py` | Squadron campaign sync client |
+| `server/` | Squadron sync server (Cloudflare Worker and D1 schema) |
 | `docs/SIMULATOR.md` | Simulator guide and file formats |
+| `docs/SQUADRON.md` | Squadron campaigns and server setup |
 | `examples/strategies/` | Example custom strategy files |
 | `covas-plugin/EDTerritory/playbook.md` | Tactics the assistant reads from |
 | `covas-plugin/EDTerritory/manifest.json` | COVAS:NEXT plugin manifest |

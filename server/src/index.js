@@ -1,0 +1,316 @@
+// ED Territory Advisor squadron sync server (Cloudflare Worker + D1).
+//
+// One campaign is shared by a group of commanders. The owner creates it and
+// gets a join code; anyone with the code can join. Each member gets a private
+// token that the plugin stores locally. Only in-game commander names and
+// campaign data are stored: no emails, accounts or IP addresses.
+
+const MAX_BODY = 256 * 1024;
+const MAX_BATCH = 500;
+const MAX_MEMBERS = 100;
+const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
+const SHARED_FIELDS = [
+  "our_faction", "target_faction", "our_power", "target_power", "goal",
+  "home_system", "targets", "strategy", "strategy_started", "squad_goal",
+];
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+const now = () => new Date().toISOString().slice(0, 16).replace("T", " ");
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status, headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+function randomToken(bytes = 32) {
+  const b = crypto.getRandomValues(new Uint8Array(bytes));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function randomCode() {
+  const b = crypto.getRandomValues(new Uint8Array(8));
+  const c = [...b].map((x) => CODE_ALPHABET[x % CODE_ALPHABET.length]).join("");
+  return `${c.slice(0, 4)}-${c.slice(4)}`;
+}
+
+function normCode(code) {
+  const c = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : "";
+}
+
+async function sha256(text) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+function clip(v, n = 120) {
+  return v == null ? null : String(v).slice(0, n);
+}
+
+function commanderName(v) {
+  const s = String(v || "").trim().replace(/\s+/g, " ").slice(0, 40);
+  if (!s) throw new HttpError(400, "Commander name is required.");
+  return s;
+}
+
+function cleanSettings(input) {
+  const out = {};
+  for (const k of SHARED_FIELDS) {
+    if (!(k in (input || {}))) continue;
+    const v = input[k];
+    if (k === "targets") {
+      out[k] = Array.isArray(v) ? v.slice(0, 200).map((s) => clip(s, 80)).filter(Boolean) : [];
+    } else if (k === "squad_goal") {
+      if (v && typeof v === "object") {
+        out[k] = {
+          activity: clip(v.activity, 20), count: Math.max(1, Math.min(100000, parseInt(v.count) || 1)),
+          faction: clip(v.faction, 80) || "", system: clip(v.system, 80) || "",
+          started: clip(v.started, 16) || now(),
+        };
+      } else out[k] = null;
+    } else {
+      out[k] = v == null || v === "" ? null : clip(v, 200);
+    }
+  }
+  return out;
+}
+
+async function readBody(request) {
+  const text = await request.text();
+  if (text.length > MAX_BODY) throw new HttpError(413, "Request too large.");
+  if (!text) return {};
+  try { return JSON.parse(text); } catch { throw new HttpError(400, "Body must be JSON."); }
+}
+
+async function auth(request, env) {
+  const h = request.headers.get("authorization") || "";
+  const token = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
+  if (!token) throw new HttpError(401, "Missing token.");
+  const me = await env.DB.prepare(
+    "SELECT m.*, c.name AS campaign_name FROM members m JOIN campaigns c ON c.id = m.campaign_id " +
+    "WHERE m.token_hash = ? AND m.removed = 0").bind(await sha256(token)).first();
+  if (!me) throw new HttpError(401, "Not a member of this campaign (removed, or the token is wrong).");
+  await env.DB.prepare("UPDATE members SET last_seen = ? WHERE id = ?").bind(now(), me.id).run();
+  return me;
+}
+
+function requireRole(me, roles) {
+  if (!roles.includes(me.role)) throw new HttpError(403, `Only the ${roles.join(" or ")} can do that.`);
+}
+
+async function newMember(env, campaignId, commander, role) {
+  const token = randomToken();
+  const id = randomToken(9);
+  await env.DB.prepare(
+    "INSERT INTO members (id, campaign_id, commander, role, token_hash, joined, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(id, campaignId, commander, role, await sha256(token), now(), now()).run();
+  return { id, token };
+}
+
+async function goalProgress(env, campaignId, settings) {
+  const g = settings.squad_goal;
+  if (!g || !g.activity) return null;
+  const rows = await env.DB.prepare(
+    "SELECT w.faction, w.system, m.commander FROM work w JOIN members m ON m.id = w.member_id " +
+    "WHERE w.campaign_id = ? AND w.kind = ? AND w.time >= ?").bind(campaignId, g.activity, g.started || "").all();
+  const per = {};
+  let done = 0;
+  for (const r of rows.results) {
+    if (g.faction && !(r.faction || "").toLowerCase().includes(g.faction.toLowerCase())) continue;
+    if (g.system && (r.system || "").toLowerCase() !== g.system.toLowerCase()) continue;
+    done += 1;
+    per[r.commander] = (per[r.commander] || 0) + 1;
+  }
+  return { ...g, done, by_commander: per };
+}
+
+async function campaignView(env, me) {
+  const c = await env.DB.prepare("SELECT * FROM campaigns WHERE id = ?").bind(me.campaign_id).first();
+  const settings = JSON.parse(c.settings || "{}");
+  const members = (await env.DB.prepare(
+    "SELECT id, commander, role, joined, last_seen FROM members WHERE campaign_id = ? AND removed = 0 ORDER BY joined")
+    .bind(me.campaign_id).all()).results;
+  return {
+    campaign_id: c.id, name: c.name, settings, updated: c.updated, members,
+    me: { id: me.id, commander: me.commander, role: me.role },
+    join_code: me.role === "member" ? null : c.join_code,
+    goal: await goalProgress(env, c.id, settings),
+  };
+}
+
+// ------------------------------------------------------------------ routes ---
+
+async function createCampaign(request, env) {
+  const body = await readBody(request);
+  const name = clip(String(body.name || "").trim(), 60) || "Campaign";
+  const commander = commanderName(body.commander);
+  const id = randomToken(12);
+  let code = randomCode();
+  for (let i = 0; i < 5; i++) {
+    const clash = await env.DB.prepare("SELECT 1 FROM campaigns WHERE join_code = ?").bind(code).first();
+    if (!clash) break;
+    code = randomCode();
+  }
+  await env.DB.prepare("INSERT INTO campaigns (id, name, join_code, settings, created, updated) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(id, name, code, JSON.stringify(cleanSettings(body.settings)), now(), now()).run();
+  const m = await newMember(env, id, commander, "owner");
+  return json({ campaign_id: id, name, join_code: code, member_id: m.id, token: m.token, role: "owner" }, 201);
+}
+
+async function joinCampaign(request, env) {
+  const body = await readBody(request);
+  const code = normCode(body.join_code);
+  const commander = commanderName(body.commander);
+  const c = code && await env.DB.prepare("SELECT * FROM campaigns WHERE join_code = ?").bind(code).first();
+  if (!c) throw new HttpError(404, "No campaign with that join code.");
+  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM members WHERE campaign_id = ? AND removed = 0")
+    .bind(c.id).first();
+  if (count.n >= MAX_MEMBERS) throw new HttpError(409, "This campaign is full.");
+  const m = await newMember(env, c.id, commander, "member");
+  return json({ campaign_id: c.id, name: c.name, member_id: m.id, token: m.token, role: "member",
+    settings: JSON.parse(c.settings || "{}") }, 201);
+}
+
+async function patchCampaign(request, env, me) {
+  requireRole(me, ["owner", "officer"]);
+  const body = await readBody(request);
+  const c = await env.DB.prepare("SELECT settings FROM campaigns WHERE id = ?").bind(me.campaign_id).first();
+  const settings = { ...JSON.parse(c.settings || "{}"), ...cleanSettings(body.settings) };
+  const name = body.name ? clip(String(body.name).trim(), 60) : null;
+  await env.DB.prepare("UPDATE campaigns SET settings = ?, name = COALESCE(?, name), updated = ? WHERE id = ?")
+    .bind(JSON.stringify(settings), name, now(), me.campaign_id).run();
+  return json(await campaignView(env, me));
+}
+
+async function rotateCode(env, me) {
+  requireRole(me, ["owner", "officer"]);
+  const code = randomCode();
+  await env.DB.prepare("UPDATE campaigns SET join_code = ?, updated = ? WHERE id = ?").bind(code, now(), me.campaign_id).run();
+  return json({ join_code: code });
+}
+
+async function findMember(env, me, who) {
+  const rows = (await env.DB.prepare(
+    "SELECT id, commander, role FROM members WHERE campaign_id = ? AND removed = 0").bind(me.campaign_id).all()).results;
+  const w = String(who || "").toLowerCase();
+  const m = rows.find((r) => r.id === who) || rows.find((r) => r.commander.toLowerCase() === w);
+  if (!m) throw new HttpError(404, "No member by that name.");
+  return m;
+}
+
+async function removeMember(request, env, me) {
+  requireRole(me, ["owner", "officer"]);
+  const body = await readBody(request);
+  const m = await findMember(env, me, body.member);
+  if (m.role === "owner") throw new HttpError(403, "The owner cannot be removed.");
+  if (me.role === "officer" && m.role !== "member") throw new HttpError(403, "Officers can only remove members.");
+  await env.DB.prepare("UPDATE members SET removed = 1 WHERE id = ?").bind(m.id).run();
+  return json({ removed: m.commander });
+}
+
+async function setRole(request, env, me) {
+  requireRole(me, ["owner"]);
+  const body = await readBody(request);
+  const role = String(body.role || "");
+  if (!["officer", "member"].includes(role)) throw new HttpError(400, "Role must be officer or member.");
+  const m = await findMember(env, me, body.member);
+  if (m.role === "owner") throw new HttpError(403, "The owner's role cannot change.");
+  await env.DB.prepare("UPDATE members SET role = ? WHERE id = ?").bind(role, m.id).run();
+  return json({ commander: m.commander, role });
+}
+
+async function leave(env, me) {
+  if (me.role === "owner") {
+    const other = await env.DB.prepare(
+      "SELECT id, commander FROM members WHERE campaign_id = ? AND removed = 0 AND id != ? " +
+      "ORDER BY CASE role WHEN 'officer' THEN 0 ELSE 1 END, joined LIMIT 1").bind(me.campaign_id, me.id).first();
+    if (other) await env.DB.prepare("UPDATE members SET role = 'owner' WHERE id = ?").bind(other.id).run();
+    await env.DB.prepare("UPDATE members SET removed = 1 WHERE id = ?").bind(me.id).run();
+    return json({ left: true, new_owner: other ? other.commander : null });
+  }
+  await env.DB.prepare("UPDATE members SET removed = 1 WHERE id = ?").bind(me.id).run();
+  return json({ left: true });
+}
+
+async function postRows(request, env, me, table) {
+  const body = await readBody(request);
+  const rows = Array.isArray(body.rows) ? body.rows.slice(0, MAX_BATCH) : [];
+  const stmts = [];
+  for (const r of rows) {
+    if (!r || typeof r !== "object") continue;
+    const data = JSON.stringify(r).slice(0, 4000);
+    if (table === "work") {
+      if (!r.client_id) continue;
+      stmts.push(env.DB.prepare(
+        "INSERT OR IGNORE INTO work (campaign_id, member_id, client_id, time, system, faction, kind, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(me.campaign_id, me.id, clip(r.client_id, 64), clip(r.utc, 16) || now(),
+          clip(r.system, 80), clip(r.faction, 80), clip(r.kind, 20), data));
+    } else if (table === "observations") {
+      if (!r.system || !r.faction) continue;
+      stmts.push(env.DB.prepare(
+        "INSERT OR IGNORE INTO observations (campaign_id, member_id, system, faction, day, data) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(me.campaign_id, me.id, clip(r.system, 80), clip(r.faction, 80), clip(r.utc || r.time, 10) || now().slice(0, 10), data));
+    } else {
+      if (!r.client_id) continue;
+      stmts.push(env.DB.prepare(
+        "INSERT OR IGNORE INTO outcomes (campaign_id, member_id, client_id, data) VALUES (?, ?, ?, ?)")
+        .bind(me.campaign_id, me.id, clip(r.client_id, 64), data));
+    }
+  }
+  let added = 0;
+  for (let i = 0; i < stmts.length; i += 50) {
+    const res = await env.DB.batch(stmts.slice(i, i + 50));
+    added += res.reduce((n, r) => n + (r.meta?.changes || 0), 0);
+  }
+  const out = { received: rows.length, added };
+  if (table === "work") {
+    const c = await env.DB.prepare("SELECT settings FROM campaigns WHERE id = ?").bind(me.campaign_id).first();
+    out.goal = await goalProgress(env, me.campaign_id, JSON.parse(c.settings || "{}"));
+  }
+  return json(out);
+}
+
+async function getRows(url, env, me, table) {
+  const after = parseInt(url.searchParams.get("after") || "0") || 0;
+  const limit = Math.min(1000, parseInt(url.searchParams.get("limit") || "500") || 500);
+  const res = await env.DB.prepare(
+    `SELECT t.seq, t.member_id, t.data, m.commander FROM ${table} t LEFT JOIN members m ON m.id = t.member_id ` +
+    "WHERE t.campaign_id = ? AND t.seq > ? ORDER BY t.seq LIMIT ?").bind(me.campaign_id, after, limit).all();
+  const rows = res.results.map((r) => ({ ...JSON.parse(r.data), seq: r.seq, member_id: r.member_id, commander: r.commander }));
+  return json({ rows, last: rows.length ? rows[rows.length - 1].seq : after, more: rows.length === limit });
+}
+
+const TABLES = { work: "work", observations: "observations", outcomes: "outcomes" };
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, "");
+    const method = request.method;
+    try {
+      if (path === "" || path === "/v1") return json({ service: "ed-territory-sync", version: 1 });
+      if (method === "POST" && path === "/v1/campaigns") return await createCampaign(request, env);
+      if (method === "POST" && path === "/v1/join") return await joinCampaign(request, env);
+
+      const me = await auth(request, env);
+      if (method === "GET" && path === "/v1/campaign") return json(await campaignView(env, me));
+      if (method === "PATCH" && path === "/v1/campaign") return await patchCampaign(request, env, me);
+      if (method === "POST" && path === "/v1/code") return await rotateCode(env, me);
+      if (method === "POST" && path === "/v1/members/remove") return await removeMember(request, env, me);
+      if (method === "POST" && path === "/v1/members/role") return await setRole(request, env, me);
+      if (method === "POST" && path === "/v1/leave") return await leave(env, me);
+      const m = path.match(/^\/v1\/(work|observations|outcomes)$/);
+      if (m && method === "POST") return await postRows(request, env, me, TABLES[m[1]]);
+      if (m && method === "GET") return await getRows(url, env, me, TABLES[m[1]]);
+      throw new HttpError(404, "Not found.");
+    } catch (e) {
+      if (e instanceof HttpError) return json({ error: e.message }, e.status);
+      console.error(e);
+      return json({ error: "Server error." }, 500);
+    }
+  },
+};

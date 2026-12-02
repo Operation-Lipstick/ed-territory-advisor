@@ -2,6 +2,30 @@
 
 What changed in each version and why. Newest first.
 
+## 2.2.0: squadron campaigns
+
+Goal of this release: let a whole squadron run one campaign together, with invites, instead of each commander keeping a separate copy.
+
+### What was added
+
+- **Squadron sync server** (`server/`): a small Cloudflare Worker with a D1 database that the squadron hosts itself, on Cloudflare's free plan. Why: a shared campaign needs one place everyone can reach, and hosting it yourselves keeps the plan out of anyone else's hands.
+- **Create, invite, join**: the owner creates a campaign and gets an invite like `ABCD-EFGH@server`; anyone with it can join, by voice, chat or command line. Invites can be renewed and members removed. Why: joining has to be one step, and a leaked code has to be easy to shut off.
+- **Roles**: owner, officers and members. Only the owner and officers can change settings, targets and the squadron goal. Why: so the plan cannot drift when ten people talk to their assistants at once.
+- **Shared plan**: factions, powers, goal text, home system, target list and the strategy in use are kept in step for everyone.
+- **Squadron goals**: a goal counted across every member, with each commander's share. Personal goals still work and stay private.
+- **Shared work log**: everyone's automatically logged work is sent to the server in the background. Squadron status shows who did what today.
+- **Pooled learning**: the simulator's observations and real campaign results are shared, and `changes` counts teammates' work when it measures what moved influence. Why: the simulator learns several times faster from a whole squadron, and one person's view of a system misses everyone else's work.
+- **Works offline**: if the server cannot be reached, work waits in an outbox and is sent later. Nothing in game waits on the network.
+- **docs/SQUADRON.md**: how to use it, server setup, what the server stores and the privacy notes.
+
+### Privacy
+
+The server stores campaign data and in-game commander names only: no emails, account names, real names or IP addresses. Each member has a private token, stored on the server only as a hash. The server address appears in invites, so the guide explains how to keep a personal name out of it.
+
+### Token cost
+
+The squadron actions add about 140 tokens to the tool list sent with each request (558 characters of schema). Two new phrases skip the AI's tool-picking step: "squadron status" and "what's the invite code".
+
 ## 2.1.0: outcome simulator that learns
 
 Goal of this release: try takeover strategies against real data before committing a week of squadron time to one, and have the tool get more accurate the more you play.

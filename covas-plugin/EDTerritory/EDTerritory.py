@@ -20,6 +20,7 @@ import json
 import os
 import random
 import sys
+import threading
 from typing import Any, Literal, override
 
 from pydantic import BaseModel, Field
@@ -35,6 +36,7 @@ if PLUGIN_DIR not in sys.path:
 
 import ed_territory_core as core  # noqa: E402
 import ed_territory_sim as sim  # noqa: E402
+import ed_territory_sync as sync  # noqa: E402
 
 GOAL_EVENT = "territory_goal_done"
 
@@ -70,9 +72,13 @@ class IntelArgs(Lean):
 
 
 class CampaignArgs(Lean):
-    action: Literal["show", "set", "log", "missions"] = Field(
+    action: Literal["show", "set", "log", "missions", "squadron", "create", "join", "leave", "invite",
+                    "new_code", "remove", "promote", "demote"] = Field(
         default="show",
-        description="show: campaign and recent work. set: save fields. log: record work not auto-logged. missions: sort active missions by who they help.")
+        description="show: campaign and recent work. set: save fields. log: record work not auto-logged. missions: sort active missions by who they help. "
+                    "Squadron (shared campaign): squadron status, create, join, leave, invite code, new_code, remove/promote/demote a member.")
+    code: str = Field(default="", description="join: invite like ABCD-EFGH@server. create: campaign name.")
+    member: str = Field(default="", description="remove/promote/demote: commander name.")
     our_faction: str = ""
     target_faction: str = ""
     our_power: str = ""
@@ -98,6 +104,7 @@ class GoalArgs(Lean):
     count: int = Field(default=0, description="start: how many.")
     faction_name: str = Field(default="", description="Only count work for this faction. Empty uses our faction.")
     system_name: str = Field(default="", description="Only count work in this system.")
+    squadron: bool = Field(default=False, description="start/stop: a goal counted across the whole squadron.")
 
 
 class NoArgs(Lean):
@@ -116,6 +123,8 @@ CACHE_PHRASES: dict[str, tuple[str, dict]] = {
     "run the simulator": ("territory_intel", {"action": "simulate"}),
     "campaign status": ("territory_campaign", {"action": "show"}),
     "check my missions": ("territory_campaign", {"action": "missions"}),
+    "squadron status": ("territory_campaign", {"action": "squadron"}),
+    "whats the invite code": ("territory_campaign", {"action": "invite"}),
     "next target": ("territory_targets", {"action": "next"}),
     "whats the next target": ("territory_targets", {"action": "next"}),
     "list targets": ("territory_targets", {"action": "list"}),
@@ -177,6 +186,7 @@ class EDTerritory(PluginBase):
         helper.register_sideeffect(self.on_event)
         helper.register_event(GOAL_EVENT, lambda e: True, self.goal_prompt)
         helper.register_status_generator(self.status)
+        self._background_sync()
         log("debug", f"Actions registered for {self.plugin_manifest.name}")
 
     @override
@@ -231,7 +241,18 @@ class EDTerritory(PluginBase):
         g = camp.get("goal_run")
         if g and g["done"] < g["count"]:
             line += f"; goal {g['done']}/{g['count']} {g['activity']}"
+        sq = sync.status_line(self.data_dir)
+        if sq:
+            line += f"; {sq}"
         return [("Territory", line)]
+
+    def _background_sync(self) -> None:
+        def run():
+            try:
+                sync.pull(self.data_dir, force=True)
+            except Exception as e:
+                log("debug", f"EDTerritory: squadron sync skipped ({e})")
+        threading.Thread(target=run, daemon=True).start()
 
     # ------------------------------------------------------------- actions ---
 
@@ -274,8 +295,29 @@ class EDTerritory(PluginBase):
         if args.action == "set":
             fields = {k: getattr(args, k) for k in
                       ("our_faction", "target_faction", "our_power", "target_power", "goal", "home_system", "strategy")}
-            camp = core.update_campaign(self.data_dir, **fields)
-            return "Saved: " + ", ".join(f"{k} {camp[k]}" for k in fields if camp.get(k))
+            try:
+                camp = core.update_campaign(self.data_dir, **fields)
+            except PermissionError as e:
+                return str(e)
+            return "Saved: " + ", ".join(f"{k} {camp[k]}" for k in fields if camp.get(k)) + "." + camp.get("_sync", "")
+        if args.action == "squadron":
+            return sync.status(self.data_dir)
+        if args.action == "create":
+            return sync.create(args.code.strip(), data_dir=self.data_dir)
+        if args.action == "join":
+            if not args.code.strip():
+                return "Need the invite, like ABCD-EFGH@server. It is easiest to type or paste it in chat."
+            return sync.join(args.code.strip(), data_dir=self.data_dir)
+        if args.action == "leave":
+            return sync.leave(self.data_dir)
+        if args.action in ("invite", "new_code"):
+            return sync.invite(args.action == "new_code", self.data_dir)
+        if args.action in ("remove", "promote", "demote"):
+            if not args.member.strip():
+                return "Say which commander."
+            if args.action == "remove":
+                return sync.remove(args.member.strip(), self.data_dir)
+            return sync.set_role(args.member.strip(), "officer" if args.action == "promote" else "member", self.data_dir)
         if args.action == "log":
             if not args.activity:
                 return "Say what was done."
@@ -285,9 +327,10 @@ class EDTerritory(PluginBase):
         if args.action == "missions":
             active = _state(projected_states, "Missions").get("Active") or []
             return "\n".join(core.mission_review(active, core.load_campaign(self.data_dir)))
+        sync.pull(self.data_dir)
         camp = core.load_campaign(self.data_dir)
         head = ", ".join(f"{k} {v}" for k, v in camp.items() if isinstance(v, str) and v)
-        recent = camp.get("log", [])[-5:]
+        recent = core.campaign_log(self.data_dir)[-5:]
         ops = "; ".join(f"{o['system']}: {o['activity']} ({o['faction']})" for o in recent)
         return (f"Campaign: {head or 'not set'}. Targets: {', '.join(camp.get('targets', [])) or 'none'}. "
                 f"Goal: {core.goal_status(self.data_dir)} Recent: {ops or 'none'}.")
@@ -321,9 +364,14 @@ class EDTerritory(PluginBase):
         if args.action == "start":
             if args.count < 1:
                 return "Say how many."
+            if args.squadron:
+                return core.set_squad_goal(args.activity, args.count, args.faction_name.strip(),
+                                           args.system_name.strip(), self.data_dir)
             return core.set_goal(args.activity, args.count, args.faction_name.strip(),
                                  args.system_name.strip(), self.data_dir)
         if args.action == "stop":
+            if args.squadron:
+                return core.stop_squad_goal(self.data_dir)
             camp = core.load_campaign(self.data_dir)
             camp.pop("goal_run", None)
             core.save_campaign(camp, self.data_dir)

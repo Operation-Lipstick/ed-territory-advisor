@@ -16,6 +16,7 @@ import json
 import os
 import re
 import time
+import uuid
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -233,6 +234,43 @@ def get_system(name: str | None) -> dict | None:
 
 # --------------------------------------------------------------- campaign ---
 
+def _sync():
+    """The squadron sync module, or None if it is missing."""
+    try:
+        import ed_territory_sync as sync
+        return sync
+    except ImportError:
+        return None
+
+
+def _require_edit(data_dir: str | None) -> None:
+    s = _sync()
+    if s:
+        s.require_edit(data_dir)
+
+
+def _share(data_dir: str | None) -> str:
+    s = _sync()
+    return s.push_settings(data_dir) if s else ""
+
+
+def _queue(kind: str, row: dict, data_dir: str | None) -> None:
+    s = _sync()
+    if s:
+        try:
+            s.queue(kind, row, data_dir)
+        except Exception:
+            pass
+
+
+def campaign_log(data_dir: str | None = None) -> list[dict]:
+    """Own work log plus teammates' work when in a squadron campaign."""
+    own = load_campaign(data_dir).get("log", [])
+    s = _sync()
+    team = s.team_log(data_dir) if s else []
+    return sorted(own + team, key=lambda e: e.get("time", ""))
+
+
 def _campaign_path(data_dir: str | None) -> str:
     base = data_dir or os.environ.get("ED_TERRITORY_DATA") or HERE
     os.makedirs(base, exist_ok=True)
@@ -255,25 +293,33 @@ def save_campaign(camp: dict, data_dir: str | None = None) -> None:
 
 
 def update_campaign(data_dir: str | None = None, **fields) -> dict:
+    """Save campaign fields. In a squadron campaign only the owner or an officer
+    may do this (PermissionError otherwise); the result carries '_sync' with a
+    note on whether it reached the squadron."""
+    if any(v not in (None, "") for v in fields.values()):
+        _require_edit(data_dir)
     camp = load_campaign(data_dir)
+    if not any(v not in (None, "") for v in fields.values()):
+        return camp
     for k, v in fields.items():
         if v not in (None, ""):
             if k == "strategy" and v != camp.get("strategy"):
                 camp["strategy_started"] = time.strftime("%Y-%m-%d %H:%M")
             camp[k] = v
     save_campaign(camp, data_dir)
+    camp["_sync"] = _share(data_dir)
     return camp
 
 
 def log_op(system: str, faction: str, activity: str, note: str = "",
            data_dir: str | None = None) -> dict:
     camp = load_campaign(data_dir)
-    camp.setdefault("log", []).append({
-        "time": time.strftime("%Y-%m-%d %H:%M"), "system": system,
-        "faction": faction, "activity": activity, "note": note,
-    })
-    camp["log"] = camp["log"][-200:]
+    entry = {"id": uuid.uuid4().hex, "time": time.strftime("%Y-%m-%d %H:%M"), "system": system,
+             "faction": faction, "activity": activity, "note": note}
+    camp.setdefault("log", []).append(entry)
+    camp["log"] = camp["log"][-500:]
     save_campaign(camp, data_dir)
+    _queue("work", entry, data_dir)
     return camp
 
 
@@ -456,19 +502,24 @@ def targets(action: str, system: str = "", data_dir: str | None = None) -> str:
     camp = load_campaign(data_dir)
     lst: list[str] = camp.setdefault("targets", [])
     action = (action or "list").lower()
+    if action in ("add", "remove", "clear"):
+        try:
+            _require_edit(data_dir)
+        except PermissionError as e:
+            return str(e)
     if action == "add" and system:
         if system.lower() not in [t.lower() for t in lst]:
             lst.append(system)
         save_campaign(camp, data_dir)
-        return f"Added {system}. Targets: {', '.join(lst)}."
+        return f"Added {system}. Targets: {', '.join(lst)}." + _share(data_dir)
     if action == "remove" and system:
         camp["targets"] = [t for t in lst if t.lower() != system.lower()]
         save_campaign(camp, data_dir)
-        return f"Removed {system}. Targets: {', '.join(camp['targets']) or 'none'}."
+        return f"Removed {system}. Targets: {', '.join(camp['targets']) or 'none'}." + _share(data_dir)
     if action == "clear":
         camp["targets"] = []
         save_campaign(camp, data_dir)
-        return "Target list cleared."
+        return "Target list cleared." + _share(data_dir)
     return f"Targets: {', '.join(lst) or 'none'}."
 
 
@@ -667,13 +718,56 @@ def set_goal(activity: str, count: int, faction: str = "", system: str = "",
     return f"Tracking {g['count']} {activity}{scope}. I will count them as you complete them."
 
 
+def set_squad_goal(activity: str, count: int, faction: str = "", system: str = "",
+                   data_dir: str | None = None) -> str:
+    """A goal counted across every member of the squadron campaign."""
+    s = _sync()
+    if not s or not s.linked(data_dir):
+        return "Not in a squadron campaign. Use a personal goal instead."
+    activity = activity.lower().strip()
+    if activity not in GOAL_ACTIVITIES:
+        return f"Unknown activity. Use one of: {', '.join(GOAL_ACTIVITIES)}."
+    try:
+        _require_edit(data_dir)
+    except PermissionError as e:
+        return str(e)
+    camp = load_campaign(data_dir)
+    camp["squad_goal"] = {"activity": activity, "count": max(1, int(count)),
+                          "faction": faction or camp.get("our_faction") or "", "system": system,
+                          "started": s.utc_now()}
+    save_campaign(camp, data_dir)
+    return f"Squadron goal: {count} {activity} across everyone." + _share(data_dir)
+
+
+def stop_squad_goal(data_dir: str | None = None) -> str:
+    try:
+        _require_edit(data_dir)
+    except PermissionError as e:
+        return str(e)
+    camp = load_campaign(data_dir)
+    camp["squad_goal"] = None
+    save_campaign(camp, data_dir)
+    return "Squadron goal stopped." + _share(data_dir)
+
+
 def goal_status(data_dir: str | None = None) -> str:
-    g = load_campaign(data_dir).get("goal_run")
-    if not g:
-        return "No goal is being tracked."
-    left = max(0, g["count"] - g["done"])
-    return (f"{g['done']} of {g['count']} {g['activity']} done"
-            f"{' for ' + g['faction'] if g['faction'] else ''}. {left} to go.")
+    camp = load_campaign(data_dir)
+    g = camp.get("goal_run")
+    out = []
+    if g:
+        left = max(0, g["count"] - g["done"])
+        out.append(f"{g['done']} of {g['count']} {g['activity']} done"
+                   f"{' for ' + g['faction'] if g['faction'] else ''}. {left} to go.")
+    s = _sync()
+    if s and s.linked(data_dir) and camp.get("squad_goal"):
+        view = s.pull(data_dir, force=True)
+        sg = (view or {}).get("goal")
+        if sg:
+            out.append(f"Squadron: {sg['done']} of {sg['count']} {sg['activity']}, "
+                       f"{max(0, sg['count'] - sg['done'])} to go.")
+        else:
+            out.append("Squadron goal set, but the server could not be reached.")
+    return " ".join(out) or "No goal is being tracked."
 
 
 def record_game_event(ev: dict, system: str | None, station_faction: str | None,
@@ -720,10 +814,9 @@ def record_game_event(ev: dict, system: str | None, station_faction: str | None,
         note = f"{value:,} cr"
         raw["value_cr"] = value
 
-    camp.setdefault("log", []).append({
-        "time": time.strftime("%Y-%m-%d %H:%M"), "system": system or "?",
-        "faction": faction, "activity": what, "note": note, "auto": True, **raw,
-    })
+    entry = {"id": uuid.uuid4().hex, "time": time.strftime("%Y-%m-%d %H:%M"), "system": system or "?",
+             "faction": faction, "activity": what, "note": note, "auto": True, **raw}
+    camp.setdefault("log", []).append(entry)
     camp["log"] = camp["log"][-500:]
 
     moved = None
@@ -736,6 +829,7 @@ def record_game_event(ev: dict, system: str | None, station_faction: str | None,
             moved = {"done": g["done"], "count": g["count"], "activity": activity,
                      "finished": g["done"] >= g["count"]}
     save_campaign(camp, data_dir)
+    _queue("work", entry, data_dir)
     return moved
 
 

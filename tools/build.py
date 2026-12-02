@@ -18,7 +18,8 @@ DIST = os.path.join(ROOT, "dist")
 SKILL_OUT = os.path.join(DIST, "elite-territory")
 COVAS_SRC = os.path.join(ROOT, "covas-plugin")
 SKILL_SRC = os.path.join(ROOT, "skills", "elite-territory")
-IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "campaign.json", "snapshot.json", "report.txt")
+IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "campaign.json", "snapshot.json", "report.txt",
+                               "sync.json", "outbox.jsonl", "team_*", "node_modules", ".wrangler")
 
 
 def build_skill() -> None:

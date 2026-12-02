@@ -25,7 +25,13 @@ python <skill dir>/scripts/ed_territory.py simulate [FILE or SYSTEM] [--strategi
 python <skill dir>/scripts/ed_territory.py strategies | calibrate | learnings
 python <skill dir>/scripts/ed_territory.py outcome SYSTEM STRATEGY success|fail [--days N]
 python <skill dir>/scripts/ed_territory.py campaign --strategy NAME
+python <skill dir>/scripts/ed_territory.py squadron [status|create NAME|join INVITE|leave|invite|new-code|sync|promote|demote|remove CMDR]
+python <skill dir>/scripts/ed_territory.py goal ACTIVITY COUNT --squadron
 ```
+
+## Squadron campaigns
+
+If `squadron status` shows a squadron campaign, settings and targets are shared and only the owner or officers can change them; say so if the user is a member. `changes`, `learnings` and `calibrate` then include teammates' work and results. Invites look like `CODE@server`. Server setup and privacy notes are in the repo's docs/SQUADRON.md.
 
 ## Simulator
 

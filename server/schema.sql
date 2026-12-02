@@ -1,0 +1,51 @@
+-- ED Territory Advisor squadron sync: D1 schema.
+CREATE TABLE IF NOT EXISTS campaigns (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  join_code TEXT NOT NULL UNIQUE,
+  settings TEXT NOT NULL DEFAULT '{}',
+  created TEXT NOT NULL,
+  updated TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS members (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL,
+  commander TEXT NOT NULL,
+  role TEXT NOT NULL,               -- owner, officer, member
+  token_hash TEXT NOT NULL UNIQUE,
+  joined TEXT NOT NULL,
+  last_seen TEXT NOT NULL,
+  removed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS members_campaign ON members(campaign_id);
+
+CREATE TABLE IF NOT EXISTS work (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  campaign_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  time TEXT NOT NULL,
+  system TEXT, faction TEXT, kind TEXT,
+  data TEXT NOT NULL,
+  UNIQUE (campaign_id, member_id, client_id)
+);
+CREATE INDEX IF NOT EXISTS work_campaign ON work(campaign_id, seq);
+
+CREATE TABLE IF NOT EXISTS observations (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  campaign_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  system TEXT NOT NULL, faction TEXT NOT NULL, day TEXT NOT NULL,
+  data TEXT NOT NULL,
+  UNIQUE (campaign_id, system, faction, day)
+);
+
+CREATE TABLE IF NOT EXISTS outcomes (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  campaign_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  data TEXT NOT NULL,
+  UNIQUE (campaign_id, member_id, client_id)
+);
