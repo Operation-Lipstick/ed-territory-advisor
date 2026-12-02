@@ -13,3 +13,4 @@ team_log.json
 team_*.jsonl
 covas-plugin/EDTerritory/server.txt
 server/wrangler.deploy.toml
+covas-plugin/EDTerritory/create_key.txt

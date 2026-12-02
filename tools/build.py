@@ -11,6 +11,7 @@ The repo itself is the Claude Code plugin; nothing needs building for that.
 
 import os
 import shutil
+import fnmatch
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -18,8 +19,16 @@ DIST = os.path.join(ROOT, "dist")
 SKILL_OUT = os.path.join(DIST, "elite-territory")
 COVAS_SRC = os.path.join(ROOT, "covas-plugin")
 SKILL_SRC = os.path.join(ROOT, "skills", "elite-territory")
-IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "campaign.json", "snapshot.json", "report.txt",
-                               "sync.json", "outbox.jsonl", "team_*", "node_modules", ".wrangler")
+# Personal files that must never be copied into a build: campaign data, the
+# squadron token (sync.json) and the create key.
+PRIVATE = ("__pycache__", "*.pyc", "campaign.json", "snapshot.json", "report.txt", "sync.json",
+           "outbox.jsonl", "team_*", "create_key.txt", "model.json", "observations.jsonl", "outcomes.jsonl", "scenarios",
+           "node_modules", ".wrangler")
+IGNORE = shutil.ignore_patterns(*PRIVATE)
+
+
+def _private(name: str) -> bool:
+    return any(fnmatch.fnmatch(name, pat) for pat in PRIVATE)
 
 
 def build_skill() -> None:
@@ -41,9 +50,9 @@ def build_zip() -> str:
         for base, prefix in ((os.path.join(COVAS_SRC, "EDTerritory"), "EDTerritory"),
                              (SKILL_OUT, "elite-territory")):
             for dirpath, dirnames, files in os.walk(base):
-                dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+                dirnames[:] = [d for d in dirnames if not _private(d)]
                 for f in files:
-                    if f.endswith(".pyc"):
+                    if _private(f):
                         continue
                     p = os.path.join(dirpath, f)
                     rel = os.path.relpath(p, base).replace(os.sep, "/")

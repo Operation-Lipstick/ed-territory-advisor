@@ -7,3 +7,15 @@ binding = "DB"
 database_name = "ed-territory-sync"
 # Replace with the id printed by: npx wrangler d1 create ed-territory-sync
 database_id = "00000000-0000-0000-0000-000000000000"
+
+# Rate limits (counters live in Cloudflare's memory, nothing is stored).
+# Public: creating and joining campaigns, per connection. Member: per member token.
+[[ratelimits]]
+name = "PUBLIC_LIMIT"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "MEMBER_LIMIT"
+namespace_id = "1002"
+simple = { limit = 120, period = 60 }

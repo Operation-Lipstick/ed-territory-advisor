@@ -16,9 +16,13 @@ CREATE TABLE IF NOT EXISTS members (
   token_hash TEXT NOT NULL UNIQUE,
   joined TEXT NOT NULL,
   last_seen TEXT NOT NULL,
-  removed INTEGER NOT NULL DEFAULT 0
+  removed INTEGER NOT NULL DEFAULT 0,
+  rows_day TEXT,                    -- daily sync allowance: which day, and rows sent that day
+  rows_today INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS members_campaign ON members(campaign_id);
+-- Names identify members, so two active members of a campaign cannot share one.
+CREATE UNIQUE INDEX IF NOT EXISTS members_name ON members(campaign_id, lower(commander)) WHERE removed = 0;
 
 CREATE TABLE IF NOT EXISTS work (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,

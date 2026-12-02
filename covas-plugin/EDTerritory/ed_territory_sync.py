@@ -25,6 +25,7 @@ import os
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -35,6 +36,8 @@ SHARED_FIELDS = ("our_faction", "target_faction", "our_power", "target_power", "
                  "home_system", "targets", "strategy", "strategy_started", "squad_goal")
 PULL_EVERY = 60          # seconds between automatic pulls
 TIMEOUT = 8
+MAX_PAGES = 40           # pages per kind in one pull, so a bad server cannot loop forever
+MAX_TEAM_ROWS = 20000    # teammates' observations or outcomes kept on this PC
 _lock = threading.Lock()
 _flushing = threading.Lock()
 
@@ -99,7 +102,20 @@ def default_server() -> str:
     return s
 
 
-LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
+def create_key() -> str:
+    """Key that lets you start campaigns on a server that requires one:
+    env var, then create_key.txt next to this file. Only the creator needs it."""
+    k = os.environ.get("ED_TERRITORY_CREATE_KEY", "").strip()
+    if not k:
+        try:
+            with open(os.path.join(HERE, "create_key.txt"), encoding="utf-8") as fh:
+                k = fh.read().strip()
+        except OSError:
+            k = ""
+    return k
+
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
 def _norm_server(s: str) -> str:
@@ -112,10 +128,16 @@ def _norm_server(s: str) -> str:
 def _check_server(server: str) -> None:
     """Tokens travel in every request, so only https is allowed, except for a
     test server on this PC."""
-    if server.startswith("https://"):
+    try:
+        u = urllib.parse.urlsplit(server)
+        u.port  # raises on a malformed port
+    except ValueError:
+        raise SyncError("the squadron server address is not valid") from None
+    if not u.hostname or u.username is not None or u.password is not None or "@" in u.netloc:
+        raise SyncError("the squadron server address is not valid")
+    if u.scheme == "https":
         return
-    host = server.split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0].lower()
-    if server.startswith("http://") and host in LOCAL_HOSTS:
+    if u.scheme == "http" and u.hostname.lower() in LOCAL_HOSTS:
         return
     raise SyncError("the squadron server must use https")
 
@@ -130,7 +152,7 @@ def split_invite(invite: str) -> tuple[str, str]:
 
 
 def _request(method: str, server: str, path: str, token: str | None = None,
-             body: dict | None = None) -> dict:
+             body: dict | None = None, headers: dict | None = None) -> dict:
     _check_server(server)
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(server + path, data=data, method=method)
@@ -138,6 +160,8 @@ def _request(method: str, server: str, path: str, token: str | None = None,
     req.add_header("user-agent", core.USER_AGENT)
     if token:
         req.add_header("authorization", f"Bearer {token}")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return json.loads(r.read().decode() or "{}")
@@ -242,7 +266,8 @@ def _start(cfg: dict, res: dict, server: str, commander: str, data_dir: str | No
             pass
 
 
-def create(name: str, commander: str = "", server: str = "", data_dir: str | None = None) -> str:
+def create(name: str, commander: str = "", server: str = "", data_dir: str | None = None,
+           key: str = "") -> str:
     if linked(data_dir):
         return f"Already in squadron campaign '{load_cfg(data_dir).get('campaign_name')}'. Leave it first."
     server = _norm_server(server or default_server())
@@ -253,8 +278,10 @@ def create(name: str, commander: str = "", server: str = "", data_dir: str | Non
         return "Could not read your commander name from the journal. Start the game once, or give it with --commander."
     camp = core.load_campaign(data_dir)
     try:
+        key = key or create_key()
         res = _request("POST", server, "/v1/campaigns", body={
-            "name": name or camp.get("goal") or "Campaign", "commander": commander, "settings": _shared(camp)})
+            "name": name or camp.get("goal") or "Campaign", "commander": commander, "settings": _shared(camp)},
+            headers={"x-create-key": key} if key else None)
     except SyncError as e:
         return f"Could not create the campaign: {str(e).rstrip('.')}."
     cfg = {}
@@ -326,8 +353,10 @@ def status(data_dir: str | None = None) -> str:
     g = v.get("goal")
     if g:
         per = ", ".join(f"{clean_text(k, 40)} {n}" for k, n in sorted(g["by_commander"].items(), key=lambda x: -x[1]))
-        lines.append(f"Squadron goal: {g['done']} of {g['count']} {g['activity']}"
-                     f"{' for ' + g['faction'] if g.get('faction') else ''}{' (' + per + ')' if per else ''}.")
+        act = g.get("activity") if g.get("activity") in WORK_LABELS else "missions"
+        fac = clean_text(g.get("faction"), 80)
+        lines.append(f"Squadron goal: {_num(g.get('done')) or 0} of {_num(g.get('count')) or 0} {act}"
+                     f"{' for ' + fac if fac else ''}{' (' + per + ')' if per else ''}.")
     today = [e for e in team_log(data_dir) if e.get("utc", "")[:10] == utc_now()[:10]]
     if today:
         by: dict[str, int] = {}
@@ -362,7 +391,8 @@ def remove(member: str, data_dir: str | None = None) -> str:
         res = _call("POST", "/v1/members/remove", {"member": member}, data_dir)
     except SyncError as e:
         return f"Could not remove {member}: {str(e).rstrip('.')}."
-    return f"Removed {res['removed']} from the squadron campaign."
+    note = f" The invite changed so they cannot rejoin: {invite_text(res['join_code'], data_dir)}"         if res.get("join_code") else ""
+    return f"Removed {clean_text(res['removed'], 40)} from the squadron campaign.{note}"
 
 
 def set_role(member: str, role: str, data_dir: str | None = None) -> str:
@@ -499,12 +529,16 @@ def pull(data_dir: str | None = None, force: bool = False) -> dict | None:
     try:
         for kind in ("work", "observations", "outcomes"):
             after = cursors.get(kind, 0)
-            while True:
-                res = _call("GET", f"/v1/{kind}?after={after}&limit=500", None, data_dir)
-                theirs = [r for r in res["rows"] if r.get("member_id") != me]
+            for _ in range(MAX_PAGES):
+                res = _call("GET", f"/v1/{kind}?after={int(after)}&limit=500", None, data_dir)
+                rows = res.get("rows") if isinstance(res.get("rows"), list) else []
+                theirs = [r for r in rows if isinstance(r, dict) and r.get("member_id") != me]
                 if theirs:
                     _store(kind, theirs, data_dir)
-                after = res["last"]
+                last = _num(res.get("last"))
+                if last is None or last <= after:   # no progress: stop instead of looping
+                    break
+                after = int(last)
                 if not res.get("more"):
                     break
             cursors[kind] = after
@@ -526,8 +560,9 @@ def _store(kind: str, rows: list[dict], data_dir: str | None) -> None:
             json.dump(log[-5000:], fh)
         return
     name = "team_observations.jsonl" if kind == "observations" else "team_outcomes.jsonl"
-    with open(_p(data_dir, name), "a", encoding="utf-8") as fh:
-        for r in rows:
+    keep = (team_rows(kind, data_dir) + rows)[-MAX_TEAM_ROWS:]
+    with open(_p(data_dir, name), "w", encoding="utf-8") as fh:
+        for r in keep:
             fh.write(json.dumps(r) + "\n")
 
 

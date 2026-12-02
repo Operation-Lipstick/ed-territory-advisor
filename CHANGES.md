@@ -2,6 +2,21 @@
 
 What changed in each version and why. Newest first.
 
+## 2.2.1: security fixes for squadron sync
+
+Goal of this release: close the problems a full security review found in the squadron server and the plugin's sync code.
+
+- **Removing a member now replaces the invite code.** Before, a removed commander still knew the code and could join again under another name. Why: "remove" has to actually keep someone out.
+- **Create key and rate limits on the server.** A server can require a create key (`CREATE_KEY` secret) to start campaigns. Creating and joining are limited per connection, each member per minute, and each member to 5,000 synced entries a day. Why: the server address is in every invite, and without limits anyone could use up the free Cloudflare plan and take the squadron's server offline for the day.
+- **Stricter https check.** Addresses with a user name part, like `http://localhost:80@example.com`, could pass as a local test server while really connecting elsewhere over plain http. They are now refused.
+- **Bounded syncing.** The plugin stops a download that makes no progress and keeps at most 20,000 of teammates' simulator entries. Why: a broken or hostile server could otherwise freeze the assistant or fill the disk.
+- **Squadron goal text cleaned** before the assistant reads it, like every other piece of teammate data.
+- **Unique names enforced by the database**, so two people joining at the same moment cannot end up with the same name.
+- **Page size checked.** A negative page size no longer returns a whole table in one request.
+- **Builds never include personal files.** The share zip now skips campaign data, `sync.json` (your token), `create_key.txt` and simulator data even if they sit in the plugin folder.
+
+Upgrading a server you already deployed: run the two lines in `docs/SQUADRON.md` under "Upgrading the server", then deploy.
+
 ## 2.2.0: squadron campaigns
 
 Goal of this release: let a whole squadron run one campaign together, with invites, instead of each commander keeping a separate copy.

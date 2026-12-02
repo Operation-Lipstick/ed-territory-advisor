@@ -121,6 +121,7 @@ def main() -> None:
     sq.add_argument("arg", nargs="?", default="", help="create: campaign name. join: invite. remove/promote/demote: commander")
     sq.add_argument("--server", default="", help="squadron server address (create, or join with a bare code)")
     sq.add_argument("--commander", default="", help="your commander name if the journal has none")
+    sq.add_argument("--create-key", default="", help="key for a server that only lets key holders create campaigns")
 
     a = p.parse_args()
     data_dir = os.environ.get("ED_TERRITORY_DATA") or shared_data_dir()
@@ -220,7 +221,7 @@ def main() -> None:
         if act == "status":
             print(sync.status(data_dir))
         elif act == "create":
-            print(sync.create(arg, a.commander, a.server, data_dir))
+            print(sync.create(arg, a.commander, a.server, data_dir, key=a.create_key))
         elif act == "join":
             if not arg:
                 sys.exit("Give the invite, like ABCD-EFGH@server.")

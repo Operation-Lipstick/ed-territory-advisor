@@ -35,7 +35,7 @@ In game, by voice or typed in the COVAS:NEXT chat:
 | "Squadron goal: 40 missions for our faction" | A goal counted across everyone. |
 | "Goal status" | Your personal goal and the squadron goal. |
 | "Make Bravo an officer" / "Demote Bravo" | Changes roles (owner only). You then say "confirm promote Bravo" (or demote). |
-| "Remove Charlie from the campaign" | Cuts their access once you say "confirm remove Charlie". |
+| "Remove Charlie from the campaign" | Cuts their access once you say "confirm remove Charlie", and replaces the invite code so they cannot rejoin. Share the new invite with anyone still to join. |
 | "Make a new invite code" | The old code stops working once you say "confirm new code"; members already in are not affected. |
 | "Leave the squadron campaign" | Stops syncing once you say "confirm leave". Your local copy of the campaign is kept. |
 
@@ -78,10 +78,29 @@ The server is a small Cloudflare Worker with a D1 database, in the `server/` fol
   ```
 
 - It prints the server address, like `ed-territory-sync.<your-subdomain>.workers.dev`. That address goes in every invite.
+- Set a create key, so only your squadron can start campaigns on your server. Without one, anyone who sees the address could fill your free plan with junk campaigns:
 
-Optional: so people can create campaigns by voice without saying the address, put the address in a file named `server.txt` inside the `EDTerritory` plugin folder. It is ignored by git, so a squadron can bake it into its own zip without publishing it.
+  ```
+  npx wrangler secret put CREATE_KEY
+  ```
+
+  Type any long random text when it asks. Whoever creates the squadron's campaign puts the same text in a file named `create_key.txt` inside their `EDTerritory` plugin folder (or gives it with `--create-key`). Nobody who only joins needs it.
+
+Optional: so people can create campaigns by voice without saying the address, put the address in a file named `server.txt` inside the `EDTerritory` plugin folder. It is ignored by git, so a squadron can bake it into its own zip without publishing it. Never share `create_key.txt` or `sync.json`; the build script leaves them out of every zip.
 
 **Privacy note**: the `<your-subdomain>` part of a workers.dev address is your Cloudflare account's subdomain and appears in every invite. If it contains your name, change it in the Cloudflare dashboard (Workers and Pages, then Subdomain) before deploying, or attach a custom domain.
+
+### Upgrading the server
+
+A server deployed before 2.2.1 needs two new columns and an index. In the `server` folder:
+
+```
+npx wrangler d1 execute ed-territory-sync --remote --command "ALTER TABLE members ADD COLUMN rows_day TEXT; ALTER TABLE members ADD COLUMN rows_today INTEGER NOT NULL DEFAULT 0;"
+npx wrangler d1 execute ed-territory-sync --remote --command "CREATE UNIQUE INDEX IF NOT EXISTS members_name ON members(campaign_id, lower(commander)) WHERE removed = 0;"
+npm run deploy
+```
+
+Then set a create key as described above.
 
 ## What the server stores
 
@@ -94,11 +113,14 @@ No email addresses, account names, real names or IP addresses are stored. Only t
 
 ## Safety rules built in
 
-- **https only.** Every request carries the member's private token, so the plugin refuses a plain `http://` server unless it runs on the same PC (for testing).
+- **https only.** Every request carries the member's private token, so the plugin refuses a plain `http://` server unless it runs on the same PC (for testing), and refuses addresses with a user name or password part, which could disguise where it really connects.
+- **Removed means removed.** Removing a member replaces the invite code at the same moment, so they cannot simply join again.
+- **Limits against abuse.** Creating a campaign needs the create key once one is set. Creating and joining are limited to about 10 tries a minute per connection and each member to about 120 requests a minute (Cloudflare counts these loosely, per data centre), and each member to exactly 5,000 synced entries a day. A real squadron never comes close; it stops one person or script from using up the free plan. Entries over the daily allowance wait in the outbox and go the next day.
 - **Unique names.** Two members of one campaign cannot use the same commander name, so "remove Bravo" always means one person.
 - **Teammate data is treated as data.** Text from other players (commander names, systems, factions, manual log notes, officers' settings) is shortened and stripped of markup before the assistant sees it, and work entries are labelled with the teammate's name. Free-text log notes from teammates are not passed on, so nobody can slip instructions to your assistant through the campaign.
 - **Confirm before membership changes.** Removing, promoting or demoting someone, renewing the invite or leaving only happens after you say or type the exact confirm phrase yourself: "confirm remove", "confirm promote" or "confirm demote" followed by the member's full commander name, or "confirm new code" or "confirm leave". One "yes" in front is fine; case, punctuation and the CMDR title are ignored; nothing else may be added or left out. The plugin checks your actual message, so the AI cannot confirm for you, and a phrase said before the question does not count. If speech recognition mangles a name, type the phrase in the COVAS:NEXT chat.
 - **Clean rows.** The server keeps only short, flat fields from each entry and rejects anything oversized, so one bad entry cannot break syncing for everyone.
+- **Bounded downloads.** The plugin keeps at most 20,000 of teammates' simulator entries and stops a sync that makes no progress, so a broken or hostile server cannot fill your disk or freeze the assistant.
 
 ## If the server is down
 

@@ -9,6 +9,7 @@ const MAX_BODY = 256 * 1024;
 const MAX_BATCH = 500;
 const MAX_ROW = 4000;
 const MAX_MEMBERS = 100;
+const MAX_ROWS_PER_DAY = 5000;   // per member, across work, observations and outcomes
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
 const SHARED_FIELDS = [
   "our_faction", "target_faction", "our_power", "target_power", "goal",
@@ -101,6 +102,26 @@ function cleanRow(r) {
   return out;
 }
 
+async function sameSecret(a, b) {
+  return (await sha256(String(a || ""))) === (await sha256(String(b || "")));
+}
+
+// Rate limits use Cloudflare's rate limiting binding when it is configured.
+// Counters live in Cloudflare's memory only; nothing is written to the database.
+async function limit(binding, key) {
+  if (!binding || !key) return;
+  const { success } = await binding.limit({ key });
+  if (!success) throw new HttpError(429, "Too many requests. Try again in a minute.");
+}
+
+function clientKey(request) {
+  return request.headers.get("cf-connecting-ip") || "";
+}
+
+function isNameClash(e) {
+  return /UNIQUE constraint failed: .*members/i.test(String(e && e.message));
+}
+
 async function readBody(request) {
   const text = await request.text();
   if (text.length > MAX_BODY) throw new HttpError(413, "Request too large.");
@@ -116,7 +137,9 @@ async function auth(request, env) {
     "SELECT m.*, c.name AS campaign_name FROM members m JOIN campaigns c ON c.id = m.campaign_id " +
     "WHERE m.token_hash = ? AND m.removed = 0").bind(await sha256(token)).first();
   if (!me) throw new HttpError(401, "Not a member of this campaign (removed, or the token is wrong).");
-  await env.DB.prepare("UPDATE members SET last_seen = ? WHERE id = ?").bind(now(), me.id).run();
+  await limit(env.MEMBER_LIMIT, me.id);
+  // Only write when the minute changed, to keep database writes low.
+  await env.DB.prepare("UPDATE members SET last_seen = ? WHERE id = ? AND last_seen != ?").bind(now(), me.id, now()).run();
   return me;
 }
 
@@ -167,6 +190,11 @@ async function campaignView(env, me) {
 // ------------------------------------------------------------------ routes ---
 
 async function createCampaign(request, env) {
+  await limit(env.PUBLIC_LIMIT, clientKey(request));
+  // With a CREATE_KEY secret set, only people who have the key can create campaigns.
+  if (env.CREATE_KEY && !(await sameSecret(request.headers.get("x-create-key"), env.CREATE_KEY))) {
+    throw new HttpError(403, "This server needs a create key to start a campaign.");
+  }
   const body = await readBody(request);
   const name = clip(String(body.name || "").trim(), 60) || "Campaign";
   const commander = commanderName(body.commander);
@@ -184,6 +212,7 @@ async function createCampaign(request, env) {
 }
 
 async function joinCampaign(request, env) {
+  await limit(env.PUBLIC_LIMIT, clientKey(request));
   const body = await readBody(request);
   const code = normCode(body.join_code);
   const commander = commanderName(body.commander);
@@ -197,7 +226,13 @@ async function joinCampaign(request, env) {
     "SELECT 1 FROM members WHERE campaign_id = ? AND removed = 0 AND lower(commander) = lower(?)")
     .bind(c.id, commander).first();
   if (taken) throw new HttpError(409, "A commander with that name is already in this campaign.");
-  const m = await newMember(env, c.id, commander, "member");
+  let m;
+  try {
+    m = await newMember(env, c.id, commander, "member");
+  } catch (e) {
+    if (isNameClash(e)) throw new HttpError(409, "A commander with that name is already in this campaign.");
+    throw e;
+  }
   return json({ campaign_id: c.id, name: c.name, member_id: m.id, token: m.token, role: "member",
     settings: JSON.parse(c.settings || "{}") }, 201);
 }
@@ -213,11 +248,20 @@ async function patchCampaign(request, env, me) {
   return json(await campaignView(env, me));
 }
 
+async function newCode(env, campaignId) {
+  let code = randomCode();
+  for (let i = 0; i < 5; i++) {
+    const clash = await env.DB.prepare("SELECT 1 FROM campaigns WHERE join_code = ?").bind(code).first();
+    if (!clash) break;
+    code = randomCode();
+  }
+  await env.DB.prepare("UPDATE campaigns SET join_code = ?, updated = ? WHERE id = ?").bind(code, now(), campaignId).run();
+  return code;
+}
+
 async function rotateCode(env, me) {
   requireRole(me, ["owner", "officer"]);
-  const code = randomCode();
-  await env.DB.prepare("UPDATE campaigns SET join_code = ?, updated = ? WHERE id = ?").bind(code, now(), me.campaign_id).run();
-  return json({ join_code: code });
+  return json({ join_code: await newCode(env, me.campaign_id) });
 }
 
 async function findMember(env, me, who) {
@@ -239,7 +283,8 @@ async function removeMember(request, env, me) {
   if (m.role === "owner") throw new HttpError(403, "The owner cannot be removed.");
   if (me.role === "officer" && m.role !== "member") throw new HttpError(403, "Officers can only remove members.");
   await env.DB.prepare("UPDATE members SET removed = 1 WHERE id = ?").bind(m.id).run();
-  return json({ removed: m.commander });
+  // The removed commander knows the join code, so it is replaced right away.
+  return json({ removed: m.commander, join_code: await newCode(env, me.campaign_id) });
 }
 
 async function setRole(request, env, me) {
@@ -269,6 +314,16 @@ async function leave(env, me) {
 async function postRows(request, env, me, table) {
   const body = await readBody(request);
   const rows = Array.isArray(body.rows) ? body.rows.slice(0, MAX_BATCH) : [];
+  // Daily row allowance per member, so one member cannot use up the free plan.
+  const day = now().slice(0, 10);
+  const used = me.rows_day === day ? (me.rows_today || 0) : 0;
+  if (used + rows.length > MAX_ROWS_PER_DAY) {
+    throw new HttpError(429, "Daily sync allowance used up for this commander. The rest is sent tomorrow.");
+  }
+  if (rows.length) {
+    await env.DB.prepare("UPDATE members SET rows_day = ?, rows_today = ? WHERE id = ?")
+      .bind(day, used + rows.length, me.id).run();
+  }
   const stmts = [];
   for (const raw of rows) {
     const r = cleanRow(raw);
@@ -308,10 +363,10 @@ async function postRows(request, env, me, table) {
 
 async function getRows(url, env, me, table) {
   const after = parseInt(url.searchParams.get("after") || "0") || 0;
-  const limit = Math.min(1000, parseInt(url.searchParams.get("limit") || "500") || 500);
+  const pageSize = Math.max(1, Math.min(1000, parseInt(url.searchParams.get("limit") || "500") || 500));
   const res = await env.DB.prepare(
     `SELECT t.seq, t.member_id, t.data, m.commander FROM ${table} t LEFT JOIN members m ON m.id = t.member_id ` +
-    "WHERE t.campaign_id = ? AND t.seq > ? ORDER BY t.seq LIMIT ?").bind(me.campaign_id, after, limit).all();
+    "WHERE t.campaign_id = ? AND t.seq > ? ORDER BY t.seq LIMIT ?").bind(me.campaign_id, after, pageSize).all();
   const rows = [];
   for (const r of res.results) {
     let data;
@@ -319,7 +374,7 @@ async function getRows(url, env, me, table) {
     rows.push({ ...data, seq: r.seq, member_id: r.member_id, commander: r.commander });
   }
   const last = res.results.length ? res.results[res.results.length - 1].seq : after;
-  return json({ rows, last, more: res.results.length === limit });
+  return json({ rows, last, more: res.results.length === pageSize });
 }
 
 const TABLES = { work: "work", observations: "observations", outcomes: "outcomes" };
