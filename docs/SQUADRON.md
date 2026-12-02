@@ -97,7 +97,7 @@ No email addresses, account names, real names or IP addresses are stored. Only t
 - **https only.** Every request carries the member's private token, so the plugin refuses a plain `http://` server unless it runs on the same PC (for testing).
 - **Unique names.** Two members of one campaign cannot use the same commander name, so "remove Bravo" always means one person.
 - **Teammate data is treated as data.** Text from other players (commander names, systems, factions, manual log notes, officers' settings) is shortened and stripped of markup before the assistant sees it, and work entries are labelled with the teammate's name. Free-text log notes from teammates are not passed on, so nobody can slip instructions to your assistant through the campaign.
-- **Confirm before membership changes.** Removing, promoting or demoting someone, or renewing the invite, only happens after the assistant asks you and you say yes.
+- **Confirm before membership changes.** Removing, promoting or demoting someone, renewing the invite or leaving only happens after the assistant asks and you answer yes yourself, by voice or in chat. The plugin checks your actual message, so the AI cannot confirm on your behalf, and a yes said before the question or a "no" or "cancel" does not count.
 - **Clean rows.** The server keeps only short, flat fields from each entry and rejects anything oversized, so one bad entry cannot break syncing for everyone.
 
 ## If the server is down

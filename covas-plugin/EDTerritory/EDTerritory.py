@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 from lib.PluginHelper import PluginHelper
 from lib.Logger import log
 from lib.PluginBase import PluginBase, PluginManifest
-from lib.Event import GameEvent, PluginEvent
+from lib.Event import ConversationEvent, GameEvent, PluginEvent
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 if PLUGIN_DIR not in sys.path:
@@ -136,6 +136,20 @@ CACHE_PHRASES: dict[str, tuple[str, dict]] = {
 }
 
 
+_YES = {"yes", "yeah", "yep", "yup", "confirm", "confirmed", "affirmative", "sure", "correct", "ok", "okay"}
+_YES_PHRASES = ("do it", "go ahead")
+_NO = {"no", "nope", "not", "don't", "dont", "cancel", "stop", "negative", "wait", "never"}
+
+
+def _is_yes(text: str) -> bool:
+    """A plain yes from the commander, with no 'no' or 'cancel' in it."""
+    t = (text or "").lower()
+    words = {w.strip(".,!?'\"") for w in t.split()}
+    if words & _NO:
+        return False
+    return bool(words & _YES) or any(p in t for p in _YES_PHRASES)
+
+
 def _state(projected_states: Any, key: str) -> dict:
     try:
         st = (projected_states or {}).get(key)
@@ -158,6 +172,8 @@ class EDTerritory(PluginBase):
         self.station_faction = None
         self.pending_change = None
         self.pending_time = 0.0
+        self.last_user_text = ""
+        self.last_user_time = 0.0
 
     @override
     def on_chat_start(self, helper: PluginHelper):
@@ -215,6 +231,10 @@ class EDTerritory(PluginBase):
     # ----------------------------------------------------------- reactions ---
 
     def on_event(self, event, states) -> None:
+        if isinstance(event, ConversationEvent):
+            if event.kind == "user":  # the commander's own words, spoken or typed
+                self.last_user_text, self.last_user_time = event.content or "", time.time()
+            return
         if not isinstance(event, GameEvent) or getattr(event, "historic", False):
             return
         ev = event.content or {}
@@ -311,22 +331,26 @@ class EDTerritory(PluginBase):
             if not args.code.strip():
                 return "Need the invite, like ABCD-EFGH@server. It is easiest to type or paste it in chat."
             return sync.join(args.code.strip(), data_dir=self.data_dir)
-        if args.action == "leave":
-            return sync.leave(self.data_dir)
         if args.action == "invite":
             return sync.invite(False, self.data_dir)
-        if args.action in ("new_code", "remove", "promote", "demote"):
-            if args.action != "new_code" and not args.member.strip():
+        if args.action in ("leave", "new_code", "remove", "promote", "demote"):
+            if args.action in ("remove", "promote", "demote") and not args.member.strip():
                 return "Say which commander."
-            # Membership changes need the commander's spoken yes, never a request
-            # that only appeared in squadron data: ask first, act on the repeat.
+            # Membership changes need a yes from the commander themself. The
+            # model cannot produce one: only a real user message (speech or chat)
+            # that arrives after this question counts, read in on_event.
             key = (args.action, args.member.strip().lower())
-            if self.pending_change != key or time.time() - self.pending_time > 120:
+            confirmed = (self.pending_change == key and time.time() - self.pending_time <= 120
+                         and self.last_user_time > self.pending_time and _is_yes(self.last_user_text))
+            if not confirmed:
                 self.pending_change, self.pending_time = key, time.time()
-                what = "make a new invite code" if args.action == "new_code" else f"{args.action} {args.member.strip()}"
-                return (f"Ask the commander to confirm: {what}? Only if they say yes, call this again "
-                        "with the same action within two minutes.")
+                what = {"new_code": "make a new invite code", "leave": "leave the squadron campaign"}.get(
+                    args.action, f"{args.action} {args.member.strip()}")
+                return (f"Not done yet. Ask the commander: {what}? It only happens if the commander "
+                        "answers yes; then call this again with the same action within two minutes.")
             self.pending_change = None
+            if args.action == "leave":
+                return sync.leave(self.data_dir)
             if args.action == "new_code":
                 return sync.invite(True, self.data_dir)
             if args.action == "remove":
