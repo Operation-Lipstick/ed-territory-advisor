@@ -186,6 +186,7 @@ class EDTerritory(PluginBase):
         self.helper: PluginHelper | None = None
         self.station = None
         self.station_faction = None
+        self.at_carrier = False
         self.pending_change = None
         self.pending_time = 0.0
         self.last_user_text = ""
@@ -258,12 +259,13 @@ class EDTerritory(PluginBase):
         if name == "Docked":
             self.station = ev.get("StationName")
             self.station_faction = (ev.get("StationFaction") or {}).get("Name")
-            return
+            self.at_carrier = ev.get("StationType") == "FleetCarrier"
         if name == "Undocked":
             self.station = self.station_faction = None
+            self.at_carrier = False
             return
-        system = _state(states, "Location").get("StarSystem")
-        moved = core.record_game_event(ev, system, self.station_faction, self.data_dir)
+        system = _state(states, "Location").get("StarSystem") or ev.get("StarSystem")
+        moved = core.record_game_event(ev, system, self.station_faction, self.data_dir, at_carrier=self.at_carrier)
         if moved and moved["finished"] and self.helper:
             self.helper.dispatch_event(PluginEvent(plugin_event_name=GOAL_EVENT, plugin_event_content=moved))
 
@@ -291,7 +293,14 @@ class EDTerritory(PluginBase):
                 sync.pull(self.data_dir, force=True)
             except Exception as e:
                 log("debug", f"EDTerritory: squadron sync skipped ({e})")
+
+        def ticks():
+            # Keep the tick cache fresh so every logged entry carries the right tick.
+            while self.helper is not None:
+                core.current_tick(self.data_dir, refresh=True)
+                time.sleep(core.TICK_CHECK_S)
         threading.Thread(target=run, daemon=True).start()
+        threading.Thread(target=ticks, daemon=True).start()
 
     # ------------------------------------------------------------- actions ---
 
@@ -389,8 +398,10 @@ class EDTerritory(PluginBase):
         recent = core.campaign_log(self.data_dir)[-5:]
         ops = "; ".join(f"{o['system']}: {o['activity']} ({o['faction']})"
                         + (f" by teammate {o.get('commander')}" if o.get("teammate") else "") for o in recent)
+        merits = core.merits_line(self.data_dir)
         return (f"Campaign: {head or 'not set'}. Targets: {', '.join(camp.get('targets', [])) or 'none'}. "
-                f"Goal: {core.goal_status(self.data_dir)} Recent: {ops or 'none'}.")
+                f"Goal: {core.goal_status(self.data_dir)} Recent: {ops or 'none'}."
+                + (f" {merits}" if merits else ""))
 
     def targets(self, args: TargetsArgs, projected_states) -> str:
         if args.action == "next":

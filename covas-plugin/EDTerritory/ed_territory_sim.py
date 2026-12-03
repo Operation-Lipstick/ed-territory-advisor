@@ -40,6 +40,10 @@ DEFAULT_MODEL: dict[str, Any] = {
         "organic_per_mcr": 0.15,      # organic data, per million credits
         "trade_profit_per_mcr": 0.5,  # trade profit, per million credits
         "bounty_per_mcr": 0.3,        # bounty vouchers, per million credits
+        "trade_buy_per_mcr": 0.05,    # buying from a faction's market, per million spent
+        "black_market_per_mcr": 0.5,  # black market profit, counted against the station's faction
+        "murder": 0.5,                # per murder, against the victim's faction
+        "carrier_factor": 0.5,        # bounties cashed at a fleet carrier count half
     },
     # Influence points gained per effort unit at the reference population.
     # Starting guess: a busy squadron day (about 18 units) moves a
@@ -522,20 +526,44 @@ def work_units(entry: dict, model: dict) -> dict[str, float]:
     """Effort units per faction from one log entry (only entries with raw data)."""
     uv = model["unit_values"]
     kind = entry.get("kind")
-    if kind == "missions":
-        return {f: n * uv["mission_plus"] for f, n in (entry.get("effects") or {}).items()}
+    effects = entry.get("effects") or {}
+    if kind in ("missions", "mission_effects", "mission_failed"):
+        return {f: n * uv["mission_plus"] for f, n in effects.items()}
+    if kind == "crime":
+        return {f: n * uv["murder"] for f, n in effects.items()}
+    if kind in ("cz", "bonds"):
+        return {}  # conflict work decides conflict days, not influence
+    if kind == "bounties" and effects:
+        factor = uv["bounty_per_mcr"] * (uv["carrier_factor"] if entry.get("carrier") else 1.0)
+        return {f: float(n) / 1e6 * factor for f, n in effects.items()}
     value = float(entry.get("value_cr") or 0) / 1e6
     per = {"trade": uv["trade_profit_per_mcr"], "data": uv["data_per_mcr"],
-           "organic": uv["organic_per_mcr"], "bounties": uv["bounty_per_mcr"]}.get(kind)
-    if per is None or not entry.get("faction"):
+           "organic": uv["organic_per_mcr"], "bounties": uv["bounty_per_mcr"],
+           "trade_buy": uv["trade_buy_per_mcr"], "black_market": -uv["black_market_per_mcr"]}.get(kind)
+    if per is None or not entry.get("faction") or entry["faction"] == "?":
         return {}
+    if kind == "bounties" and entry.get("carrier"):
+        per *= uv["carrier_factor"]
     return {entry["faction"]: value * per}
 
 
-def record_observations(old_snap: dict, new_snap: dict, since: str | None, data_dir: str | None = None) -> int:
+def _in_window(e: dict, since: str | None, old_tick: str | None, new_tick: str | None) -> bool:
+    """Work shows in the influence after the next tick. With tick stamps on
+    both checks, work stamped from the older check's tick up to (not
+    including) the newer one is what the new numbers reflect. Entries without
+    a stamp fall back to the time of the last check."""
+    if old_tick and new_tick and e.get("tick"):
+        return old_tick <= e["tick"] < new_tick
+    return not since or e.get("time", "") > since
+
+
+def record_observations(old_snap: dict, new_snap: dict, since: str | None, data_dir: str | None = None,
+                        old_tick: str | None = None, new_tick: str | None = None) -> int:
     """Pair logged work between two snapshots with the influence change seen."""
+    if old_tick and new_tick and new_tick <= old_tick:
+        return 0  # no tick between the checks, so influence cannot have moved yet
     model = load_model(data_dir)
-    entries = [e for e in core.campaign_log(data_dir) if e.get("kind") and (not since or e.get("time", "") > since)]
+    entries = [e for e in core.campaign_log(data_dir) if e.get("kind") and _in_window(e, since, old_tick, new_tick)]
     n = 0
     for system, now in new_snap.items():
         if system.startswith("_"):

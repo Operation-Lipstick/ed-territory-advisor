@@ -8,6 +8,9 @@ dist/
 server/node_modules/
 server/.wrangler/
 sync.json
+tick.json
+addresses.json
+missions_open.json
 outbox.jsonl
 team_log.json
 team_*.jsonl

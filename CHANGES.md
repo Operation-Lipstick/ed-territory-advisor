@@ -2,6 +2,27 @@
 
 What changed in each version and why. Newest first.
 
+## 2.3.0: work logging that counts what the BGS counts
+
+Goal of this release: log squadron work the way the game scores it, so the simulator learns from correct numbers. The approach follows the journal format and the counting BGS-Tally made standard.
+
+- **Negative missions fixed.** The journal writes a mission's influence as + marks and puts the direction in a separate `Trend` field, so a mission that lowers a faction still shows `+`. These were logged as gains. Now a Down trend counts against that faction. Why: negative pressure strategies were teaching the model the opposite of what happened.
+- **Effects filed under the right system.** A mission's influence can land in a different system from where it was handed in. Each effect now goes to the system it names, using system addresses remembered from your jumps.
+- **Failed and abandoned missions** count -1 for the faction that gave them.
+- **Election and war missions** with no influence data are marked as conflict work instead of logging nothing.
+- **Trade by bracket.** Sales keep their demand bracket, purchases are logged with their stock bracket, and black market sales are kept separate and counted against the station's faction.
+- **Bounties per faction.** A voucher's credits are split between the factions that issued them, and vouchers cashed at a fleet carrier count at half effect. Combat bonds are logged as conflict work.
+- **Conflict zone wins.** A kill bond within five minutes of dropping into a space conflict zone, or of approaching a settlement, records one win of that size for the awarding faction.
+- **Murders** count -1 against the victim's faction, because negative strategies depend on them.
+- **Tick stamps.** Every entry carries the BGS tick it happened in, from tick.edcd.io (refreshed every five minutes while COVAS:NEXT runs). `changes` now pairs exactly the work done between the two checks' ticks with the influence change, and records nothing when no tick passed. Why: influence only moves at the tick, so pairing by clock time mixed up days.
+- **Powerplay merits** are tallied per system for the current Powerplay week and shown with campaign status.
+
+Old log entries are kept as they were. Squadron members on older versions still sync; they see the new kinds of work as plain entries.
+
+### Token cost
+
+Unchanged. One optional merits sentence is added to campaign status when you earned merits this week.
+
 ## 2.2.1: security fixes for squadron sync
 
 Goal of this release: close the problems a full security review found in the squadron server and the plugin's sync code.

@@ -36,7 +36,7 @@ Ask your assistant in plain speech or type it in chat. It picks the right tool o
 | "Create a squadron campaign" / "Join campaign ABCD-EFGH@server" | Shares one campaign with your squadron: same targets and plan, everyone's work counted, pooled learning. |
 | "Squadron status" | Members, the squadron goal with each commander's share, teammates' work today. |
 
-Missions, trade, data and bounty handins are logged automatically from game events, so nobody has to report their work.
+Missions, trade, data, bounty handins, conflict zone wins and negative work (failed missions, black market sales, murders) are logged automatically from game events, so nobody has to report their work. Each entry carries the BGS tick it happened in, and Powerplay merits are tallied per system for the week.
 
 ## How it works, step by step
 

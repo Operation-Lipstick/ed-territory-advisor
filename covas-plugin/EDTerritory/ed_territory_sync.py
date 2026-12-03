@@ -193,7 +193,11 @@ def commander_name() -> str:
 
 _DROP = set('<>{}[]`|\\"')
 WORK_LABELS = {"missions": "mission", "trade": "trade", "data": "exploration data",
-               "organic": "organic data", "bounties": "bounty vouchers"}
+               "organic": "organic data", "bounties": "bounty vouchers",
+               "mission_effects": "mission effect", "mission_failed": "failed mission",
+               "trade_buy": "trade purchase", "black_market": "black market sale",
+               "bonds": "combat bonds", "cz": "conflict zone win", "crime": "murder"}
+CZ_SIZES = ("low", "medium", "high")
 
 
 def clean_text(v, n: int = 60) -> str:
@@ -219,9 +223,12 @@ def clean_row(kind: str, r: dict) -> dict | None:
             for f, n in list(r["effects"].items())[:20]:
                 if _num(n) is not None:
                     eff[clean_text(f, 80)] = n
+        label = WORK_LABELS[k] if k else "manual log: " + clean_text(r.get("activity"), 40)
+        if k == "cz" and r.get("intensity") in CZ_SIZES:
+            label = f"{r['intensity']} conflict zone win"
         return {**base, "system": clean_text(r.get("system"), 60), "faction": clean_text(r.get("faction"), 80),
-                "kind": k, "activity": WORK_LABELS[k] if k else "manual log: " + clean_text(r.get("activity"), 40),
-                "effects": eff, "value_cr": _num(r.get("value_cr")), "teammate": True}
+                "kind": k, "activity": label, "effects": eff, "value_cr": _num(r.get("value_cr")),
+                "tick": clean_text(r.get("tick"), 16), "carrier": r.get("carrier") is True, "teammate": True}
     if kind == "observations":
         return {**base, "system": clean_text(r.get("system"), 60), "faction": clean_text(r.get("faction"), 80),
                 "population": _num(r.get("population")), "units": _num(r.get("units")) or 0.0,

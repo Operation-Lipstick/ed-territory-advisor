@@ -607,12 +607,18 @@ def changes(data_dir: str | None = None, min_move: float = 1.0) -> str:
             except Exception:
                 pass
     new["_time"] = time.strftime("%Y-%m-%d %H:%M")
+    tick = current_tick(data_dir, refresh=True)
+    if tick:
+        new["_tick"] = tick
+        if old.get("_tick") == tick:
+            lines.append(f"No BGS tick since the last check (last tick {tick} UTC), so nothing new to learn yet.")
     with open(_snapshot_path(data_dir), "w", encoding="utf-8") as fh:
         json.dump(new, fh, indent=1)
     # Feed the simulator: logged work since the last check vs influence seen.
     try:
         import ed_territory_sim as sim
-        n = sim.record_observations(old, new, old.get("_time"), data_dir)
+        n = sim.record_observations(old, new, old.get("_time"), data_dir,
+                                    old_tick=old.get("_tick"), new_tick=new.get("_tick"))
         if n:
             lines.append(f"Saved {n} observations for the simulator.")
     except Exception:
@@ -770,66 +776,387 @@ def goal_status(data_dir: str | None = None) -> str:
     return " ".join(out) or "No goal is being tracked."
 
 
+# ----------------------------------------------------------------- the tick ---
+
+TICK_URL = "https://tick.edcd.io/api/tick"
+TICK_CHECK_S = 300
+
+
+def _side_file(data_dir: str | None, name: str) -> str:
+    return os.path.join(os.path.dirname(_campaign_path(data_dir)), name)
+
+
+def _read_json(path: str, default):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return default
+
+
+def _write_json(path: str, data) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+
+
+def _parse_tick(raw) -> str | None:
+    """tick.edcd.io answers with a bare ISO time string; older mirrors used an
+    object with 'time' or 'timestamp'. Returns UTC 'YYYY-MM-DD HH:MM' or None."""
+    from datetime import datetime, timezone
+    if isinstance(raw, dict):
+        raw = raw.get("time") or raw.get("timestamp")
+    if not isinstance(raw, str):
+        return None
+    try:
+        t = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+def current_tick(data_dir: str | None = None, refresh: bool = False, timeout: float = 5.0) -> str | None:
+    """Time of the last BGS tick in UTC, cached in tick.json. Only reaches the
+    network when refresh is set and the cache is over five minutes old, so it
+    is safe to call while handling game events."""
+    path = _side_file(data_dir, "tick.json")
+    cached = _read_json(path, {})
+    if refresh and time.time() - float(cached.get("checked") or 0) > TICK_CHECK_S:
+        try:
+            req = urllib.request.Request(TICK_URL, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                tick = _parse_tick(json.loads(resp.read(200).decode("utf-8")))
+            if tick:
+                cached["tick"] = tick
+        except Exception:
+            pass  # keep the last known tick
+        cached["checked"] = time.time()
+        try:
+            _write_json(path, cached)
+        except OSError:
+            pass
+    return cached.get("tick")
+
+
+# ------------------------------------------------------------ work logging ---
+#
+# Counting follows the journal format and the approach BGS-Tally made standard:
+# mission influence per system and per faction with its direction, trade by
+# market bracket, bounties per faction, conflict zone wins detected from kills
+# shortly after arriving at one, and murders as negative work.
+
+CZ_WINDOW_S = 300              # kills within 5 minutes of arriving count for that zone
+SPACE_CZ = (("$warzone_pointrace_low", "low"), ("$warzone_pointrace_med", "medium"),
+            ("$warzone_pointrace_high", "high"))
+MURDER_CRIMES = {"murder", "onfoot_murder"}
+_cz: dict[str, Any] = {"space": None, "ground": None, "counted": set()}
+
+
+def _jtime(ev: dict) -> float:
+    """Journal timestamp as epoch seconds (falls back to now)."""
+    ts = ev.get("timestamp")
+    if isinstance(ts, str):
+        try:
+            import calendar
+            return float(calendar.timegm(time.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")))
+        except ValueError:
+            pass
+    return time.time()
+
+
+def _remember_system(ev: dict, data_dir: str | None) -> None:
+    addr, name = ev.get("SystemAddress"), ev.get("StarSystem")
+    if not addr or not name:
+        return
+    path = _side_file(data_dir, "addresses.json")
+    seen = _read_json(path, {})
+    if seen.get(str(addr)) == name:
+        return
+    seen.pop(str(addr), None)
+    seen[str(addr)] = name
+    _write_json(path, dict(list(seen.items())[-3000:]))
+
+
+def _system_for(addr, data_dir: str | None) -> str | None:
+    if not addr:
+        return None
+    return _read_json(_side_file(data_dir, "addresses.json"), {}).get(str(addr))
+
+
+def _open_missions(data_dir: str | None) -> dict:
+    return _read_json(_side_file(data_dir, "missions_open.json"), {})
+
+
+def _save_missions(missions: dict, data_dir: str | None) -> None:
+    week_ago = time.time() - 8 * 86400
+    keep = {k: v for k, v in missions.items() if v.get("t", 0) > week_ago}
+    _write_json(_side_file(data_dir, "missions_open.json"), dict(list(keep.items())[-300:]))
+
+
+def mission_effects(ev: dict, accepted_system: str | None, here: str | None,
+                    data_dir: str | None = None) -> tuple[dict[str, dict[str, int]], str | None]:
+    """Signed influence per system and faction from a MissionCompleted event.
+
+    The journal gives the size as + marks (one to five) and the direction in
+    'Trend' (UpGood, UpBad, DownGood, DownBad), so a mission that lowers a
+    faction shows '+' with a Down trend. Each effect names the system it lands
+    in, which can differ from where the mission was handed in.
+    Returns ({system: {faction: points}}, conflict type or None)."""
+    out: dict[str, dict[str, int]] = {}
+    conflict = None
+    giver = ev.get("Faction")
+    name = (ev.get("Name") or "").lower()
+    for fe in ev.get("FactionEffects") or []:
+        fac = fe.get("Faction")
+        if not fac:
+            continue
+        infl = fe.get("Influence") or []
+        if not infl:
+            # Election and war missions carry no influence; they score conflict days.
+            if fac == giver and re.search(r"election|democracy", name):
+                conflict = "election"
+            elif fac == giver and re.search(r"war|assault|massacre|conflict", name):
+                conflict = "war"
+            continue
+        for i in infl:
+            mag = str(i.get("Influence") or "")
+            n = min(5, mag.count("+") or mag.count("-"))
+            if not n:
+                continue
+            trend = str(i.get("Trend") or "")
+            sign = -1 if ("Down" in trend or (mag.count("-") and not mag.count("+"))) else 1
+            where = _system_for(i.get("SystemAddress"), data_dir) or accepted_system or here or "?"
+            fx = out.setdefault(where, {})
+            fx[fac] = fx.get(fac, 0) + sign * n
+    return out, conflict
+
+
+def _ground_cz_size(reward: int) -> str:
+    return "low" if reward <= 5000 else "medium" if reward <= 38000 else "high"
+
+
+def _cycle_start() -> str:
+    """Start of the current Powerplay week (Thursday 07:00 UTC)."""
+    now = time.time()
+    t = time.gmtime(now)
+    days_back = (t.tm_wday - 3) % 7
+    start = now - days_back * 86400
+    s = time.gmtime(start)
+    import calendar
+    stamp = calendar.timegm((s.tm_year, s.tm_mon, s.tm_mday, 7, 0, 0))
+    if stamp > now:
+        stamp -= 7 * 86400
+    return time.strftime("%Y-%m-%d", time.gmtime(stamp))
+
+
+def _add_merits(camp: dict, ev: dict, system: str | None) -> None:
+    n = int(ev.get("MeritsGained") or 0)
+    if n <= 0:
+        return
+    cycle = _cycle_start()
+    m = camp.get("merits") or {}
+    if m.get("cycle") != cycle:
+        m = {"cycle": cycle, "total": 0, "by_system": {}, "power": None}
+    m["total"] += n
+    if ev.get("Power"):
+        m["power"] = ev["Power"]
+    where = system or "?"
+    m["by_system"][where] = m["by_system"].get(where, 0) + n
+    if len(m["by_system"]) > 50:
+        m["by_system"] = dict(sorted(m["by_system"].items(), key=lambda kv: -kv[1])[:50])
+    camp["merits"] = m
+
+
+def merits_line(data_dir: str | None = None) -> str:
+    m = load_campaign(data_dir).get("merits") or {}
+    if m.get("cycle") != _cycle_start() or not m.get("total"):
+        return ""
+    top = sorted(m["by_system"].items(), key=lambda kv: -kv[1])[:3]
+    where = ", ".join(f"{s} {n}" for s, n in top)
+    return f"Merits this week{' for ' + m['power'] if m.get('power') else ''}: {m['total']} ({where})."
+
+
+def _work_entries(ev: dict, system: str | None, station_faction: str | None,
+                  at_carrier: bool, data_dir: str | None) -> list[dict]:
+    """Turn one journal event into zero or more log entries. The first entry of
+    a 'missions', 'trade', 'data', 'organic' or 'bounties' kind is the one goals
+    count."""
+    name = ev.get("event")
+    here = system or ev.get("StarSystem")
+
+    if name == "MissionAccepted":
+        missions = _open_missions(data_dir)
+        missions[str(ev.get("MissionID"))] = {"system": here, "faction": ev.get("Faction"),
+                                              "name": ev.get("Name"), "t": time.time()}
+        _save_missions(missions, data_dir)
+        return []
+
+    if name in ("MissionCompleted", "MissionFailed", "MissionAbandoned"):
+        missions = _open_missions(data_dir)
+        opened = missions.pop(str(ev.get("MissionID")), None) or {}
+        _save_missions(missions, data_dir)
+        accepted = opened.get("system") or here
+        faction = ev.get("Faction") or opened.get("faction") or "?"
+        what = ev.get("LocalisedName") or ev.get("Name") or opened.get("name") or "mission"
+        if name != "MissionCompleted":
+            if faction == "?":
+                return []
+            return [{"kind": "mission_failed", "system": accepted or "?", "faction": faction,
+                     "activity": f"{'failed' if name == 'MissionFailed' else 'abandoned'} {what}",
+                     "note": f"{faction} -1", "effects": {faction: -1}}]
+        by_system, conflict = mission_effects(ev, accepted, here, data_dir)
+        main_sys = accepted if accepted in by_system else (next(iter(by_system), None) or accepted or "?")
+        def note(fx):
+            return "; ".join(f"{f} {'+' if n > 0 else ''}{n}" for f, n in fx.items())
+        main = {"kind": "missions", "system": main_sys, "faction": faction, "activity": what,
+                "note": note(by_system.get(main_sys, {})), "effects": by_system.get(main_sys, {})}
+        if conflict:
+            main["conflict"] = conflict
+        out = [main]
+        for s, fx in by_system.items():
+            if s != main_sys:
+                out.append({"kind": "mission_effects", "system": s, "faction": faction,
+                            "activity": f"{what} (effect here)", "note": note(fx), "effects": fx})
+        return out
+
+    if name == "MarketSell":
+        count = int(ev.get("Count") or 0)
+        profit = int(ev.get("TotalSale") or (ev.get("SellPrice", 0) * count)) - int(ev.get("AvgPricePaid") or 0) * count
+        goods = f"{count} {ev.get('Type_Localised') or ev.get('Type')}"
+        if ev.get("BlackMarket"):
+            return [{"kind": "black_market", "system": here or "?", "faction": station_faction or "?",
+                     "activity": f"black market sale of {goods}", "note": f"profit {profit:,} cr",
+                     "value_cr": profit}]
+        return [{"kind": "trade", "system": here or "?", "faction": station_faction or "?",
+                 "activity": f"sold {goods}", "note": f"profit {profit:,} cr", "value_cr": profit,
+                 "bracket": ev.get("DemandBracket")}]
+
+    if name == "MarketBuy":
+        cost = int(ev.get("TotalCost") or 0)
+        return [{"kind": "trade_buy", "system": here or "?", "faction": station_faction or "?",
+                 "activity": f"bought {ev.get('Count')} {ev.get('Type_Localised') or ev.get('Type')}",
+                 "note": f"{cost:,} cr", "value_cr": cost, "bracket": ev.get("StockBracket")}]
+
+    if name == "RedeemVoucher":
+        vtype = str(ev.get("Type") or "").lower()
+        if vtype == "bounty":
+            per: dict[str, int] = {}
+            for f in ev.get("Factions") or []:
+                if f.get("Faction") and f.get("Amount"):
+                    per[f["Faction"]] = per.get(f["Faction"], 0) + int(f["Amount"])
+            if not per and ev.get("Faction"):
+                per[ev["Faction"]] = int(ev.get("Amount") or 0)
+            total = sum(per.values()) or int(ev.get("Amount") or 0)
+            entry = {"kind": "bounties", "system": here or "?", "faction": next(iter(per), "?"),
+                     "activity": "redeemed bounty vouchers", "note": f"{total:,} cr", "value_cr": total,
+                     "effects": per}
+            if at_carrier:
+                entry["carrier"] = True
+                entry["note"] += " at a fleet carrier (half effect)"
+            return [entry]
+        if vtype == "combatbond":
+            amount = int(ev.get("Amount") or 0)
+            fac = ev.get("Faction") or next((f.get("Faction") for f in ev.get("Factions") or [] if f.get("Faction")), "?")
+            return [{"kind": "bonds", "system": here or "?", "faction": fac, "activity": "redeemed combat bonds",
+                     "note": f"{amount:,} cr", "value_cr": amount}]
+        return []
+
+    if name in ("SellExplorationData", "MultiSellExplorationData", "SellOrganicData"):
+        kind = "organic" if name == "SellOrganicData" else "data"
+        value = int(ev.get("TotalEarnings") or ev.get("Value") or 0)
+        if not value and name == "SellOrganicData":
+            value = sum(int(b.get("Value", 0)) + int(b.get("Bonus", 0)) for b in ev.get("BioData") or [])
+        return [{"kind": kind, "system": here or "?", "faction": station_faction or "?",
+                 "activity": f"sold {kind} data", "note": f"{value:,} cr", "value_cr": value}]
+
+    if name == "CommitCrime" and str(ev.get("CrimeType") or "").lower() in MURDER_CRIMES and ev.get("Faction"):
+        fac = ev["Faction"]
+        return [{"kind": "crime", "system": here or "?", "faction": fac,
+                 "activity": "murder", "note": f"{fac} -1", "effects": {fac: -1}}]
+
+    # Conflict zone context
+    if name in ("FSDJump", "Location", "CarrierJump", "SupercruiseEntry"):
+        _cz["space"] = None
+        if name != "SupercruiseEntry":
+            _cz["ground"] = None
+        return []
+    if name == "SupercruiseDestinationDrop":
+        t = str(ev.get("Type") or "").lower()
+        size = next((s for prefix, s in SPACE_CZ if t.startswith(prefix)), None)
+        _cz["space"] = {"t": _jtime(ev), "size": size, "id": f"space:{here}:{ev.get('timestamp')}"} if size else None
+        return []
+    if name == "ApproachSettlement":
+        _cz["space"] = None
+        _cz["ground"] = {"t": _jtime(ev), "name": ev.get("Name") or "settlement"}
+        return []
+    if name == "FactionKillBond" and ev.get("AwardingFaction"):
+        now, fac = _jtime(ev), ev["AwardingFaction"]
+        sp, gr = _cz["space"], _cz["ground"]
+        if sp and now - sp["t"] <= CZ_WINDOW_S:
+            key, where, size = sp["id"], "space", sp["size"]
+        elif gr and now - gr["t"] <= CZ_WINDOW_S:
+            key, where = f"ground:{here}:{gr['name']}:{fac}", "ground"
+            size = _ground_cz_size(int(ev.get("Reward") or 0))
+        else:
+            return []
+        if key in _cz["counted"]:
+            return []
+        _cz["counted"].add(key)
+        if len(_cz["counted"]) > 200:
+            _cz["counted"] = set(list(_cz["counted"])[-100:])
+        return [{"kind": "cz", "system": here or "?", "faction": fac,
+                 "activity": f"{size} {where} conflict zone", "note": f"for {fac}", "intensity": size,
+                 "where": where}]
+    return []
+
+
 def record_game_event(ev: dict, system: str | None, station_faction: str | None,
-                      data_dir: str | None = None) -> dict | None:
+                      data_dir: str | None = None, at_carrier: bool = False) -> dict | None:
     """Auto-log campaign-relevant work and advance the tracked goal.
 
     Returns {'done', 'count', 'finished', 'activity'} when the goal moved.
     """
     name = ev.get("event")
-    activity = next((a for a, evs in GOAL_ACTIVITIES.items() if name in evs), None)
-    if not activity:
+    if name in ("FSDJump", "Location", "CarrierJump", "Docked"):
+        try:
+            _remember_system(ev, data_dir)
+        except OSError:
+            pass
+    if name == "PowerplayMeritsGained":
+        camp = load_campaign(data_dir)
+        _add_merits(camp, ev, system)
+        save_campaign(camp, data_dir)
+        return None
+    entries = _work_entries(ev, system, station_faction, at_carrier, data_dir)
+    if not entries:
         return None
     camp = load_campaign(data_dir)
-    # Raw effort is kept on each entry so the simulator can learn from it.
-    raw: dict = {"kind": activity}
-
-    if activity == "missions":
-        faction = ev.get("Faction") or "?"
-        what = ev.get("LocalisedName") or ev.get("Name") or "mission"
-        effects, plus = [], {}
-        for fe in ev.get("FactionEffects") or []:
-            infl = "".join(i.get("Influence", "") for i in fe.get("Influence") or [])
-            if infl and fe.get("Faction"):
-                effects.append(f"{fe.get('Faction')} {infl}")
-                plus[fe["Faction"]] = plus.get(fe["Faction"], 0) + infl.count("+") - infl.count("-")
-        note = "; ".join(effects)
-        raw["effects"] = plus
-    elif activity == "trade":
-        faction = station_faction or "?"
-        profit = (ev.get("SellPrice", 0) - ev.get("AvgPricePaid", 0)) * ev.get("Count", 0)
-        what = f"sold {ev.get('Count')} {ev.get('Type_Localised') or ev.get('Type')}"
-        note = f"profit {profit:,} cr"
-        raw["value_cr"] = profit
-    elif activity == "bounties":
-        facs = [f.get("Faction", "") for f in ev.get("Factions") or [] if f.get("Faction")]
-        faction = facs[0] if facs else (ev.get("Faction") or "?")
-        what = f"redeemed {ev.get('Type', 'voucher')}"
-        note = f"{ev.get('Amount', 0):,} cr"
-        raw["value_cr"] = ev.get("Amount", 0)
-    else:
-        faction = station_faction or "?"
-        what = f"sold {activity} data"
-        value = ev.get("TotalEarnings") or ev.get("Value") or 0
-        note = f"{value:,} cr"
-        raw["value_cr"] = value
-
-    entry = {"id": uuid.uuid4().hex, "time": time.strftime("%Y-%m-%d %H:%M"), "system": system or "?",
-             "faction": faction, "activity": what, "note": note, "auto": True, **raw}
-    camp.setdefault("log", []).append(entry)
+    stamp = time.strftime("%Y-%m-%d %H:%M")
+    tick = current_tick(data_dir)
+    for e in entries:
+        e.update({"id": uuid.uuid4().hex, "time": stamp, "auto": True})
+        if tick:
+            e["tick"] = tick
+        camp.setdefault("log", []).append(e)
     camp["log"] = camp["log"][-500:]
 
     moved = None
+    first = entries[0]
+    activity = first["kind"] if first["kind"] in GOAL_ACTIVITIES else None
     g = camp.get("goal_run")
-    if g and g["activity"] == activity and g["done"] < g["count"]:
-        ok_faction = not g.get("faction") or g["faction"].lower() in (faction or "").lower()
-        ok_system = not g.get("system") or (system or "").lower() == g["system"].lower()
+    if activity and g and g["activity"] == activity and g["done"] < g["count"]:
+        faction = first.get("faction") or ""
+        ok_faction = not g.get("faction") or g["faction"].lower() in faction.lower() \
+            or g["faction"] in (first.get("effects") or {})
+        ok_system = not g.get("system") or first.get("system", "").lower() == g["system"].lower()
         if ok_faction and ok_system:
             g["done"] += 1
             moved = {"done": g["done"], "count": g["count"], "activity": activity,
                      "finished": g["done"] >= g["count"]}
     save_campaign(camp, data_dir)
-    _queue("work", entry, data_dir)
+    for e in entries:
+        _queue("work", e, data_dir)
     return moved
 
 

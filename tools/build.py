@@ -22,7 +22,7 @@ SKILL_SRC = os.path.join(ROOT, "skills", "elite-territory")
 # Personal files that must never be copied into a build: campaign data, the
 # squadron token (sync.json) and the create key.
 PRIVATE = ("__pycache__", "*.pyc", "campaign.json", "snapshot.json", "report.txt", "sync.json",
-           "outbox.jsonl", "team_*", "create_key.txt", "model.json", "observations.jsonl", "outcomes.jsonl", "scenarios",
+           "outbox.jsonl", "team_*", "create_key.txt", "tick.json", "addresses.json", "missions_open.json", "model.json", "observations.jsonl", "outcomes.jsonl", "scenarios",
            "node_modules", ".wrangler")
 IGNORE = shutil.ignore_patterns(*PRIVATE)
 

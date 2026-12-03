@@ -9,7 +9,7 @@ Run one campaign with your whole squadron instead of everyone keeping their own 
 | Our faction, target faction, powers, goal text, home system | Your personal goal ("I'm going to run 8 missions") |
 | Target list and the strategy in use | Your simulator runs and saved scenarios |
 | Squadron goal ("40 missions this week, across everyone") | Your model file (each person calibrates their own, from the pooled data) |
-| Everyone's logged work: missions, trade, data, bounties | Your change report and snapshots |
+| Everyone's logged work: missions, trade, data, bounties, conflict zones, negative work | Your change report and snapshots |
 | Simulator observations and real campaign results | |
 
 Work is logged automatically from game events as before; with a squadron campaign it is also sent to the squadron server in the background.

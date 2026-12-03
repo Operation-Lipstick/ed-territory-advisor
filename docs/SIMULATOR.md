@@ -110,8 +110,13 @@ Built-in strategies cover the common plans. Write your own as JSON and pass the 
 
 The simulator gets better from three sources, all automatic once you play with the plugin installed:
 
-- **Work logs.** Every completed mission, trade, data sale and bounty handin is logged with its raw size: the + count per faction from the mission's influence effects, or the credits involved.
-- **Observations.** Each time `changes` runs (say "what changed?" or schedule it after the tick), it pairs the work logged in each target system since the last check with the influence change that actually happened, and saves that to `observations.jsonl`.
+- **Work logs.** Every piece of BGS work is logged with its raw size and the tick it happened in:
+  - Missions: the + count per faction, signed by the journal's `Trend` (a Down trend counts against that faction), and filed under the system each effect lands in, which can differ from where the mission was handed in. Failed and abandoned missions count -1 for the giver. Election and war missions with no influence are marked as conflict work.
+  - Trade: sale profit with its demand bracket, purchases with their stock bracket, and black market profit counted against the station's faction.
+  - Bounties: credits per faction, at half effect when cashed at a fleet carrier. Combat bonds and conflict zone wins are kept as conflict work and do not count toward influence.
+  - Murders count -1 against the victim's faction.
+  - Data and organic sales: the credits involved.
+- **Observations.** Each time `changes` runs (say "what changed?" or schedule it after the tick), it pairs the work logged in each target system with the influence change that actually happened, and saves that to `observations.jsonl`. With tick stamps it pairs exactly: work done from the previous check's tick up to the latest tick, because influence only moves at the tick. If no tick passed between two checks, nothing is recorded. Older entries without a stamp fall back to the time of the last check. The tick time comes from tick.edcd.io and is refreshed every five minutes while COVAS:NEXT runs.
 - **Calibration.** `calibrate` refits how much influence one unit of effort is worth, and how much systems drift on their own, from those observations. It blends them with the starting values so a few odd days cannot swing the model, and gives the same answer however often you run it. Days during a conflict are left out, because influence is frozen then.
 - **Real outcomes.** Set the strategy you are running (`campaign --strategy dilution`, or say "we're running dilution"). When `changes` sees a target system flip to our faction, it records a win for that strategy automatically. Record failures yourself with `outcome`. Future rankings blend real results with the simulated chance, so strategies that keep working in your part of the galaxy rise.
 
