@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Territory Command</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="scan" aria-hidden="true"></div>
+
+<header class="top">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div>
+      <div class="brand-name">Territory Command</div>
+      <div class="brand-sub">BGS and Powerplay advisor</div>
+    </div>
+  </div>
+  <dl class="readout">
+    <div><dt>Location</dt><dd id="ro-system">Unknown</dd></div>
+    <div><dt>Station</dt><dd id="ro-station">In space</dd></div>
+    <div><dt>Last tick</dt><dd id="ro-tick">Checking</dd></div>
+    <div><dt>Galaxy feed</dt><dd id="ro-feed">Off</dd></div>
+    <div><dt>Ship link</dt><dd id="ro-link">Offline</dd></div>
+  </dl>
+</header>
+
+<div class="frame">
+  <nav class="tabs" aria-label="Sections">
+    <button class="tab on" data-tab="campaign">Campaign</button>
+    <button class="tab" data-tab="system">System</button>
+    <button class="tab" data-tab="feed">Galaxy feed</button>
+    <button class="tab" data-tab="sim">Simulator</button>
+    <button class="tab" data-tab="squadron">Squadron</button>
+    <button class="tab" data-tab="log">Work log</button>
+    <div class="tabs-foot" id="ver"></div>
+  </nav>
+
+  <main class="main">
+
+    <!-- CAMPAIGN -->
+    <section class="view on" id="v-campaign">
+      <h1 class="vh">Campaign</h1>
+      <p class="lock" id="camp-lock" hidden>Read only: only the squadron owner or an officer can change shared campaign settings.</p>
+
+      <div class="block">
+        <h2>Objective</h2>
+        <form id="camp-form" class="rows" autocomplete="off">
+          <label class="row"><span>Our faction</span><input name="our_faction" maxlength="120"></label>
+          <label class="row"><span>Target faction</span><input name="target_faction" maxlength="120"></label>
+          <label class="row"><span>Our power</span><input name="our_power" maxlength="120"></label>
+          <label class="row"><span>Target power</span><input name="target_power" maxlength="120"></label>
+          <label class="row"><span>Home system</span><input name="home_system" maxlength="120"></label>
+          <label class="row"><span>Goal</span><input name="goal" maxlength="120" placeholder="for example: take control of Gongali quietly"></label>
+          <label class="row"><span>Strategy in use</span>
+            <select name="strategy"><option value="">Not set</option></select>
+          </label>
+          <div class="row actions"><span></span><button class="btn" type="submit">Save campaign</button><span class="note" id="camp-note"></span></div>
+        </form>
+      </div>
+
+      <div class="block">
+        <h2>Target systems <small>in flight order</small></h2>
+        <ol class="targets" id="targets"></ol>
+        <form id="target-add" class="inline" autocomplete="off">
+          <input name="system" placeholder="Add a system" maxlength="60">
+          <button class="btn" type="submit">Add</button>
+          <span class="note" id="targets-note"></span>
+        </form>
+      </div>
+
+      <div class="block">
+        <h2>Goals</h2>
+        <div class="goal-line" id="goal-own"></div>
+        <div class="goal-line" id="goal-squad"></div>
+        <form id="goal-form" class="inline" autocomplete="off">
+          <input name="count" type="number" min="1" max="10000" value="20" class="short">
+          <select name="activity">
+            <option value="missions">missions</option><option value="trade">trade sales</option>
+            <option value="data">data sales</option><option value="organic">organic sales</option>
+            <option value="bounties">bounty hand ins</option>
+          </select>
+          <input name="faction" placeholder="for faction (blank: ours)" maxlength="80">
+          <input name="system" placeholder="in system (blank: any)" maxlength="60">
+          <label class="check"><input type="checkbox" name="squadron"> whole squadron</label>
+          <button class="btn" type="submit">Start goal</button>
+          <button class="btn ghost" type="button" id="goal-stop">Stop</button>
+        </form>
+        <p class="note" id="goal-note"></p>
+        <p class="merits" id="merits"></p>
+      </div>
+    </section>
+
+    <!-- SYSTEM -->
+    <section class="view" id="v-system">
+      <h1 class="vh">System</h1>
+      <form id="sys-form" class="inline" autocomplete="off">
+        <input name="name" placeholder="System name (blank: where you are)" maxlength="60" class="wide">
+        <button class="btn" type="submit">Scan</button>
+        <button class="btn ghost" type="button" id="sys-sim">Simulate this system</button>
+      </form>
+      <div id="sys-out" class="sys-out"><p class="empty">Scan a system to see its factions, conflicts and the quiet moves that help.</p></div>
+    </section>
+
+    <!-- FEED -->
+    <section class="view" id="v-feed">
+      <h1 class="vh">Galaxy feed</h1>
+      <p class="warn">Live data comes from other players' uploaders through EDDN. It cannot be verified, so use it for awareness, not as proof.</p>
+      <div class="block">
+        <h2>Status</h2>
+        <dl class="kv" id="feed-stats"></dl>
+      </div>
+      <div class="block">
+        <h2>Alerts <small>last 72 hours</small></h2>
+        <table class="grid"><thead><tr><th>Time (UTC)</th><th>Level</th><th>What happened</th></tr></thead>
+          <tbody id="feed-alerts"></tbody></table>
+      </div>
+      <div class="block">
+        <h2>Look up</h2>
+        <form id="feed-form" class="inline" autocomplete="off">
+          <select name="kind">
+            <option value="faction">Faction presence</option>
+            <option value="power">Power pressure</option>
+            <option value="region">Region around a system</option>
+          </select>
+          <input name="name" placeholder="Name" maxlength="80" class="wide">
+          <input name="radius" type="number" min="1" max="60" value="20" class="short" title="Radius in light years">
+          <button class="btn" type="submit">Look up</button>
+        </form>
+        <div id="feed-out"></div>
+      </div>
+    </section>
+
+    <!-- SIMULATOR -->
+    <section class="view" id="v-sim">
+      <h1 class="vh">Simulator</h1>
+      <form id="sim-form" class="sim-controls" autocomplete="off">
+        <label><span>System</span><input name="system" maxlength="60" placeholder="blank: here or home"></label>
+        <label><span>Goal</span><select name="goal"><option value="flip">Take control</option><option value="remove">Remove target</option></select></label>
+        <label><span>Commanders</span><input name="commanders" type="number" min="1" max="50" step="1" value="3"></label>
+        <label><span>Hours a day</span><input name="hours_per_day" type="number" min="0.1" max="16" step="0.1" value="1.5"></label>
+        <label><span>Work per hour</span><input name="units_per_hour" type="number" min="0.5" max="30" step="0.5" value="4"></label>
+        <label><span>Days</span><input name="days" type="number" min="1" max="90" value="30"></label>
+        <label><span>Runs</span><input name="runs" type="number" min="20" max="1000" step="20" value="300"></label>
+        <div class="sim-go">
+          <button class="btn" type="submit" id="sim-run">Run simulation</button>
+          <button class="btn ghost" type="button" id="sim-refresh" title="Fetch the system again from EDSM">Refresh data</button>
+        </div>
+      </form>
+      <p class="note" id="sim-note"></p>
+
+      <div id="sim-body" hidden>
+        <div class="block">
+          <h2>Factions <small>edit influence to try what if</small></h2>
+          <table class="grid"><thead><tr><th>Faction</th><th>Role</th><th>Influence %</th><th>Stations</th><th>States</th></tr></thead>
+            <tbody id="sim-factions"></tbody></table>
+        </div>
+
+        <div class="block">
+          <h2>Strategies <small id="sim-meta"></small></h2>
+          <table class="grid pick"><thead><tr><th>Strategy</th><th>Success</th><th>Median days</th><th>Footprint a day</th><th>Conflicts</th><th>Real results</th></tr></thead>
+            <tbody id="sim-results"></tbody></table>
+        </div>
+
+        <div class="block">
+          <h2>Replay <small id="replay-name"></small></h2>
+          <div class="player">
+            <button class="btn" type="button" id="rp-play">Play</button>
+            <input type="range" id="rp-scrub" min="0" max="0" value="0" aria-label="Day">
+            <span class="rp-day" id="rp-day">Day 0</span>
+            <select id="rp-speed" aria-label="Speed">
+              <option value="900">Slow</option><option value="450" selected>Normal</option><option value="150">Fast</option>
+            </select>
+            <button class="btn ghost" type="button" id="rp-reroll" title="A new random run of every strategy">New run</button>
+          </div>
+          <canvas id="rp-chart" class="chart" data-h="320"></canvas>
+          <div class="legend" id="rp-legend"></div>
+          <div class="rp-state" id="rp-state"></div>
+          <ol class="events" id="rp-events"></ol>
+        </div>
+
+        <div class="block">
+          <h2>What the simulator has learned</h2>
+          <pre class="text" id="sim-learn"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- SQUADRON -->
+    <section class="view" id="v-squadron">
+      <h1 class="vh">Squadron</h1>
+      <div id="sq-out"><p class="empty">Loading.</p></div>
+      <div class="block" id="sq-join">
+        <h2>Join or start a shared campaign</h2>
+        <form id="sq-join-form" class="inline" autocomplete="off">
+          <input name="arg" placeholder="Invite, like ABCD-EFGH@server" maxlength="80" class="wide">
+          <button class="btn" type="submit">Join</button>
+        </form>
+        <form id="sq-create-form" class="inline" autocomplete="off">
+          <input name="arg" placeholder="New campaign name" maxlength="80" class="wide">
+          <button class="btn ghost" type="submit">Create</button>
+        </form>
+      </div>
+      <p class="note" id="sq-note"></p>
+    </section>
+
+    <!-- LOG -->
+    <section class="view" id="v-log">
+      <h1 class="vh">Work log</h1>
+      <div class="block">
+        <h2>Log work by hand <small>game events are logged on their own</small></h2>
+        <form id="log-form" class="inline" autocomplete="off">
+          <input name="system" placeholder="System" maxlength="60">
+          <input name="faction" placeholder="Faction helped" maxlength="80">
+          <input name="activity" placeholder="What was done" maxlength="120" class="wide">
+          <button class="btn" type="submit">Log</button>
+          <span class="note" id="log-note"></span>
+        </form>
+      </div>
+      <div class="block">
+        <h2>Recent work</h2>
+        <div class="inline">
+          <input id="log-filter" placeholder="Filter by system, faction, commander or kind" class="wide">
+        </div>
+        <table class="grid"><thead><tr><th>Time</th><th>Tick</th><th>Commander</th><th>System</th><th>Faction</th><th>Work</th></tr></thead>
+          <tbody id="log-rows"></tbody></table>
+      </div>
+      <div class="block">
+        <h2>What changed <small>EDSM, compared with the last check</small></h2>
+        <button class="btn ghost" type="button" id="changes-run">Check now</button>
+        <pre class="text" id="changes-out"></pre>
+      </div>
+    </section>
+  </main>
+
+  <aside class="comms" aria-label="Comms">
+    <div class="comms-head">
+      <span>Comms</span>
+      <span class="comms-mode" id="comms-mode">Local</span>
+    </div>
+    <div class="comms-log" id="comms-log" role="log" aria-live="polite"></div>
+    <form id="cmd-form" class="cmd" autocomplete="off">
+      <button type="button" class="mic" id="mic" title="Speak a command" aria-label="Speak a command"><span></span></button>
+      <input id="cmd" maxlength="500" placeholder="Ask your ship, or / for commands">
+      <button class="btn" type="submit">Send</button>
+    </form>
+    <div class="cmd-hint" id="cmd-hint">Plain text goes to the COVAS:NEXT assistant, which can also fly the ship. Start with / to run an advisor command here. /help lists them.</div>
+  </aside>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+</body>
+</html>

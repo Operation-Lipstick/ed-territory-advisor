@@ -39,6 +39,7 @@ import ed_territory_core as core  # noqa: E402
 import ed_territory_sim as sim  # noqa: E402
 import ed_territory_sync as sync  # noqa: E402
 import ed_territory_live as live  # noqa: E402
+import ed_territory_dash as dash  # noqa: E402
 
 GOAL_EVENT = "territory_goal_done"
 LIVE_EVENT = "territory_live_alert"
@@ -65,11 +66,12 @@ class Lean(BaseModel):
 
 
 class IntelArgs(Lean):
-    action: Literal["brief", "region", "changes", "playbook", "simulate", "learnings", "live"] = Field(
+    action: Literal["brief", "region", "changes", "playbook", "simulate", "learnings", "live", "dashboard"] = Field(
         default="brief",
         description="brief: one system. region: who holds what nearby. changes: what moved since last check. "
                     "playbook: tactics. simulate: rank takeover strategies for a system. learnings: what the simulator has learned. "
-                    "live: galaxy feed status and alerts; with faction_name where it is present; with power_name its systems by pressure.")
+                    "live: galaxy feed status and alerts; with faction_name where it is present; with power_name its systems by pressure. "
+                    "dashboard: open the dashboard window.")
     system_name: str = Field(default="", description="System. Empty means the current system.")
     radius_ly: float = Field(default=20, description="Region radius in ly.")
     faction_name: str = Field(default="", description="Region: faction to list holdings for.")
@@ -138,6 +140,9 @@ CACHE_PHRASES: dict[str, tuple[str, dict]] = {
     "live status": ("territory_intel", {"action": "live"}),
     "goal status": ("territory_goal", {"action": "status"}),
     "how many left": ("territory_goal", {"action": "status"}),
+    "open the dashboard": ("territory_intel", {"action": "dashboard"}),
+    "open dashboard": ("territory_intel", {"action": "dashboard"}),
+    "show the dashboard": ("territory_intel", {"action": "dashboard"}),
     "station advice": ("territory_station", {}),
     "what should i do here": ("territory_station", {}),
 }
@@ -201,6 +206,8 @@ class EDTerritory(PluginBase):
         self.listener = None
         self.live_queue: list[str] = []
         self.live_spoken = 0.0
+        self.dashboard = None
+        self.system = None
 
     @override
     def on_chat_start(self, helper: PluginHelper):
@@ -235,6 +242,7 @@ class EDTerritory(PluginBase):
         helper.register_status_generator(self.status)
         self._background_sync()
         self._start_live()
+        self._start_dashboard()
         log("debug", f"Actions registered for {self.plugin_manifest.name}")
 
     @override
@@ -243,6 +251,39 @@ class EDTerritory(PluginBase):
         if self.listener:
             self.listener.stop()
             self.listener = None
+        if self.dashboard:
+            self.dashboard.stop()
+            self.dashboard = None
+
+    # ------------------------------------------------------------ dashboard ---
+
+    def _start_dashboard(self) -> None:
+        """Local dashboard on 127.0.0.1. Put a file named no_dashboard.txt in
+        the plugin folder to turn it off."""
+        if self.dashboard or os.path.exists(os.path.join(PLUGIN_DIR, "no_dashboard.txt")):
+            return
+        try:
+            self.dashboard = dash.Dashboard(self.data_dir, send_to_covas=self._send_to_covas,
+                                            context=self._dash_context).start()
+            log("info", f"EDTerritory: dashboard at http://127.0.0.1:{self.dashboard.port}/")
+        except Exception as e:
+            log("debug", f"EDTerritory: dashboard not started ({e})")
+            self.dashboard = None
+
+    def _send_to_covas(self, text: str) -> None:
+        """A line typed or spoken in the dashboard, handed to COVAS:NEXT exactly
+        as if typed in its own chat box, so the assistant answers and can use
+        every ship action it has."""
+        if not self.helper:
+            raise RuntimeError("COVAS:NEXT is not running a conversation")
+        self.helper._event_manager.add_conversation_event("user", text)  # noqa: SLF001
+
+    def _dash_context(self) -> dict:
+        return {"system": self.system or "", "station": self.station or ""}
+
+    def _comms(self, who: str, text: str) -> None:
+        if self.dashboard:
+            self.dashboard.comms.add(who, text)
 
     # ------------------------------------------------------------ live feed ---
 
@@ -262,6 +303,8 @@ class EDTerritory(PluginBase):
         self.live_queue = (self.live_queue + texts)[-6:]
         if not self.helper or time.time() - self.live_spoken < LIVE_SPEAK_GAP_S:
             return
+        for t in texts:
+            self._comms("alert", t)
         batch, self.live_queue = self.live_queue, []
         self.live_spoken = time.time()
         self.helper.dispatch_event(PluginEvent(plugin_event_name=LIVE_EVENT, plugin_event_content={"alerts": batch}))
@@ -295,6 +338,9 @@ class EDTerritory(PluginBase):
         if isinstance(event, ConversationEvent):
             if event.kind == "user":  # the commander's own words, spoken or typed
                 self.last_user_text, self.last_user_time = event.content or "", time.time()
+                self._comms("cmdr", event.content or "")
+            elif event.kind == "assistant":
+                self._comms("ship", event.content or "")
             return
         if not isinstance(event, GameEvent) or getattr(event, "historic", False):
             return
@@ -309,7 +355,11 @@ class EDTerritory(PluginBase):
             self.at_carrier = False
             return
         system = _state(states, "Location").get("StarSystem") or ev.get("StarSystem")
+        if system:
+            self.system = system
         moved = core.record_game_event(ev, system, self.station_faction, self.data_dir, at_carrier=self.at_carrier)
+        if moved and moved["finished"]:
+            self._comms("advisor", f"Goal finished: {moved.get('count')} {moved.get('activity')}.")
         if moved and moved["finished"] and self.helper:
             self.helper.dispatch_event(PluginEvent(plugin_event_name=GOAL_EVENT, plugin_event_content=moved))
 
@@ -354,6 +404,12 @@ class EDTerritory(PluginBase):
             return core.playbook(args.topic or None)
         if args.action == "learnings":
             return sim.learnings(self.data_dir)
+        if args.action == "dashboard":
+            if not self.dashboard:
+                self._start_dashboard()
+            if not self.dashboard:
+                return "The dashboard could not start; see the COVAS:NEXT log."
+            return self.dashboard.open_window()
         if args.action == "simulate":
             try:
                 scn = sim.scenario_from_system(args.system_name.strip() or None, camp)

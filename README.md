@@ -4,7 +4,7 @@ A strategy assistant for Elite Dangerous squadrons who want to take over systems
 
 It comes in three forms that share the same code:
 
-- **COVAS:NEXT plugin**: gives your in-game voice assistant (COVAS:NEXT, which some call Clovis) new tools. Works with any AI provider COVAS:NEXT supports, including OpenAI, and can speak through EDCoPilot. This is the main piece.
+- **COVAS:NEXT plugin**: gives your in-game voice assistant (COVAS:NEXT, which some call Clovis) new tools, plus a dashboard window with every stat, the campaign setup, a live simulator replay and a command line to your ship. Works with any AI provider COVAS:NEXT supports, including OpenAI, and can speak through EDCoPilot. This is the main piece.
 - **Claude Code plugin** (optional): the planning skill for Claude Code, installed and updated with one command.
 - **Standalone Claude skill** (optional): the same skill as a plain folder, for people who do not want plugin updates.
 
@@ -35,6 +35,7 @@ Ask your assistant in plain speech or type it in chat. It picks the right tool o
 | "What has the simulator learned?" | Model values, real win record per strategy, most successful strategies. |
 | "Create a squadron campaign" / "Join campaign ABCD-EFGH@server" | Shares one campaign with your squadron: same targets and plan, everyone's work counted, pooled learning. |
 | "Squadron status" | Members, the squadron goal with each commander's share, teammates' work today. |
+| "Open the dashboard" | Opens the dashboard window: campaign forms, system scans, galaxy feed, the simulator played out day by day, squadron, work log, and a comms panel to type or speak to your ship. |
 
 Missions, trade, data, bounty handins, conflict zone wins and negative work (failed missions, black market sales, murders) are logged automatically from game events, so nobody has to report their work. Each entry carries the BGS tick it happened in, and Powerplay merits are tallied per system for the week.
 
@@ -50,7 +51,7 @@ Say you jump into a system and ask "Can we take this one?":
 
 The AI never guesses influence numbers. They come straight from the game, or from EDSM for systems you are not in.
 
-Some common phrases skip the AI's tool-picking step entirely, through COVAS:NEXT's own action cache: "brief me", "what changed", "simulate this system", "run the simulator", "campaign status", "check my missions", "squadron status", "what's the invite code", "next target", "list targets", "goal status", "how many left", "station advice", "what should I do here".
+Some common phrases skip the AI's tool-picking step entirely, through COVAS:NEXT's own action cache: "brief me", "what changed", "simulate this system", "run the simulator", "campaign status", "check my missions", "squadron status", "what's the invite code", "next target", "list targets", "goal status", "how many left", "any alerts", "live status", "open the dashboard", "station advice", "what should I do here".
 
 When you ask to go somewhere, the plugin only picks the system. The route is plotted by COVAS:NEXT's built-in `plotToTarget` action. The plugin never presses keys itself.
 
@@ -58,7 +59,7 @@ When you ask to go somewhere, the plugin only picks the system. The route is plo
 
 | Tool | Actions | When it is offered |
 |---|---|---|
-| `territory_intel` | brief, region, changes, playbook, simulate, learnings | always |
+| `territory_intel` | brief, region, changes, playbook, simulate, learnings, live, dashboard | always |
 | `territory_campaign` | show, set (including strategy), log, missions, and squadron: squadron, create, join, leave, invite, new_code, remove, promote, demote | always |
 | `territory_targets` | list, add, remove, clear, next | always |
 | `territory_station` | (none) | only while docked in your ship |
@@ -87,9 +88,19 @@ python skills/elite-territory/scripts/ed_territory.py simulate Gongali
 python skills/elite-territory/scripts/ed_territory.py simulate scenario.json --strategies direct,examples/strategies/slow_dilute_then_strike.json
 ```
 
+### Dashboard
+
+![Dashboard simulator replay](docs/images/dashboard-replay.jpg)
+
+Say "open the dashboard" and a window opens with everything in one place: the campaign as a form, the target list in flight order, goals, system scans with influence bars, the galaxy feed, the squadron, the work log, and the simulator, which plays a sample run of each strategy day by day so you can watch influence move and conflicts start and end. The comms panel mirrors the conversation with your assistant; type there or press the microphone, and plain text goes to COVAS:NEXT (which can also fly the ship) while `/` commands run the advisor directly. It runs only on your PC. Full guide with a screenshot of every section: [docs/DASHBOARD.md](docs/DASHBOARD.md).
+
+```
+python skills/elite-territory/scripts/ed_territory.py dashboard
+```
+
 ### Live galaxy feed
 
-While COVAS:NEXT runs, the advisor listens to EDDN, the network other players' uploaders send every system arrival to, and keeps the latest influence, states and Powerplay numbers of every populated system it hears. Briefs and the change report use it when it is fresher than EDSM, and you are warned when a target changes hands, our or the target faction heads into a conflict, or a system our power controls starts being undermined. Ask "any alerts", "where is Faction X present" or "which Aisling Duval systems are under pressure". Full guide: [docs/LIVE.md](docs/LIVE.md).
+While COVAS:NEXT runs, the advisor listens to EDDN, the network other players' uploaders send every system arrival to, and keeps the latest influence, states and Powerplay numbers of every populated system it hears. Briefs use it when it is fresher than EDSM (labelled as unverified player reports; the change report, the simulator and campaign results never do), and you are warned when a target changes hands, our or the target faction heads into a conflict, or a system our power controls starts being undermined. Ask "any alerts", "where is Faction X present" or "which Aisling Duval systems are under pressure". Full guide: [docs/LIVE.md](docs/LIVE.md).
 
 ```
 python skills/elite-territory/scripts/ed_territory.py live listen
@@ -102,7 +113,7 @@ One commander creates a campaign and shares an invite like `ABCD-EFGH@sync.examp
 
 ### What it does not do
 
-- It does not fly, fight, accept or complete missions, or repeat any activity for you. Goal tracking only counts what you do yourself.
+- It does not fly, fight, accept or complete missions, or repeat any activity for you. Goal tracking only counts what you do yourself. Ship commands you type or speak in the dashboard go to COVAS:NEXT, which carries out that one command, the same as in its own chat.
 - It sends nothing anywhere except EDSM lookups by system name, and, only if you join a squadron campaign, campaign data and your commander name to your squadron's own server.
 - It cannot read the mission board itself (the game does not log it), so it tells you which factions' missions to pick.
 
@@ -126,8 +137,8 @@ EDSM public API ──────────┐      │
 ```
 
 - **Journal**: the game writes every jump to `Saved Games\Frontier Developments\Elite Dangerous`. The jump event holds exact faction influence, states, conflicts and Powerplay progress for the system you arrive in.
-- **EDDN live feed**: other players' system arrivals, relayed in real time and kept in `live.db`. Used for systems you are not in when it is fresher than EDSM, for faction and power lookups, and for alerts. Includes Powerplay data.
-- **EDSM**: used for systems you are not in when the live feed has nothing fresher, region scans and the change report. No Powerplay data.
+- **EDDN live feed**: other players' system arrivals, relayed in real time and kept in `live.db`. Used for briefs on systems you are not in when it is fresher than EDSM, for faction and power lookups, and for alerts, always labelled as unverified. Includes Powerplay data.
+- **EDSM**: used for systems you are not in when the live feed has nothing fresher, region scans, simulator scenarios and the change report. No Powerplay data.
 - **Analysis**: flags faction pairs within about 5 points (conflict risk), factions near 75% (expansion) or under 2.5% (retreat), compares your faction to the target, then suggests a method: close the gap, dilute a dominant faction, steer toward an election, or block an expansion.
 - **Campaign file**: `%APPDATA%\com.covas-next.ui\plugin_data\EDTerritory\campaign.json`. Each player has their own.
 
@@ -183,15 +194,19 @@ Update later with `/plugin marketplace update operation-lipstick`.
 
 | File | Purpose |
 |---|---|
-| `covas-plugin/EDTerritory/EDTerritory.py` | COVAS:NEXT plugin: five tools, event tracking, phrase cache |
+| `covas-plugin/EDTerritory/EDTerritory.py` | COVAS:NEXT plugin: five tools, event tracking, phrase cache, starts the feed and dashboard |
 | `covas-plugin/EDTerritory/ed_territory_core.py` | Journal reader, EDSM client, analysis, change report (shared by everything) |
 | `covas-plugin/EDTerritory/ed_territory_sim.py` | Outcome simulator, scenario export and learning |
 | `covas-plugin/EDTerritory/ed_territory_sync.py` | Squadron campaign sync client |
 | `covas-plugin/EDTerritory/ed_territory_live.py` | EDDN live feed listener, store, lookups and alerts |
+| `covas-plugin/EDTerritory/ed_territory_dash.py` | Dashboard server (local only) |
+| `covas-plugin/EDTerritory/dashboard/` | Dashboard page, style and script |
 | `server/` | Squadron sync server (Cloudflare Worker and D1 schema) |
 | `docs/SIMULATOR.md` | Simulator guide and file formats |
 | `docs/SQUADRON.md` | Squadron campaigns and server setup |
 | `docs/LIVE.md` | Live galaxy feed guide |
+| `docs/DASHBOARD.md` | Dashboard guide |
+| `docs/images/` | Dashboard screenshots |
 | `examples/strategies/` | Example custom strategy files |
 | `covas-plugin/EDTerritory/playbook.md` | Tactics the assistant reads from |
 | `covas-plugin/EDTerritory/manifest.json` | COVAS:NEXT plugin manifest |

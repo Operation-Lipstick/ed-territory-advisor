@@ -2,6 +2,15 @@
 
 What changed in each version and why. Newest first.
 
+## 2.5.0: dashboard
+
+Goal of this release: see and steer everything in one window instead of only through voice and text in COVAS:NEXT.
+
+- **Dashboard window** (`ed_territory_dash.py`, `dashboard/`). Say "open the dashboard", or run `ed_territory.py dashboard` without COVAS:NEXT. Sections: Campaign (form, target list in flight order, goals, merits), System (influence bars, states, close pairs, quiet moves, Powerplay, history chart), Galaxy feed (status, alerts, faction, power and region lookups), Simulator, Squadron, Work log. Styled after the cockpit HUD. Guide with screenshots of every section: [docs/DASHBOARD.md](docs/DASHBOARD.md).
+- **Simulator replay.** The simulator can now record each day of a run. The dashboard ranks every strategy, then plays a sample run day by day: influence lines move, conflicts are shaded, control changes are marked and an event list follows. Squadron size, hours, work rate, days, goal, faction roles and starting influence can all be changed to try "what if". These runs are not saved to the simulator history.
+- **Comms panel with commands and voice.** It mirrors the conversation with the assistant and shows live alerts. Plain text typed or spoken there goes to COVAS:NEXT exactly like its own chat box, so the assistant can answer and use its ship controls. Text starting with `/` runs an advisor command directly, without the AI.
+- **Locked down to this PC.** It listens on 127.0.0.1 only, every request needs a secret key, foreign Host and Origin headers are refused, bodies are capped, and the page loads nothing from the internet under a strict content security policy.
+
 ## 2.4.2: live data treated as unverified
 
 Fixes from a second security review.

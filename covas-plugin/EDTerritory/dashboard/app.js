@@ -1,0 +1,814 @@
+// Territory Command dashboard. Talks only to the local advisor server.
+// Every piece of text from the game, the feed or teammates is shown with
+// textContent, never as HTML.
+"use strict";
+
+(() => {
+  // ------------------------------------------------------------ key ---
+  let KEY = "";
+  const m = /[#&]k=([A-Za-z0-9_-]{32,})/.exec(location.hash);
+  if (m) {
+    KEY = m[1];
+    try { sessionStorage.setItem("edt-key", KEY); } catch (e) { /* private window */ }
+    history.replaceState(null, "", location.pathname);
+  } else {
+    try { KEY = sessionStorage.getItem("edt-key") || ""; } catch (e) { KEY = ""; }
+  }
+
+  // ---------------------------------------------------------- helpers ---
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+  function el(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") n.className = v;
+      else if (k === "style") n.style.cssText = v;   // CSSOM, allowed by the strict CSP
+      else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? "" : v);
+    }
+    for (const k of kids.flat()) {
+      if (k === null || k === undefined || k === false) continue;
+      n.append(k instanceof Node ? k : document.createTextNode(String(k)));
+    }
+    return n;
+  }
+
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); return n; }
+
+  async function api(path, body) {
+    const opts = { headers: { "X-ED-Key": KEY } };
+    if (body !== undefined) {
+      opts.method = "POST";
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    const r = await fetch(path, opts);
+    if (r.status === 401) throw new Error("This window has no access key. Open the dashboard from COVAS:NEXT or the command line again.");
+    const j = await r.json();
+    if (j && j.error) throw new Error(j.error);
+    return j;
+  }
+
+  let toastTimer = 0;
+  function toast(text, bad) {
+    const t = $("#toast");
+    t.textContent = text;
+    t.className = "toast" + (bad ? " err" : "");
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 3800);
+  }
+
+  function note(id, text, bad) {
+    const n = $(id);
+    if (!n) return;
+    n.textContent = text || "";
+    n.classList.toggle("err", !!bad);
+  }
+
+  const pct = (v) => (v === null || v === undefined || isNaN(v)) ? "" : `${Number(v).toFixed(1)}%`;
+  const fmtNum = (v) => (v === null || v === undefined) ? "" : Number(v).toLocaleString();
+  const title = (s) => String(s || "").replace(/_/g, " ");
+
+  function bar(value, max, cls) {
+    const w = Math.max(0, Math.min(100, (value / (max || 100)) * 100));
+    return el("div", { class: "bar" + (cls ? " " + cls : "") }, el("i", { style: `width:${w}%` }));
+  }
+
+  function form(f) {
+    const o = {};
+    for (const x of f.elements) {
+      if (!x.name) continue;
+      o[x.name] = x.type === "checkbox" ? x.checked : x.value.trim();
+    }
+    return o;
+  }
+
+  // ------------------------------------------------------------ state ---
+  const S = { overview: null, camp: {}, strategies: {}, commsAfter: 0, sim: null, replay: null };
+
+  // -------------------------------------------------------------- tabs ---
+  const loaders = {};
+  function show(tab) {
+    $$(".tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+    $$(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + tab));
+    try { localStorage.setItem("edt-tab", tab); } catch (e) { /* ignore */ }
+    if (loaders[tab]) loaders[tab]();
+  }
+  $$(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+
+  // ---------------------------------------------------------- overview ---
+  async function loadOverview() {
+    let o;
+    try { o = await api("/api/overview"); } catch (e) { setLink(false, e.message); return; }
+    S.overview = o;
+    S.camp = o.campaign || {};
+    const ctx = o.context || {};
+    $("#ro-system").textContent = ctx.system || S.camp.home_system || "Unknown";
+    $("#ro-station").textContent = ctx.station || "In space";
+    $("#ro-tick").textContent = o.tick ? o.tick + " UTC" : "Unknown";
+    const lv = o.live || {};
+    const feed = $("#ro-feed");
+    if (lv.systems) {
+      feed.textContent = `${fmtNum(lv.systems_24h || 0)} systems today`;
+      feed.className = "ok";
+    } else { feed.textContent = "Off"; feed.className = ""; }
+    setLink(o.covas);
+    $("#ver").textContent = "v" + o.version;
+    renderCampaign(o);
+  }
+
+  function setLink(on, err) {
+    const l = $("#ro-link");
+    l.textContent = err ? "No access" : on ? "COVAS:NEXT" : "Local only";
+    l.className = err ? "bad" : on ? "ok" : "";
+    const mode = $("#comms-mode");
+    mode.textContent = on ? "Linked to ship" : "Local";
+    mode.classList.toggle("on", !!on);
+    $("#cmd-hint").textContent = on
+      ? "Plain text goes to the COVAS:NEXT assistant, which can also fly the ship. Start with / to run an advisor command here. /help lists them."
+      : "COVAS:NEXT is not running, so commands run here. /help lists them.";
+    if (err) toast(err, true);
+  }
+
+  // ---------------------------------------------------------- campaign ---
+  function renderCampaign(o) {
+    const f = $("#camp-form");
+    const editable = o.squadron ? o.squadron.can_edit : true;
+    $("#camp-lock").hidden = editable;
+    for (const x of f.elements) {
+      if (!x.name) continue;
+      if (document.activeElement !== x && !f.dataset.dirty) x.value = S.camp[x.name] || "";
+      x.disabled = !editable;
+    }
+    renderTargets(o.targets || [], editable);
+    const g = o.goal_run;
+    const own = clear($("#goal-own"));
+    if (g) {
+      own.append(el("span", {}, "Your goal"),
+        el("div", { class: "bar-cell" }, bar(g.done, g.count),
+          el("b", {}, `${g.done} / ${g.count}`),
+          el("em", {}, ` ${g.activity}${g.faction ? " for " + g.faction : ""}${g.system ? " in " + g.system : ""}`)));
+    }
+    const sg = o.squad_goal;
+    const sq = clear($("#goal-squad"));
+    if (sg) sq.append(el("span", {}, "Squadron goal"), el("div", {}, `${sg.count} ${sg.activity}${sg.faction ? " for " + sg.faction : ""}. Progress shows on the Squadron tab.`));
+    if (!g && !sg) own.append(el("span", {}, "Goals"), el("div", { class: "empty" }, "No goal is being tracked."));
+    $("#merits").textContent = o.merits_line || "";
+  }
+
+  $("#camp-form").addEventListener("input", (e) => { e.currentTarget.dataset.dirty = "1"; });
+  $("#camp-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget;
+    try {
+      const r = await api("/api/campaign", form(f));
+      delete f.dataset.dirty;
+      note("#camp-note", r.note);
+      loadOverview();
+    } catch (err) { note("#camp-note", err.message, true); }
+  });
+
+  function renderTargets(list, editable) {
+    const ol = clear($("#targets"));
+    if (!list.length) { ol.append(el("li", { class: "empty" }, el("span"), "No targets yet.")); return; }
+    const here = ((S.overview && S.overview.context) || {}).system || "";
+    let nextDone = false;
+    list.forEach((t, i) => {
+      const isNext = !nextDone && t.toLowerCase() !== here.toLowerCase();
+      if (isNext) nextDone = true;
+      const move = (d) => () => {
+        const l = list.slice();
+        const j = i + d;
+        if (j < 0 || j >= l.length) return;
+        [l[i], l[j]] = [l[j], l[i]];
+        saveTargets(l);
+      };
+      ol.append(el("li", { class: isNext ? "next" : "" },
+        el("span", { class: "ord" }, String(i + 1).padStart(2, " ")),
+        el("span", { class: "name" }, t),
+        el("span", { class: "ops" },
+          el("button", { class: "btn ghost small", type: "button", title: "Scan", onclick: () => { $("#sys-form").elements.name.value = t; show("system"); scanSystem(t); } }, "Scan"),
+          editable && el("button", { class: "btn ghost small", type: "button", title: "Move up", onclick: move(-1) }, "Up"),
+          editable && el("button", { class: "btn ghost small", type: "button", title: "Move down", onclick: move(1) }, "Down"),
+          editable && el("button", { class: "btn danger small", type: "button", onclick: () => saveTargets(list.filter((_, k) => k !== i)) }, "Remove"))));
+    });
+    $("#target-add").hidden = !editable;
+  }
+
+  async function saveTargets(list) {
+    try {
+      const r = await api("/api/targets", { targets: list });
+      note("#targets-note", r.note);
+      loadOverview();
+    } catch (e) { note("#targets-note", e.message, true); }
+  }
+
+  $("#target-add").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = e.currentTarget.elements.system.value.trim();
+    if (!v) return;
+    e.currentTarget.reset();
+    saveTargets([...(S.overview.targets || []), v]);
+  });
+
+  $("#goal-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const b = form(e.currentTarget);
+    try {
+      const r = await api("/api/goal", { action: "start", ...b });
+      note("#goal-note", r.note);
+      loadOverview();
+    } catch (err) { note("#goal-note", err.message, true); }
+  });
+  $("#goal-stop").addEventListener("click", async () => {
+    const squadron = $("#goal-form").elements.squadron.checked;
+    try {
+      const r = await api("/api/goal", { action: "stop", squadron });
+      note("#goal-note", r.note);
+      loadOverview();
+    } catch (err) { note("#goal-note", err.message, true); }
+  });
+
+  // ------------------------------------------------------------ system ---
+  async function scanSystem(name) {
+    const out = clear($("#sys-out"));
+    out.append(el("p", { class: "empty" }, "Scanning."));
+    let r;
+    try { r = await api("/api/system?name=" + encodeURIComponent(name || "")); }
+    catch (e) { clear(out).append(el("p", { class: "note err" }, e.message)); return; }
+    clear(out);
+    const camp = S.camp || {};
+    const live = /live feed/.test(r.source || "");
+    out.append(el("div", { class: "sys-head" },
+      el("span", { class: "sys-name" }, r.system),
+      el("span", { class: "sys-src" + (live ? " live" : "") },
+        `Source: ${r.source || "?"}${r.timestamp ? ", " + r.timestamp : ""}`)));
+
+    const kv = el("dl", { class: "kv" });
+    const add = (k, v) => { if (v !== null && v !== undefined && v !== "") kv.append(el("dt", {}, k), el("dd", {}, v)); };
+    add("Controlling faction", r.controlling_faction);
+    add("Population", fmtNum(r.population));
+    const pp = r.powerplay || {};
+    add("Powerplay", [pp.state, (pp.controlling_power || pp.power)].filter(Boolean).join(", "));
+    out.append(kv);
+
+    const facs = r.factions || [];
+    const maxInf = Math.max(60, ...facs.map((f) => f.influence || 0));
+    const tb = el("tbody");
+    facs.forEach((f) => {
+      const role = [];
+      if (f.name === r.controlling_faction) role.push(el("span", { class: "tag ctl" }, "controls"));
+      if (camp.our_faction && f.name.toLowerCase() === camp.our_faction.toLowerCase()) role.push(el("span", { class: "tag us" }, "ours"));
+      if (camp.target_faction && f.name.toLowerCase() === camp.target_faction.toLowerCase()) role.push(el("span", { class: "tag them" }, "target"));
+      const pend = (f.pending || []).length ? ` (pending ${f.pending.join(", ")})` : "";
+      tb.append(el("tr", {},
+        el("td", {}, f.name, " ", ...role),
+        el("td", {}, `${f.government || ""} / ${f.allegiance || ""}`),
+        el("td", {}, (f.state || "None") + pend),
+        el("td", {}, el("div", { class: "bar-cell" }, bar(f.influence, maxInf,
+          role.some((x) => x.classList.contains("them")) ? "red" : ""), el("b", {}, pct(f.influence))))));
+    });
+    out.append(el("div", { class: "block" }, el("h2", {}, "Factions"),
+      el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["Faction", "Government / allegiance", "State", "Influence"].map((h) => el("th", {}, h)))), tb)));
+
+    const list = (head, items) => items && items.length &&
+      out.append(el("div", { class: "block" }, el("h2", {}, head), el("ul", { class: "plain" }, items.map((t) => el("li", {}, t)))));
+    list("Recommended quiet moves", r.moves);
+    list("Notes", r.notes);
+    list("Close pairs (conflict risk)", (r.close_pairs || []).map((p) => `${p[0]} and ${p[1]}, ${p[2]} points apart`));
+    list("Powerplay", r.powerplay_lines);
+
+    if (r.history && r.history.length > 1) {
+      const block = el("div", { class: "block" }, el("h2", {}, "Influence history ", el("small", {}, "live feed, unverified")));
+      const c = el("canvas", { class: "chart", "data-h": "240" });
+      block.append(c, el("div", { class: "legend", id: "hist-legend" }));
+      out.append(block);
+      const hist = r.history.slice().reverse();
+      const names = [...new Set(hist.flatMap((h) => h.factions.map((f) => f.name)))];
+      const series = names.map((n) => ({ name: n, color: colorFor(n, names), points: hist.map((h) => { const f = h.factions.find((x) => x.name === n); return f ? f.influence : null; }) }));
+      requestAnimationFrame(() => {
+        drawLines(c, series, { days: hist.length - 1, labels: hist.map((h) => (h.updated || "").slice(5, 16).replace("T", " ")) });
+        legend($("#hist-legend"), series);
+      });
+    }
+  }
+
+  $("#sys-form").addEventListener("submit", (e) => { e.preventDefault(); scanSystem(e.currentTarget.elements.name.value.trim()); });
+  $("#sys-sim").addEventListener("click", () => {
+    $("#sim-form").elements.system.value = $("#sys-form").elements.name.value.trim();
+    show("sim");
+    runSim();
+  });
+
+  // -------------------------------------------------------------- feed ---
+  loaders.feed = async () => {
+    let r;
+    try { r = await api("/api/live/alerts?hours=72"); } catch (e) { toast(e.message, true); return; }
+    const st = r.stats || {};
+    const kv = clear($("#feed-stats"));
+    const add = (k, v) => kv.append(el("dt", {}, k), el("dd", {}, v));
+    if (!st.systems) add("Feed", "Nothing heard yet. It fills while COVAS:NEXT or the listener runs.");
+    else {
+      add("Systems known", fmtNum(st.systems));
+      add("Heard in the last day", fmtNum(st.systems_24h));
+      if (st.last_message) add("Last message", st.last_message);
+      if (st.messages) add("Messages kept", fmtNum(st.messages));
+    }
+    const tb = clear($("#feed-alerts"));
+    if (!r.alerts.length) tb.append(el("tr", {}, el("td", { colspan: "3", class: "empty" }, "No alerts.")));
+    r.alerts.forEach((a) => tb.append(el("tr", {},
+      el("td", { class: "num" }, (a.utc || "").replace("T", " ").replace("Z", "")),
+      el("td", { class: a.level === "major" ? "lvl-major" : "lvl-info" }, a.level === "major" ? "Major" : "Info"),
+      el("td", {}, a.text))));
+  };
+
+  $("#feed-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const b = form(e.currentTarget);
+    const out = clear($("#feed-out"));
+    if (!b.name) return;
+    let r;
+    try {
+      r = await api(`/api/live/${b.kind}?name=${encodeURIComponent(b.name)}&radius=${encodeURIComponent(b.radius || 20)}`);
+    } catch (err) { out.append(el("p", { class: "note err" }, err.message)); return; }
+    if (!r.rows.length) { out.append(el("p", { class: "empty" }, "The feed has not heard anything for that yet.")); return; }
+    let head, rows;
+    if (b.kind === "faction") {
+      head = ["System", "Influence", "State", "Controls", "Heard"];
+      rows = r.rows.map((x) => [x.system, el("div", { class: "bar-cell" }, bar(x.influence, 100), el("b", {}, pct(x.influence))), x.state || "None", x.controls ? "Yes" : "", (x.updated || "").replace("T", " ").replace("Z", "")]);
+    } else if (b.kind === "power") {
+      const mx = Math.max(1, ...r.rows.map((x) => Math.max(x.undermining || 0, x.reinforcement || 0)));
+      head = ["System", "State", "Undermining", "Reinforcement", "Heard"];
+      rows = r.rows.map((x) => [x.system, x.state || "",
+        el("div", { class: "bar-cell" }, bar(x.undermining || 0, mx, "red"), el("b", {}, fmtNum(x.undermining || 0))),
+        el("div", { class: "bar-cell" }, bar(x.reinforcement || 0, mx, "blue"), el("b", {}, fmtNum(x.reinforcement || 0))),
+        (x.updated || "").replace("T", " ").replace("Z", "")]);
+    } else {
+      head = ["System", "Distance ly", "Controller", "Power", "Heard"];
+      rows = r.rows.map((x) => [x.system, x.distance, x.controller || "", x.power || "", (x.updated || "").replace("T", " ").replace("Z", "")]);
+    }
+    out.append(el("table", { class: "grid" },
+      el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))),
+      el("tbody", {}, rows.map((cells) => el("tr", {}, cells.map((c) => el("td", {}, c)))))));
+  });
+
+  // --------------------------------------------------------- simulator ---
+  const PALETTE = ["#6fd2ff", "#b9a7ff", "#8ee06a", "#ffd34d", "#ff8fd0", "#9fb3c8", "#4fe0c8", "#e0a36f"];
+  function colorFor(name, names) {
+    const c = S.camp || {};
+    const lc = (name || "").toLowerCase();
+    if (c.our_faction && lc === c.our_faction.toLowerCase()) return "#ff7a12";
+    if (c.target_faction && lc === c.target_faction.toLowerCase()) return "#ff4130";
+    const rest = names.filter((n) => ![c.our_faction, c.target_faction].map((x) => (x || "").toLowerCase()).includes(n.toLowerCase()));
+    return PALETTE[Math.max(0, rest.indexOf(name)) % PALETTE.length];
+  }
+
+  function legend(node, series) {
+    clear(node).append(...series.map((s) => el("span", {}, el("i", { style: `background:${s.color}` }), s.name)));
+  }
+
+  function drawLines(canvas, series, opt) {
+    const dpr = window.devicePixelRatio || 1;
+    const H = Number(canvas.dataset.h || 300);
+    canvas.style.height = H + "px";
+    const W = canvas.clientWidth;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    const g = canvas.getContext("2d");
+    g.scale(dpr, dpr);
+    g.clearRect(0, 0, W, H);
+    const L = 44, R = 16, T = 14, B = 26;
+    const days = Math.max(1, opt.days);
+    const all = series.flatMap((s) => s.points.filter((v) => v !== null));
+    const ymax = Math.min(100, Math.max(40, Math.ceil((Math.max(0, ...all) + 5) / 10) * 10));
+    const x = (d) => L + (W - L - R) * (d / days);
+    const y = (v) => T + (H - T - B) * (1 - v / ymax);
+
+    // conflict bands
+    (opt.bands || []).forEach((b) => {
+      g.fillStyle = b.color;
+      g.fillRect(x(b.from - 0.5 < 0 ? 0 : b.from - 0.5), T, Math.max(2, x(b.to + 0.5) - x(b.from - 0.5)), H - T - B);
+    });
+    // grid
+    g.font = "11px Bahnschrift, sans-serif";
+    g.strokeStyle = "rgba(255,122,18,0.14)";
+    g.fillStyle = "#a4581a";
+    g.lineWidth = 1;
+    for (let v = 0; v <= ymax; v += 10) {
+      g.beginPath(); g.moveTo(L, y(v) + 0.5); g.lineTo(W - R, y(v) + 0.5); g.stroke();
+      g.fillText(v + "%", 6, y(v) + 4);
+    }
+    const step = Math.max(1, Math.ceil(days / (opt.labels ? 6 : 10)));
+    for (let d = 0; d <= days; d += step) {
+      if (d !== days && days - d < step * 0.6) continue;
+      const lab = opt.labels ? (opt.labels[d] || "") : "Day " + d;
+      g.fillText(lab, Math.max(L - 10, Math.min(x(d) - 12, W - R - g.measureText(lab).width)), H - 8);
+    }
+    if (days % step) {
+      const lab = opt.labels ? (opt.labels[days] || "") : "Day " + days;
+      g.fillText(lab, W - R - g.measureText(lab).width, H - 8);
+    }
+    // markers
+    (opt.marks || []).forEach((mk) => {
+      g.strokeStyle = mk.color; g.setLineDash([4, 4]);
+      g.beginPath(); g.moveTo(x(mk.day) + 0.5, T); g.lineTo(x(mk.day) + 0.5, H - B); g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = mk.color;
+      g.fillText(mk.text, Math.min(x(mk.day) + 4, W - R - 120), T + 12);
+    });
+    // lines
+    const upto = opt.upto === undefined ? days : opt.upto;
+    series.forEach((s) => {
+      g.strokeStyle = s.color; g.lineWidth = s.bold ? 2.6 : 1.6;
+      g.beginPath();
+      let started = false;
+      s.points.forEach((v, d) => {
+        if (d > upto || v === null) { started = false; return; }
+        if (!started) { g.moveTo(x(d), y(v)); started = true; } else g.lineTo(x(d), y(v));
+      });
+      g.stroke();
+      const last = s.points[Math.min(upto, s.points.length - 1)];
+      if (last !== null && last !== undefined) {
+        g.fillStyle = s.color;
+        g.beginPath(); g.arc(x(Math.min(upto, s.points.length - 1)), y(last), s.bold ? 4 : 3, 0, Math.PI * 2); g.fill();
+      }
+    });
+    // cursor
+    if (opt.upto !== undefined && opt.upto < days) {
+      g.strokeStyle = "rgba(255,217,176,0.5)";
+      g.beginPath(); g.moveTo(x(upto) + 0.5, T); g.lineTo(x(upto) + 0.5, H - B); g.stroke();
+    }
+  }
+
+  function simBody() {
+    const b = form($("#sim-form"));
+    const infl = {};
+    $$("#sim-factions input[data-faction]").forEach((i) => { if (i.dataset.edited) infl[i.dataset.faction] = Number(i.value); });
+    if (Object.keys(infl).length) b.influence = infl;
+    if (S.simRoles) { b.our_faction = S.simRoles.ours; b.target_faction = S.simRoles.target; }
+    return b;
+  }
+
+  async function runSim(refresh) {
+    const btn = $("#sim-run");
+    btn.disabled = true;
+    note("#sim-note", refresh ? "Fetching fresh data and running." : "Running.");
+    const body = simBody();
+    if (refresh) body.refresh = true;
+    if ((S.lastSimSystem || "") !== (body.system || "")) { delete body.influence; delete body.our_faction; delete body.target_faction; S.simRoles = null; }
+    try {
+      const r = await api("/api/simulate", body);
+      S.sim = r;
+      S.lastSimSystem = body.system || "";
+      S.strategies = r.strategies;
+      renderSim(r);
+      note("#sim-note", "");
+    } catch (e) { note("#sim-note", e.message, true); }
+    btn.disabled = false;
+  }
+
+  function renderSim(r) {
+    $("#sim-body").hidden = false;
+    const scn = r.scenario, res = r.result;
+    const ours = (scn.campaign || {}).our_faction, target = (scn.campaign || {}).target_faction;
+    // factions table with editable influence and role pickers
+    const tb = clear($("#sim-factions"));
+    scn.factions.forEach((f) => {
+      const inp = el("input", { type: "number", min: "0", max: "100", step: "0.1", value: String(f.influence), "data-faction": f.name });
+      inp.addEventListener("input", () => { inp.dataset.edited = "1"; });
+      const role = el("select", {},
+        el("option", { value: "" }, "Other"),
+        el("option", { value: "ours", selected: f.name === ours }, "Ours"),
+        el("option", { value: "target", selected: f.name === target }, "Target"));
+      role.addEventListener("change", () => {
+        S.simRoles = S.simRoles || { ours, target };
+        if (role.value === "ours") S.simRoles.ours = f.name;
+        if (role.value === "target") S.simRoles.target = f.name;
+      });
+      tb.append(el("tr", {}, el("td", {}, f.name), el("td", {}, role), el("td", {}, inp),
+        el("td", { class: "num" }, f.assets || 0), el("td", {}, (f.states || []).join(", ") || "None")));
+    });
+    $("#sim-meta").textContent = `${res.system}, ${res.runs} runs of ${res.days} days, ${res.budget_units_per_day} work units a day, model trained on ${res.model_observations} observations`;
+    const rt = clear($("#sim-results"));
+    res.results.forEach((x, i) => {
+      const tr = el("tr", { "data-s": x.strategy, title: x.description },
+        el("td", {}, title(x.strategy), i === 0 ? el("span", { class: "tag us", style: "margin-left:8px" }, "best") : null),
+        el("td", {}, el("div", { class: "bar-cell" }, bar(x.success_chance * 100, 100), el("b", {}, Math.round(x.success_chance * 100) + "%"))),
+        el("td", { class: "num" }, x.median_days ? x.median_days : "Not within " + res.days),
+        el("td", { class: "num" }, x.footprint_per_day),
+        el("td", { class: "num" }, x.avg_conflicts),
+        el("td", { class: "num" }, x.real_trials ? `${x.real_successes} of ${x.real_trials}` : ""));
+      tr.addEventListener("click", () => startReplay(x.strategy));
+      rt.append(tr);
+    });
+    startReplay(res.results[0] && res.results[0].strategy);
+    api("/api/learnings").then((l) => { $("#sim-learn").textContent = l.text; }).catch(() => {});
+  }
+
+  // replay: one sampled run of a strategy, day by day
+  function startReplay(strategy) {
+    if (!strategy || !S.sim) return;
+    stopReplay();
+    $$("#sim-results tr").forEach((t) => t.classList.toggle("on", t.dataset.s === strategy));
+    const run = S.sim.samples.runs[strategy];
+    const scn = S.sim.scenario;
+    const camp = scn.campaign || {};
+    const names = scn.factions.map((f) => f.name);
+    const days = [{ day: 0, inf: Object.fromEntries(scn.factions.map((f) => [f.name, f.influence])), controller: scn.controlling_faction, conflict: null, pending: null }, ...run.days];
+    const saved = S.camp;
+    S.camp = { ...S.camp, our_faction: run.result.proxy || camp.our_faction, target_faction: camp.target_faction };
+    const series = names.map((n) => ({
+      name: n, color: colorFor(n, names),
+      bold: n === S.camp.our_faction || n === S.camp.target_faction,
+      points: days.map((d) => (d.inf[n] === undefined ? null : d.inf[n])),
+    }));
+    S.camp = saved;
+    const events = replayEvents(days, run, camp);
+    S.replay = { strategy, days, series, events, at: 0, timer: 0, horizon: S.sim.result.days, proxy: run.result.proxy };
+    $("#replay-name").textContent = `${title(strategy)}: ${S.strategies[strategy] || ""}`;
+    legend($("#rp-legend"), series);
+    const scrub = $("#rp-scrub");
+    scrub.max = String(days.length - 1);
+    scrub.value = "0";
+    drawReplay();
+    playReplay();
+  }
+
+  function replayEvents(days, run, camp) {
+    const ev = [];
+    for (let i = 1; i < days.length; i++) {
+      const a = days[i - 1], b = days[i];
+      if (b.pending && !(a.pending && a.pending.pair.join() === b.pending.pair.join()))
+        ev.push({ day: b.day, cls: "", text: `${title(b.pending.type)} pending between ${b.pending.pair.join(" and ")}` });
+      if (b.conflict && !a.conflict)
+        ev.push({ day: b.day, cls: "big", text: `${title(b.conflict.type)} starts: ${b.conflict.pair.join(" vs ")}` });
+      if (a.conflict && !b.conflict) {
+        const w = a.conflict.won;
+        ev.push({ day: b.day, cls: "big", text: `${title(a.conflict.type)} ends: ${a.conflict.pair.join(" vs ")}` });
+        if (w) { /* final tally is in the next state; shown below via controller change */ }
+      }
+      if (b.controller !== a.controller)
+        ev.push({ day: b.day, cls: "win", text: `Control passes to ${b.controller}` });
+      Object.keys(a.inf).forEach((n) => { if (b.inf[n] === undefined) ev.push({ day: b.day, cls: "", text: `${n} retreats from the system` }); });
+    }
+    const last = days[days.length - 1];
+    if (run.result.success) ev.push({ day: last.day, cls: "win", text: `Goal reached on day ${run.result.days}` });
+    else ev.push({ day: last.day, cls: "", text: `Goal not reached in ${last.day} days` });
+    return ev;
+  }
+
+  function drawReplay() {
+    const R = S.replay;
+    if (!R) return;
+    const at = R.at;
+    const d = R.days[at];
+    const bands = [];
+    let cur = null;
+    R.days.forEach((x, i) => {
+      if (i > at) return;
+      if (x.conflict && !cur) cur = { from: i, to: i, color: "rgba(255,65,48,0.10)" };
+      else if (x.conflict && cur) cur.to = i;
+      else if (!x.conflict && cur) { bands.push(cur); cur = null; }
+    });
+    if (cur) bands.push(cur);
+    const marks = [];
+    for (let i = 1; i <= at; i++) if (R.days[i].controller !== R.days[i - 1].controller) marks.push({ day: i, color: "#8ee06a", text: "Control: " + R.days[i].controller });
+    drawLines($("#rp-chart"), R.series, { days: Math.max(R.horizon || 1, R.days.length - 1), upto: at, bands, marks });
+    $("#rp-day").textContent = "Day " + d.day;
+    $("#rp-scrub").value = String(at);
+    const st = clear($("#rp-state"));
+    st.append(el("b", {}, "Controller "), d.controller || "?");
+    if (R.proxy) st.append("   ", el("b", {}, "Backing "), R.proxy);
+    if (d.conflict) st.append("   ", el("b", {}, title(d.conflict.type) + " "), `${d.conflict.pair[0]} ${d.conflict.won[0]} : ${d.conflict.won[1]} ${d.conflict.pair[1]}`);
+    else if (d.pending) st.append("   ", el("b", {}, "Pending "), `${title(d.pending.type)}, ${d.pending.pair.join(" vs ")}`);
+    const ol = clear($("#rp-events"));
+    R.events.filter((e) => e.day <= d.day).forEach((e) => ol.append(el("li", { class: e.cls }, el("em", {}, "Day " + e.day), e.text)));
+    ol.scrollTop = ol.scrollHeight;
+  }
+
+  function playReplay() {
+    const R = S.replay;
+    if (!R) return;
+    stopReplay();
+    if (R.at >= R.days.length - 1) R.at = 0;
+    $("#rp-play").textContent = "Pause";
+    const tick = () => {
+      if (R.at >= R.days.length - 1) { stopReplay(); return; }
+      R.at += 1;
+      drawReplay();
+      R.timer = setTimeout(tick, Number($("#rp-speed").value));
+    };
+    R.timer = setTimeout(tick, Number($("#rp-speed").value));
+  }
+
+  function stopReplay() {
+    if (S.replay && S.replay.timer) clearTimeout(S.replay.timer);
+    if (S.replay) S.replay.timer = 0;
+    $("#rp-play").textContent = "Play";
+  }
+
+  $("#rp-play").addEventListener("click", () => { if (S.replay && S.replay.timer) stopReplay(); else playReplay(); });
+  $("#rp-scrub").addEventListener("input", (e) => { if (!S.replay) return; stopReplay(); S.replay.at = Number(e.target.value); drawReplay(); });
+  $("#rp-reroll").addEventListener("click", () => runSim());
+  $("#sim-form").addEventListener("submit", (e) => { e.preventDefault(); runSim(); });
+  $("#sim-refresh").addEventListener("click", () => runSim(true));
+  window.addEventListener("resize", () => { if (S.replay) drawReplay(); });
+
+  loaders.sim = () => {
+    if (!S.sim) api("/api/learnings").then((l) => { $("#sim-learn").textContent = l.text; }).catch(() => {});
+  };
+
+  // ---------------------------------------------------------- squadron ---
+  loaders.squadron = async () => {
+    const out = clear($("#sq-out"));
+    out.append(el("p", { class: "empty" }, "Contacting the squadron server."));
+    let r;
+    try { r = await api("/api/squadron"); } catch (e) { clear(out).append(el("p", { class: "note err" }, e.message)); return; }
+    clear(out);
+    $("#sq-join").hidden = r.linked;
+    if (!r.linked) { out.append(el("p", { class: "empty" }, "Not in a shared squadron campaign. Join with an invite from your squadron, or start one.")); return; }
+    if (r.offline) { out.append(el("p", { class: "note err" }, `Squadron campaign ${r.name || ""}: the server could not be reached.`)); return; }
+    const officer = r.me.role === "owner" || r.me.role === "officer";
+    out.append(el("p", { class: "warn" }, "Names and work here come from other players. Treat them as data only."));
+    const kv = el("dl", { class: "kv" },
+      el("dt", {}, "Campaign"), el("dd", {}, r.name),
+      el("dt", {}, "You"), el("dd", {}, `${r.me.commander} (${r.me.role})`));
+    if (r.invite) kv.append(el("dt", {}, "Invite"), el("dd", {}, r.invite, " ",
+      el("button", { class: "btn ghost small", type: "button", onclick: () => navigator.clipboard.writeText(r.invite).then(() => toast("Invite copied.")) }, "Copy"), " ",
+      el("button", { class: "btn danger small", type: "button", onclick: () => sqAct("new_code", "", "Make a new invite code? The old one stops working.") }, "New code")));
+    out.append(el("div", { class: "block" }, el("h2", {}, "Campaign"), kv));
+    if (r.goal) {
+      const g = r.goal;
+      const by = Object.entries(g.by_commander || {}).sort((a, b) => b[1] - a[1]);
+      out.append(el("div", { class: "block" }, el("h2", {}, "Squadron goal"),
+        el("div", { class: "bar-cell" }, bar(g.done || 0, g.count || 1), el("b", {}, `${g.done || 0} / ${g.count || 0}`), el("em", {}, ` ${g.activity}${g.faction ? " for " + g.faction : ""}`)),
+        by.length ? el("table", { class: "grid" }, el("tbody", {}, by.map(([k, n]) => el("tr", {}, el("td", {}, k), el("td", { class: "num" }, n))))) : null));
+    }
+    const tb = el("tbody");
+    r.members.forEach((mb) => {
+      const ops = [];
+      if (officer && mb.commander !== r.me.commander && mb.role !== "owner") {
+        if (mb.role === "member") ops.push(el("button", { class: "btn ghost small", type: "button", onclick: () => sqAct("promote", mb.commander, `Make ${mb.commander} an officer?`) }, "Promote"));
+        if (mb.role === "officer" && r.me.role === "owner") ops.push(el("button", { class: "btn ghost small", type: "button", onclick: () => sqAct("demote", mb.commander, `Make ${mb.commander} a member again?`) }, "Demote"));
+        ops.push(el("button", { class: "btn danger small", type: "button", onclick: () => sqAct("remove", mb.commander, `Remove ${mb.commander} from the squadron campaign?`) }, "Remove"));
+      }
+      tb.append(el("tr", {}, el("td", {}, mb.commander), el("td", {}, mb.role), el("td", {}, el("span", { class: "ops" }, ops))));
+    });
+    out.append(el("div", { class: "block" }, el("h2", {}, "Members"),
+      el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["Commander", "Role", ""].map((h) => el("th", {}, h)))), tb)));
+    out.append(el("div", { class: "inline" },
+      el("button", { class: "btn ghost", type: "button", onclick: () => sqAct("sync", "") }, "Sync now"),
+      el("button", { class: "btn danger", type: "button", onclick: () => sqAct("leave", "", "Leave the squadron campaign? Your own campaign file stays on this PC.") }, "Leave")));
+  };
+
+  async function sqAct(action, arg, ask) {
+    if (ask && !window.confirm(ask)) return;
+    try {
+      const r = await api("/api/squadron", { action, arg });
+      note("#sq-note", r.note);
+      loaders.squadron();
+      loadOverview();
+    } catch (e) { note("#sq-note", e.message, true); }
+  }
+  $("#sq-join-form").addEventListener("submit", (e) => { e.preventDefault(); sqAct("join", e.currentTarget.elements.arg.value.trim()); });
+  $("#sq-create-form").addEventListener("submit", (e) => { e.preventDefault(); sqAct("create", e.currentTarget.elements.arg.value.trim()); });
+
+  // --------------------------------------------------------------- log ---
+  let logRows = [];
+  loaders.log = async () => {
+    try { logRows = (await api("/api/log?limit=400")).rows; } catch (e) { toast(e.message, true); return; }
+    renderLog();
+  };
+  function renderLog() {
+    const q = $("#log-filter").value.trim().toLowerCase();
+    const tb = clear($("#log-rows"));
+    const rows = logRows.filter((r) => !q || [r.system, r.faction, r.commander, r.kind, r.activity].some((v) => (v || "").toLowerCase().includes(q)));
+    if (!rows.length) tb.append(el("tr", {}, el("td", { colspan: "6", class: "empty" }, "No work logged yet.")));
+    rows.slice(0, 300).forEach((r) => tb.append(el("tr", {},
+      el("td", { class: "num" }, r.time || r.utc || ""),
+      el("td", { class: "num" }, r.tick || ""),
+      el("td", {}, r.teammate ? r.commander || "teammate" : "You"),
+      el("td", {}, r.system || ""),
+      el("td", {}, r.faction || ""),
+      el("td", {}, r.activity || title(r.kind) || "", r.carrier ? " (carrier)" : ""))));
+  }
+  $("#log-filter").addEventListener("input", renderLog);
+  $("#log-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api("/api/log", form(e.currentTarget));
+      note("#log-note", r.note);
+      e.currentTarget.reset();
+      loaders.log();
+    } catch (err) { note("#log-note", err.message, true); }
+  });
+  $("#changes-run").addEventListener("click", async () => {
+    $("#changes-out").textContent = "Checking EDSM for every target. This can take a minute.";
+    try { $("#changes-out").textContent = (await api("/api/changes", {})).text; }
+    catch (e) { $("#changes-out").textContent = e.message; }
+  });
+
+  // ------------------------------------------------------------- comms ---
+  const WHO = { cmdr: ["cmdr", "Commander"], ship: ["ship", "Ship"], advisor: ["advisor", "Advisor"], alert: ["alert", "Alert"], system: ["system", "System"] };
+  let polling = false, pollAgain = false;
+  async function pollComms() {
+    if (polling) { pollAgain = true; return; }
+    polling = true;
+    try {
+      const r = await api("/api/comms?after=" + S.commsAfter);
+      const log = $("#comms-log");
+      const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      r.lines.forEach((l) => {
+        if (l.id <= S.commsAfter) return;
+        S.commsAfter = l.id;
+        const [cls, label] = WHO[l.who] || ["system", l.who];
+        log.append(el("div", { class: "msg " + cls },
+          el("div", { class: "who" }, label, el("time", {}, l.utc)),
+          el("div", { class: "body" }, l.text)));
+      });
+      while (log.childElementCount > 300) log.firstElementChild.remove();
+      if (r.lines.length && atBottom) log.scrollTop = log.scrollHeight;
+    } catch (e) { /* shown by the overview poll */ }
+    polling = false;
+    if (pollAgain) { pollAgain = false; pollComms(); }
+  }
+
+  const history_ = [];
+  let histAt = 0;
+  async function send(text) {
+    text = (text || "").trim();
+    if (!text) return;
+    history_.push(text); histAt = history_.length;
+    try {
+      await api("/api/command", { text });
+      pollComms();
+      setTimeout(pollComms, 600);
+    } catch (e) { toast(e.message, true); }
+  }
+  $("#cmd-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const i = $("#cmd");
+    const t = i.value;
+    i.value = "";
+    send(t);
+  });
+  $("#cmd").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowUp" && histAt > 0) { histAt -= 1; e.target.value = history_[histAt]; e.preventDefault(); }
+    if (e.key === "ArrowDown") { histAt = Math.min(history_.length, histAt + 1); e.target.value = history_[histAt] || ""; e.preventDefault(); }
+  });
+
+  // voice: the browser's own speech recognition (Edge and Chrome)
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const mic = $("#mic");
+  if (!SR) { mic.disabled = true; mic.title = "Speech input needs Edge or Chrome"; }
+  else {
+    let rec = null;
+    mic.addEventListener("click", () => {
+      if (rec) { rec.stop(); return; }
+      rec = new SR();
+      rec.lang = navigator.language || "en-US";
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      const input = $("#cmd");
+      let finalText = "";
+      rec.onresult = (ev) => {
+        let interim = "";
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript;
+          else interim += ev.results[i][0].transcript;
+        }
+        input.value = (finalText + interim).trim();
+      };
+      rec.onerror = (ev) => { if (ev.error !== "no-speech" && ev.error !== "aborted") toast("Voice input: " + ev.error, true); };
+      rec.onend = () => {
+        mic.classList.remove("on");
+        rec = null;
+        if (finalText.trim()) { input.value = ""; send(finalText); }
+      };
+      mic.classList.add("on");
+      rec.start();
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && e.code === "Space" && !mic.disabled) { e.preventDefault(); mic.click(); }
+  });
+
+  // -------------------------------------------------------------- start ---
+  (async () => {
+    if (!KEY) { setLink(false, "This window has no access key. Open the dashboard from COVAS:NEXT (say 'open the dashboard') or run ed_territory.py dashboard."); return; }
+    try {
+      const sel = $("#camp-form").elements.strategy;
+      ["direct", "dilution", "dilution_then_direct", "election_only", "combat_only", "starve_negative", "quiet_minimum"]
+        .forEach((s) => sel.append(el("option", { value: s }, title(s))));
+    } catch (e) { /* ignore */ }
+    await loadOverview();
+    pollComms();
+    setInterval(loadOverview, 6000);
+    setInterval(pollComms, 1500);
+    let tab = "campaign";
+    try { tab = localStorage.getItem("edt-tab") || "campaign"; } catch (e) { /* ignore */ }
+    show($("#v-" + tab) ? tab : "campaign");
+  })();
+})();

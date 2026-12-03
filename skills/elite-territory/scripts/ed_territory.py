@@ -10,6 +10,7 @@
   python ed_territory.py changes        (no AI needed; safe to schedule after the daily tick)
   python ed_territory.py squadron [status|create|join|leave|invite|new-code|remove|promote|demote|sync] [ARG]
   python ed_territory.py live [listen|status|system|faction|power|region|alerts|history] [ARG] [--minutes N] [--radius R]
+  python ed_territory.py dashboard [--no-open] [--no-live]   (the dashboard without COVAS:NEXT)
 
 Campaign data is stored where COVAS:NEXT keeps it if the plugin is installed,
 so Claude and the in-game assistant share one campaign.
@@ -38,6 +39,7 @@ import ed_territory_core as core  # noqa: E402
 import ed_territory_sim as sim  # noqa: E402
 import ed_territory_sync as sync  # noqa: E402
 import ed_territory_live as live  # noqa: E402
+import ed_territory_dash as dash  # noqa: E402
 
 
 def shared_data_dir() -> str:
@@ -179,6 +181,10 @@ def main() -> None:
     lv.add_argument("--minutes", type=float, default=0, help="listen: stop after this long (0 runs until Ctrl+C)")
     lv.add_argument("--radius", type=float, default=30)
 
+    db = sub.add_parser("dashboard", help="open the dashboard without COVAS:NEXT")
+    db.add_argument("--no-open", action="store_true", help="only print the address")
+    db.add_argument("--no-live", action="store_true", help="do not listen to the EDDN feed meanwhile")
+
     a = p.parse_args()
     data_dir = os.environ.get("ED_TERRITORY_DATA") or shared_data_dir()
 
@@ -194,6 +200,24 @@ def main() -> None:
             print(core.format_brief(res, core.powerplay_brief(res.get("powerplay"), camp)))
     elif a.cmd == "live":
         run_live(a, data_dir)
+    elif a.cmd == "dashboard":
+        import time
+        d = dash.Dashboard(data_dir).start()
+        lst = None
+        if not a.no_live:
+            lst = live.Listener(data_dir, on_alert=lambda texts: [d.comms.add("alert", t) for t in texts]).start()
+        print(f"Dashboard running at http://127.0.0.1:{d.port}/ (the key is in dash_token.txt). Ctrl+C to stop.", flush=True)
+        if not a.no_open:
+            print(d.open_window(), flush=True)
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            d.stop()
+            if lst:
+                lst.stop()
     elif a.cmd == "region":
         camp = core.load_campaign(data_dir)
         print(core.format_region(core.region_scan(a.center, a.radius, a.faction or camp.get("target_faction"))))

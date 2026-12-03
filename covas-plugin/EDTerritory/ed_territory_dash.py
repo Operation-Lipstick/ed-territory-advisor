@@ -1,0 +1,647 @@
+"""Local dashboard for the territory advisor.
+
+A small web server on this PC only (127.0.0.1) that serves the dashboard page
+in dashboard/ and a JSON API over the same campaign files the plugin and the
+Claude skill use. COVAS:NEXT starts it with the plugin; the command line can
+start it on its own (`ed_territory.py dashboard`).
+
+Security:
+- listens on 127.0.0.1 only, so other machines cannot reach it
+- every API call needs the secret key in dash_token.txt, sent in a custom
+  header; other websites open in the browser cannot read it or send that
+  header without a preflight this server never answers
+- the Host header must be 127.0.0.1 or localhost on our port, which blocks
+  DNS rebinding
+- request bodies are capped and every text field is cleaned and shortened
+- the page loads no outside scripts, styles or fonts (strict CSP)
+
+Standard library only, so it runs inside COVAS:NEXT.
+"""
+
+from __future__ import annotations
+
+import collections
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+import urllib.parse
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Callable
+
+import ed_territory_core as core
+import ed_territory_sim as sim
+import ed_territory_sync as sync
+import ed_territory_live as live
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(HERE, "dashboard")
+STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
+          "/index.html": ("index.html", "text/html; charset=utf-8"),
+          "/app.css": ("app.css", "text/css; charset=utf-8"),
+          "/app.js": ("app.js", "text/javascript; charset=utf-8")}
+DEFAULT_PORT = 47715
+MAX_BODY = 64_000
+COMMS_KEEP = 300
+SCENARIO_TTL = 600
+VERSION = "2.5.0"
+
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+       "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+def _clean(v: Any, n: int = 80) -> str:
+    return sync.clean_text(v, n) if v is not None else ""
+
+
+def _num(v: Any, lo: float, hi: float, default: float) -> float:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    if f != f:  # NaN
+        return default
+    return max(lo, min(hi, f))
+
+
+# ------------------------------------------------------------------ comms ---
+
+class Comms:
+    """Recent lines for the comms panel: what the commander said or typed, what
+    the assistant answered, results of local commands and live alerts."""
+
+    def __init__(self) -> None:
+        self.lines: collections.deque = collections.deque(maxlen=COMMS_KEEP)
+        self.next_id = 1
+        self.lock = threading.Lock()
+
+    def add(self, who: str, text: str) -> None:
+        text = (text or "").strip()
+        if not text:
+            return
+        with self.lock:
+            self.lines.append({"id": self.next_id, "utc": time.strftime("%H:%M:%S", time.gmtime()),
+                               "who": who, "text": text[:4000]})
+            self.next_id += 1
+
+    def since(self, after: int) -> list[dict]:
+        with self.lock:
+            return [l for l in self.lines if l["id"] > after]
+
+
+# --------------------------------------------------------------- commands ---
+
+HELP = """Local commands (start with / to run here even when COVAS:NEXT is connected):
+/brief [system]            system brief
+/sim [system]              run the simulator
+/changes                   what moved since the last check
+/live                      galaxy feed status and alerts
+/live faction NAME         where a faction is present
+/live power NAME           a power's systems by pressure
+/region [system] [radius]  who holds what nearby
+/targets                   list targets
+/target add|remove NAME    edit the target list
+/next                      next target
+/goal                      goal status
+/goal start COUNT ACTIVITY start a personal goal (missions, trade, data, organic, bounties)
+/goal stop                 stop the personal goal
+/campaign                  campaign summary
+/squadron                  squadron status
+/learnings                 what the simulator has learned
+/playbook [topic]          tactics
+Anything else goes to the COVAS:NEXT assistant, which can also fly and control the ship."""
+
+
+class Dashboard:
+    def __init__(self, data_dir: str | None, send_to_covas: Callable[[str], None] | None = None,
+                 context: Callable[[], dict] | None = None, port: int | None = None):
+        self.data_dir = data_dir or sim.data_dir_default()
+        os.makedirs(self.data_dir, exist_ok=True)
+        self.send_to_covas = send_to_covas
+        self.context = context or (lambda: {})
+        self.port = port or self._saved_port()
+        self.token = self._token()
+        self.comms = Comms()
+        self.server: ThreadingHTTPServer | None = None
+        self.thread: threading.Thread | None = None
+        self._scn_cache: dict[str, tuple[float, dict]] = {}
+        self._sim_lock = threading.Lock()
+
+    # ----------------------------------------------------------- setup ---
+
+    def _token(self) -> str:
+        p = os.path.join(self.data_dir, "dash_token.txt")
+        try:
+            with open(p, encoding="utf-8") as fh:
+                t = fh.read().strip()
+            if re.fullmatch(r"[A-Za-z0-9_-]{32,}", t):
+                return t
+        except OSError:
+            pass
+        t = secrets.token_urlsafe(32)
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(t)
+        return t
+
+    def _saved_port(self) -> int:
+        try:
+            with open(os.path.join(self.data_dir, "dash_port.txt"), encoding="utf-8") as fh:
+                p = int(fh.read().strip())
+            if 1024 < p < 65536:
+                return p
+        except (OSError, ValueError):
+            pass
+        return DEFAULT_PORT
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/#k={self.token}"
+
+    def start(self) -> "Dashboard":
+        handler = _make_handler(self)
+        last = None
+        for p in range(self.port, self.port + 10):
+            try:
+                self.server = ThreadingHTTPServer(("127.0.0.1", p), handler)
+                self.port = p
+                break
+            except OSError as e:
+                last = e
+        if not self.server:
+            raise OSError(f"no free port near {self.port}: {last}")
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True, name="ed-territory-dash")
+        self.thread.start()
+        return self
+
+    def stop(self) -> None:
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
+
+    def open_window(self) -> str:
+        """Open the dashboard in its own app window (Edge or Chrome), or the
+        default browser when neither is found."""
+        url = self.url
+        for exe in _browser_candidates():
+            try:
+                subprocess.Popen([exe, f"--app={url}", "--window-size=1500,920"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return "Dashboard opened."
+            except OSError:
+                continue
+        webbrowser.open(url)
+        return "Dashboard opened in the browser."
+
+    # ------------------------------------------------------------ data ---
+
+    def overview(self) -> dict:
+        camp = core.load_campaign(self.data_dir)
+        cfg = sync.load_cfg(self.data_dir)
+        ctx = self.context() or {}
+        return {
+            "version": VERSION,
+            "covas": bool(self.send_to_covas),
+            "context": {k: _clean(v) for k, v in ctx.items() if isinstance(v, (str, int, float)) and v != ""},
+            "tick": core.current_tick(self.data_dir, refresh=True),  # network at most every 5 min
+            "campaign": {k: camp.get(k) for k in ("our_faction", "target_faction", "our_power", "target_power",
+                                                   "goal", "home_system", "strategy", "strategy_started")},
+            "targets": camp.get("targets") or [],
+            "goal_run": camp.get("goal_run"),
+            "squad_goal": camp.get("squad_goal"),
+            "merits": camp.get("merits"),
+            "merits_line": core.merits_line(self.data_dir),
+            "squadron": {"linked": bool(cfg.get("token")), "name": cfg.get("campaign_name"),
+                         "role": cfg.get("role"), "commander": cfg.get("commander"),
+                         "can_edit": sync.can_edit(self.data_dir)},
+            "live": live.stats(self.data_dir),
+            "outbox": sync.pending(self.data_dir),
+        }
+
+    def work_log(self, limit: int = 200) -> list[dict]:
+        rows = core.campaign_log(self.data_dir)[-limit:]
+        out = []
+        for r in reversed(rows):
+            out.append({k: r.get(k) for k in ("time", "utc", "tick", "system", "faction", "activity", "kind",
+                                              "note", "commander", "teammate", "carrier")})
+        return out
+
+    def system(self, name: str) -> dict:
+        data = core.get_system(name or None, self.data_dir)
+        if not data:
+            return {"error": "No data for that system. Check the spelling, or jump there so the journal has it."}
+        camp = core.load_campaign(self.data_dir)
+        res = core.analyze(data, camp)
+        res["powerplay_lines"] = core.powerplay_brief(res.get("powerplay"), camp)
+        res["population"] = data.get("population")
+        res["history"] = [{"updated": h.get("updated"), "controller": h.get("controller"),
+                           "factions": [{"name": f.get("name"), "influence": f.get("influence")}
+                                        for f in h.get("factions", [])]}
+                          for h in live.history(data["system"], self.data_dir, limit=30)]
+        return res
+
+    def scenario(self, name: str, fresh: bool = False) -> dict:
+        key = (name or "").strip().lower()
+        hit = self._scn_cache.get(key)
+        if hit and not fresh and time.time() - hit[0] < SCENARIO_TTL:
+            return json.loads(json.dumps(hit[1]))
+        scn = sim.scenario_from_system(name or None, core.load_campaign(self.data_dir))
+        self._scn_cache[key] = (time.time(), scn)
+        return json.loads(json.dumps(scn))
+
+    def simulate(self, body: dict) -> dict:
+        name = _clean(body.get("system"), 60)
+        camp = core.load_campaign(self.data_dir)
+        if not name:
+            name = (self.context() or {}).get("system") or camp.get("home_system") or ""
+        scn = self.scenario(name, fresh=bool(body.get("refresh")))
+        sq = scn["squadron"]
+        sq["commanders"] = _num(body.get("commanders"), 1, 50, sq["commanders"])
+        sq["hours_per_day"] = _num(body.get("hours_per_day"), 0.1, 16, sq["hours_per_day"])
+        sq["units_per_hour"] = _num(body.get("units_per_hour"), 0.5, 30, sq["units_per_hour"])
+        if body.get("goal") in ("flip", "remove"):
+            scn["campaign"]["goal"] = body["goal"]
+        names = {f["name"] for f in scn["factions"]}
+        if body.get("our_faction") in names:
+            scn["campaign"]["our_faction"] = body["our_faction"]
+        if body.get("target_faction") in names:
+            scn["campaign"]["target_faction"] = body["target_faction"]
+        edits = body.get("influence") if isinstance(body.get("influence"), dict) else {}
+        for f in scn["factions"]:
+            if f["name"] in edits:
+                f["influence"] = _num(edits[f["name"]], 0, 100, f["influence"])
+        days = int(_num(body.get("days"), 1, 90, 30))
+        runs = int(_num(body.get("runs"), 20, 1000, 300))
+        with self._sim_lock:
+            res = sim.simulate(scn, days=days, runs=runs, data_dir=self.data_dir, record=bool(body.get("record")))
+            samples = sim.sample_runs(scn, days=days, data_dir=self.data_dir)
+        return {"scenario": scn, "result": res, "samples": samples,
+                "strategies": {k: v["description"] for k, v in sim.BUILTIN_STRATEGIES.items()}}
+
+    def squadron(self) -> dict:
+        if not sync.linked(self.data_dir):
+            return {"linked": False}
+        v = sync.pull(self.data_dir, force=True)
+        cfg = sync.load_cfg(self.data_dir)
+        if not v:
+            return {"linked": True, "offline": True, "name": cfg.get("campaign_name"), "role": cfg.get("role")}
+        g = v.get("goal") or None
+        return {
+            "linked": True, "name": _clean(v.get("name")), "me": {"commander": _clean(v["me"].get("commander"), 40),
+                                                                 "role": v["me"].get("role")},
+            "members": [{"commander": _clean(m.get("commander"), 40), "role": m.get("role")} for m in v.get("members", [])],
+            "invite": sync.invite_text(v["join_code"], self.data_dir) if v.get("join_code") else None,
+            "goal": None if not g else {"activity": _clean(g.get("activity"), 20), "count": g.get("count"),
+                                         "done": g.get("done"), "faction": _clean(g.get("faction")),
+                                         "by_commander": {_clean(k, 40): n for k, n in (g.get("by_commander") or {}).items()}},
+        }
+
+    # --------------------------------------------------------- changes ---
+
+    def save_campaign(self, body: dict) -> dict:
+        fields = {k: _clean(body.get(k), 120) for k in
+                  ("our_faction", "target_faction", "our_power", "target_power", "goal", "home_system", "strategy")
+                  if k in body}
+        try:
+            camp = core.update_campaign(self.data_dir, **fields)
+        except PermissionError as e:
+            return {"error": str(e)}
+        return {"ok": True, "note": "Saved." + camp.get("_sync", "")}
+
+    def set_targets(self, body: dict) -> dict:
+        lst = body.get("targets")
+        if not isinstance(lst, list):
+            return {"error": "targets must be a list"}
+        clean, seen = [], set()
+        for t in lst[:200]:
+            t = _clean(t, 60)
+            if t and t.lower() not in seen:
+                seen.add(t.lower())
+                clean.append(t)
+        try:
+            core._require_edit(self.data_dir)  # noqa: SLF001
+        except PermissionError as e:
+            return {"error": str(e)}
+        camp = core.load_campaign(self.data_dir)
+        camp["targets"] = clean
+        core.save_campaign(camp, self.data_dir)
+        return {"ok": True, "note": "Targets saved." + core._share(self.data_dir)}  # noqa: SLF001
+
+    def goal(self, body: dict) -> dict:
+        action = body.get("action")
+        squad = bool(body.get("squadron"))
+        act = _clean(body.get("activity"), 20).lower()
+        fac, system = _clean(body.get("faction")), _clean(body.get("system"), 60)
+        if action == "start":
+            n = int(_num(body.get("count"), 1, 10000, 1))
+            msg = core.set_squad_goal(act, n, fac, system, self.data_dir) if squad \
+                else core.set_goal(act, n, fac, system, self.data_dir)
+        elif action == "stop":
+            if squad:
+                msg = core.stop_squad_goal(self.data_dir)
+            else:
+                camp = core.load_campaign(self.data_dir)
+                camp.pop("goal_run", None)
+                core.save_campaign(camp, self.data_dir)
+                msg = "Goal tracking stopped."
+        else:
+            msg = core.goal_status(self.data_dir)
+        return {"ok": True, "note": msg}
+
+    def squadron_action(self, body: dict) -> dict:
+        a = body.get("action")
+        arg = _clean(body.get("arg"), 80)
+        if a == "create":
+            return {"note": sync.create(arg, data_dir=self.data_dir)}
+        if a == "join":
+            return {"note": sync.join(arg, data_dir=self.data_dir)}
+        if a == "leave":
+            return {"note": sync.leave(self.data_dir)}
+        if a == "new_code":
+            return {"note": sync.invite(True, self.data_dir)}
+        if a == "remove" and arg:
+            return {"note": sync.remove(arg, self.data_dir)}
+        if a in ("promote", "demote") and arg:
+            return {"note": sync.set_role(arg, "officer" if a == "promote" else "member", self.data_dir)}
+        if a == "sync":
+            n = sync.flush(self.data_dir)
+            sync.pull(self.data_dir, force=True)
+            return {"note": f"Synced. {n} entries sent."}
+        return {"error": "Unknown squadron action."}
+
+    def log_work(self, body: dict) -> dict:
+        act = _clean(body.get("activity"), 120)
+        if not act:
+            return {"error": "Say what was done."}
+        core.log_op(_clean(body.get("system"), 60) or "?", _clean(body.get("faction")) or "?", act,
+                    _clean(body.get("note"), 200), self.data_dir)
+        return {"ok": True, "note": f"Logged {act}."}
+
+    # -------------------------------------------------------- commands ---
+
+    def command(self, text: str) -> dict:
+        text = (text or "").strip()[:500]
+        if not text:
+            return {"ok": False}
+        local = text.startswith("/")
+        if not local and self.send_to_covas:
+            try:
+                self.send_to_covas(text)   # COVAS:NEXT echoes it back into comms
+                return {"ok": True, "sent": "covas"}
+            except Exception as e:
+                self.comms.add("system", f"Could not reach COVAS:NEXT ({e}). Running it here instead.")
+        self.comms.add("cmdr", text)
+        reply = self.run_local(text.lstrip("/"))
+        self.comms.add("advisor", reply)
+        return {"ok": True, "sent": "local"}
+
+    def run_local(self, text: str) -> str:
+        words = text.split()
+        if not words:
+            return HELP
+        cmd, rest = words[0].lower(), words[1:]
+        arg = " ".join(rest)
+        camp = core.load_campaign(self.data_dir)
+        here = (self.context() or {}).get("system")
+        try:
+            if cmd in ("help", "?"):
+                return HELP
+            if cmd == "brief":
+                data = core.get_system(arg or here or None, self.data_dir)
+                if not data:
+                    return "No data for that system."
+                r = core.analyze(data, camp)
+                return core.format_brief(r, core.powerplay_brief(r.get("powerplay"), camp))
+            if cmd in ("sim", "simulate"):
+                scn = self.scenario(arg or here or camp.get("home_system") or "")
+                return sim.format_result(sim.simulate(scn, days=30, runs=200, data_dir=self.data_dir), top=4)
+            if cmd == "changes":
+                return core.changes(self.data_dir)
+            if cmd == "live":
+                if rest and rest[0].lower() == "faction":
+                    return live.format_presence(" ".join(rest[1:]), self.data_dir)
+                if rest and rest[0].lower() == "power":
+                    return live.format_power(" ".join(rest[1:]), self.data_dir)
+                return live.format_status(self.data_dir)
+            if cmd == "region":
+                radius = 20.0
+                if rest and re.fullmatch(r"\d+(\.\d+)?", rest[-1]):
+                    radius = float(rest.pop())
+                center = " ".join(rest) or here or camp.get("home_system")
+                if not center:
+                    return "Name a centre system."
+                return core.format_region(core.region_scan(center, min(radius, 60.0),
+                                                           camp.get("target_faction")))
+            if cmd == "targets":
+                return core.targets("list", "", self.data_dir)
+            if cmd == "target" and rest and rest[0].lower() in ("add", "remove"):
+                return core.targets(rest[0].lower(), " ".join(rest[1:]), self.data_dir)
+            if cmd == "next":
+                n = core.next_target(here, self.data_dir)
+                return f"Next target: {n}." if n else "No target systems saved."
+            if cmd == "goal":
+                if rest and rest[0].lower() == "start" and len(rest) >= 3 and rest[1].isdigit():
+                    return core.set_goal(rest[2].lower(), int(rest[1]), "", "", self.data_dir)
+                if rest and rest[0].lower() == "stop":
+                    return self.goal({"action": "stop"})["note"]
+                return core.goal_status(self.data_dir)
+            if cmd == "campaign":
+                head = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in camp.items() if isinstance(v, str) and v)
+                return f"Campaign: {head or 'not set'}. Targets: {', '.join(camp.get('targets', [])) or 'none'}."
+            if cmd == "squadron":
+                return sync.status(self.data_dir)
+            if cmd == "learnings":
+                return sim.learnings(self.data_dir)
+            if cmd == "playbook":
+                return core.playbook(arg or None)
+        except Exception as e:
+            return f"That failed: {e}"
+        if self.send_to_covas:
+            return "Unknown local command. Type /help, or leave out the / to ask the assistant."
+        return "COVAS:NEXT is not connected, so only local commands work here. Type /help."
+
+
+def _browser_candidates() -> list[str]:
+    out = []
+    for env in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        base = os.environ.get(env)
+        if not base:
+            continue
+        for rel in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
+            p = os.path.join(base, rel)
+            if os.path.isfile(p):
+                out.append(p)
+    for name in ("msedge", "google-chrome", "chromium", "chrome"):
+        p = shutil.which(name)
+        if p:
+            out.append(p)
+    return out
+
+
+# ---------------------------------------------------------------- server ---
+
+def _make_handler(dash: Dashboard):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "EDTerritory"
+        sys_version = ""
+
+        def log_message(self, *args) -> None:  # keep COVAS:NEXT's log quiet
+            pass
+
+        # ------------------------------------------------------ helpers ---
+
+        def _host_ok(self) -> bool:
+            host = (self.headers.get("Host") or "").lower()
+            return host in (f"127.0.0.1:{dash.port}", f"localhost:{dash.port}")
+
+        def _origin_ok(self) -> bool:
+            origin = self.headers.get("Origin")
+            return origin is None or origin.lower() in (f"http://127.0.0.1:{dash.port}", f"http://localhost:{dash.port}")
+
+        def _auth(self) -> bool:
+            given = self.headers.get("X-ED-Key") or ""
+            return hmac.compare_digest(given.encode(), dash.token.encode())
+
+        def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def _json(self, obj: Any, code: int = 200) -> None:
+            self._send(code, json.dumps(obj, default=str).encode("utf-8"), "application/json; charset=utf-8")
+
+        def _body(self) -> dict | None:
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return None
+            if n < 0 or n > MAX_BODY:
+                return None
+            if "application/json" not in (self.headers.get("Content-Type") or ""):
+                return None
+            try:
+                v = json.loads(self.rfile.read(n) or b"{}")
+            except (ValueError, UnicodeDecodeError):
+                return None
+            return v if isinstance(v, dict) else None
+
+        def _guard(self) -> bool:
+            if not self._host_ok() or not self._origin_ok():
+                self._send(403, b"forbidden", "text/plain")
+                return False
+            return True
+
+        # ----------------------------------------------------- methods ---
+
+        def do_GET(self) -> None:
+            if not self._guard():
+                return
+            url = urllib.parse.urlsplit(self.path)
+            if url.path in STATIC:
+                name, ctype = STATIC[url.path]
+                try:
+                    with open(os.path.join(STATIC_DIR, name), "rb") as fh:
+                        body = fh.read()
+                except OSError:
+                    self._send(404, b"missing", "text/plain")
+                    return
+                self._send(200, body, ctype, {"Content-Security-Policy": CSP})
+                return
+            if not url.path.startswith("/api/"):
+                self._send(404, b"not found", "text/plain")
+                return
+            if not self._auth():
+                self._json({"error": "bad key"}, 401)
+                return
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+            try:
+                self._json(self._get(url.path, q))
+            except Exception as e:
+                self._json({"error": str(e)[:300]}, 500)
+
+        def do_POST(self) -> None:
+            if not self._guard():
+                return
+            if not self._auth():
+                self._json({"error": "bad key"}, 401)
+                return
+            body = self._body()
+            if body is None:
+                self._json({"error": "bad request"}, 400)
+                return
+            try:
+                self._json(self._post(urllib.parse.urlsplit(self.path).path, body))
+            except Exception as e:
+                self._json({"error": str(e)[:300]}, 500)
+
+        def do_OPTIONS(self) -> None:  # no CORS for anyone
+            self._send(403, b"forbidden", "text/plain")
+
+        # ------------------------------------------------------ routes ---
+
+        def _get(self, path: str, q: dict) -> Any:
+            if path == "/api/overview":
+                return dash.overview()
+            if path == "/api/comms":
+                return {"lines": dash.comms.since(int(_num(q.get("after"), 0, 1e12, 0)))}
+            if path == "/api/log":
+                return {"rows": dash.work_log(int(_num(q.get("limit"), 1, 1000, 200)))}
+            if path == "/api/system":
+                return dash.system(_clean(q.get("name"), 60))
+            if path == "/api/live/alerts":
+                return {"alerts": live.recent_alerts(dash.data_dir, hours=_num(q.get("hours"), 1, 720, 72), limit=100),
+                        "stats": live.stats(dash.data_dir)}
+            if path == "/api/live/faction":
+                return {"rows": live.presence(_clean(q.get("name")), dash.data_dir, limit=100)}
+            if path == "/api/live/power":
+                return {"rows": live.power_systems(_clean(q.get("name")), dash.data_dir, limit=100)}
+            if path == "/api/live/region":
+                return {"rows": live.region(_clean(q.get("name"), 60), _num(q.get("radius"), 1, 60, 20), dash.data_dir)}
+            if path == "/api/squadron":
+                return dash.squadron()
+            if path == "/api/learnings":
+                return {"text": sim.learnings(dash.data_dir), "model": sim.load_model(dash.data_dir),
+                        "outcomes": sim.outcome_record(dash.data_dir)}
+            if path == "/api/report":
+                return {"text": core.last_report(dash.data_dir) or ""}
+            if path == "/api/playbook":
+                return {"text": core.playbook(_clean(q.get("topic"), 40) or None)}
+            return {"error": "unknown"}
+
+        def _post(self, path: str, body: dict) -> Any:
+            if path == "/api/command":
+                return dash.command(str(body.get("text") or ""))
+            if path == "/api/campaign":
+                return dash.save_campaign(body)
+            if path == "/api/targets":
+                return dash.set_targets(body)
+            if path == "/api/goal":
+                return dash.goal(body)
+            if path == "/api/squadron":
+                return dash.squadron_action(body)
+            if path == "/api/log":
+                return dash.log_work(body)
+            if path == "/api/simulate":
+                return dash.simulate(body)
+            if path == "/api/changes":
+                return {"text": core.changes(dash.data_dir)}
+            return {"error": "unknown"}
+
+    return Handler

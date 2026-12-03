@@ -304,7 +304,9 @@ def _pick_type(world: _World, a: str, b: str) -> str:
 
 
 def _run_once(scn: dict, strategy: dict, model: dict, days: int, budget: float,
-              rng: random.Random) -> dict:
+              rng: random.Random, trace: list | None = None) -> dict:
+    """One simulated campaign. With a trace list, each day's influence,
+    controller and conflict are appended to it (used by the dashboard replay)."""
     w = _World(scn, model, rng)
     camp = scn.get("campaign", {})
     target = camp.get("target_faction") or w.controller
@@ -446,6 +448,16 @@ def _run_once(scn: dict, strategy: dict, model: dict, days: int, budget: float,
                 w.low_days.pop(f, None)
 
         done = (w.controller == ours) if goal == "flip" else (w.controller != target)
+        if trace is not None:
+            c = w.conflict
+            trace.append({
+                "day": day + 1, "inf": {k: round(v, 2) for k, v in w.inf.items()},
+                "controller": w.controller,
+                "conflict": {"pair": list(c["pair"]), "type": c["type"], "won": list(c["won"])} if c else None,
+                "pending": {"pair": list(w.pending["pair"]), "type": w.pending["type"]} if w.pending else None,
+                "effort": {k: round(v, 2) for k, v in effort.items() if v},
+                "conflict_units": round(conflict_units, 2),
+            })
         if done and success_day is None:
             success_day = day + 1
             break
@@ -506,6 +518,23 @@ def simulate(scn: dict, strategies: dict[str, dict] | None = None, days: int = 3
             "results": [{k: r[k] for k in ("strategy", "success_chance", "median_days", "footprint_per_day")} for r in rows],
         })
     return result
+
+
+def sample_runs(scn: dict, days: int = 30, budget: float | None = None, seed: int | None = None,
+                data_dir: str | None = None, strategies: dict[str, dict] | None = None) -> dict:
+    """One traced run per strategy, all from the same seed, for watching day by day."""
+    model = load_model(data_dir)
+    strategies = strategies or BUILTIN_STRATEGIES
+    sq = scn.get("squadron", {})
+    if budget is None:
+        budget = float(sq.get("commanders", 3)) * float(sq.get("hours_per_day", 1.5)) * float(sq.get("units_per_hour", 4.0))
+    seed = random.randrange(1 << 30) if seed is None else seed
+    out = {}
+    for name, strat in strategies.items():
+        trace: list = []
+        res = _run_once(scn, strat, model, days, budget, random.Random(seed), trace)
+        out[name] = {"result": res, "days": trace}
+    return {"seed": seed, "budget": budget, "runs": out}
 
 
 def format_result(res: dict, top: int | None = None) -> str:
