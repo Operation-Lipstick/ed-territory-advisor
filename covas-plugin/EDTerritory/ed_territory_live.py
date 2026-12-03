@@ -627,6 +627,20 @@ def history(name: str, data_dir: str | None = None, limit: int = 20) -> list[dic
     return [{"updated": r[0], "controller": r[1], **json.loads(r[2])} for r in rows]
 
 
+def pp_history_systems(data_dir: str | None = None, limit: int = 3000) -> list[str]:
+    """Systems with Powerplay progress in the confirmed history, for learning
+    how far a merit moves the control bar."""
+    conn = _read(data_dir)
+    if not conn:
+        return []
+    try:
+        rows = conn.execute("SELECT DISTINCT system_lc FROM history WHERE data LIKE '%\"control_progress\"%' "
+                            "LIMIT ?", (limit,)).fetchall()
+    finally:
+        conn.close()
+    return [r[0] for r in rows]
+
+
 def stats(data_dir: str | None = None) -> dict[str, Any]:
     conn = _read(data_dir)
     if not conn:

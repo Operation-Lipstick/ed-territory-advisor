@@ -122,6 +122,7 @@ def main() -> None:
     sc.add_argument("--goal", choices=["flip", "unseat"], default="flip")
     sc.add_argument("--commanders", type=int, default=3)
     sc.add_argument("--hours", type=float, default=1.5)
+    sc.add_argument("--rate", type=float, default=None, help="work units per commander hour (default: measured, else 4)")
 
     si = sub.add_parser("simulate", help="run strategies against a scenario file or a system")
     si.add_argument("source", nargs="?", default="", help="scenario .json path, or a system name (empty: current)")
@@ -132,6 +133,21 @@ def main() -> None:
     si.add_argument("--seed", type=int, default=None)
     si.add_argument("--json", action="store_true")
 
+    pw = sub.add_parser("powerplay", help="simulate Powerplay weeks for a system")
+    pw.add_argument("system", nargs="?", default="", help="empty: where you are")
+    pw.add_argument("--goal", choices=list(sim.PP_GOALS), default=None, help="default: picked from who controls it")
+    pw.add_argument("--commanders", type=int, default=3)
+    pw.add_argument("--hours", type=float, default=1.5)
+    pw.add_argument("--merits", type=float, default=None, help="merits per commander hour (default: measured, else 1500)")
+    pw.add_argument("--weeks", type=int, default=4)
+    pw.add_argument("--runs", type=int, default=400)
+    pw.add_argument("--seed", type=int, default=None)
+    pw.add_argument("--json", action="store_true")
+
+    sub.add_parser("rates", help="what the squadron really does per hour, from the work log")
+    pl = sub.add_parser("pp-learning", help="should the Powerplay model also learn from the live feed")
+    pl.add_argument("source", nargs="?", choices=["feed", "squadron"],
+                    help="feed: also learn from the live feed (faster, unverified). squadron: own and teammates' jumps only")
     sub.add_parser("strategies", help="list built-in strategies")
     sub.add_parser("calibrate", help="refit the model from collected observations")
     sub.add_parser("learnings", help="what the model has learned so far")
@@ -251,14 +267,14 @@ def main() -> None:
         print(core.changes(data_dir))
     elif a.cmd == "scenario":
         camp = core.load_campaign(data_dir)
-        scn = sim.scenario_from_system(a.system or None, camp, a.goal, a.commanders, a.hours)
+        scn = sim.scenario_from_system(a.system or None, camp, a.goal, a.commanders, a.hours, a.rate, data_dir)
         print(sim.save_scenario(scn, a.out or None, data_dir))
     elif a.cmd == "simulate":
         src = a.source
         if src.lower().endswith(".json") and os.path.isfile(src):
             scn = sim.load_scenario(src)
         else:
-            scn = sim.scenario_from_system(src or None, core.load_campaign(data_dir))
+            scn = sim.scenario_from_system(src or None, core.load_campaign(data_dir), data_dir=data_dir)
         strategies = None
         if a.strategies:
             strategies = {}
@@ -273,6 +289,23 @@ def main() -> None:
                     sys.exit(f"Unknown strategy {item}. Built-in: {', '.join(sim.BUILTIN_STRATEGIES)}")
         res = sim.simulate(scn, strategies, a.days, a.runs, a.budget, a.seed, data_dir)
         print(json.dumps(res, indent=2) if a.json else sim.format_result(res))
+    elif a.cmd == "powerplay":
+        try:
+            scn = sim.pp_scenario(a.system or None, core.load_campaign(data_dir), a.goal, a.commanders, a.hours,
+                                  a.merits, data_dir)
+        except ValueError as e:
+            sys.exit(str(e))
+        res = sim.simulate_powerplay(scn, a.weeks, a.runs, a.seed, data_dir)
+        print(json.dumps(res, indent=2) if a.json else sim.format_powerplay(res))
+    elif a.cmd == "pp-learning":
+        if a.source:
+            print(sim.set_feed_learning(a.source == "feed", data_dir))
+        else:
+            print("Powerplay learns from " + ("your jumps, teammates' jumps and the live feed (unverified)."
+                                              if sim.feed_learning(data_dir) else "your own and teammates' jumps only."))
+    elif a.cmd == "rates":
+        r = sim.measured_rates(data_dir)
+        print(json.dumps(r, indent=2))
     elif a.cmd == "strategies":
         for n, s in sim.BUILTIN_STRATEGIES.items():
             print(f"{n}: {s['description']}")

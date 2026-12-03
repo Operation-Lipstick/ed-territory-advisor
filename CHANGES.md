@@ -2,6 +2,20 @@
 
 What changed in each version and why. Newest first.
 
+## 2.6.0: a richer simulator, Powerplay weeks and EDMC
+
+Goal of this release: simulate with the things that actually decide the BGS and Powerplay, measured from your own play where possible.
+
+- **Exact station ownership.** Every Docked event saves the station's owner and its market, cartographics and genomics services (`stations.json`). Scenarios use your own docking first and EDSM for the rest, without fleet carriers. Why: trade, data and organic data only help the faction that owns the station where they are sold, and EDSM can be weeks out of date.
+- **States and running conflicts.** Scenarios now carry active and pending states and any war or election already running, with its score and stakes. States change what each kind of work is worth (Boom, Lockdown, Civil Unrest and others, all editable in `model.json`), run out and give way to pending ones, and a faction over 75% expands. Several conflicts can run at once. The conflict type follows community rules: no elections for Anarchy factions, and civil war or war more likely by allegiance.
+- **Measured work rate and activity mix.** The work log is split into sessions per commander, which gives real units per hour, what the squadron spends its time on, missions per hour, the average + per mission and merits per hour. Once 3 hours are logged the simulator uses these instead of guesses. New `rates` command.
+- **Per-activity learning.** Observations now store how much of the work was missions, trade, data, organic data, bounties, black market, purchases and crime, and calibration fits what one unit of each is really worth. Teammates' observations carry the same fields through the sync server without a server change.
+- **Powerplay simulator.** New `powerplay` command, COVAS:NEXT action ("simulate Powerplay") and dashboard section. It plays the coming weeks from a system's state, control progress, this week's reinforcement and undermining, acquisition progress and earlier weeks, with your squadron's merits on top, and gives the chance of holding, fortifying, reaching Stronghold, acquiring or undermining. Merit rates per state are learned from pairs of readings in the same week.
+- **Choose what Powerplay learns from.** By default the Powerplay model learns only from your own jumps and your teammates' jumps, which are now shared through the squadron sync (no server change needed). A checkbox in the dashboard, or `pp-learning feed`, adds the live feed: it trains far faster but is unverified, because anyone can send reports to it. Each change relearns from scratch, so switching the feed off keeps nothing learned from it.
+- **EDMC plugin** (`edmc-plugin/EDTerritory`). Members who use EDMarketConnector instead of COVAS:NEXT now log their work, docking and Powerplay readings, and can open the dashboard. It stands by while COVAS:NEXT runs, and every journal line is remembered so nothing is counted twice.
+- **Safer saves.** Campaign, model and log files are written to a temporary file and swapped in, so a crash cannot leave half a file.
+- **Dashboard.** Plain tags instead of boxed ones, a notes list under the simulator ranking, stations and services in the factions table, and a Powerplay section.
+
 ## 2.5.0: dashboard
 
 Goal of this release: see and steer everything in one window instead of only through voice and text in COVAS:NEXT.

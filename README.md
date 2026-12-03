@@ -81,11 +81,12 @@ The same analysis from Claude Code, for longer planning between sessions ("plan 
 
 ### The outcome simulator
 
-Exports a snapshot of a system as a JSON scenario, plays built-in or custom strategies out hundreds of times, and ranks them by success chance, speed and footprint. It learns from your squadron's logged work, the influence changes seen after each check, and real campaign results. Full guide: [docs/SIMULATOR.md](docs/SIMULATOR.md).
+Exports a snapshot of a system as a JSON scenario, plays built-in or custom strategies out hundreds of times, and ranks them by success chance, speed and footprint. It knows which faction owns each station and which services it has (from your own docking, else EDSM), plays out faction states and wars or elections already running, and uses your squadron's real work rate and activity mix. It learns from your logged work, what each kind of work is really worth, the influence changes seen after each check, and real campaign results. It also simulates Powerplay weeks: the chance of fortifying, holding, acquiring or undermining a system, from its state, this week's totals and your merits per hour. Full guide: [docs/SIMULATOR.md](docs/SIMULATOR.md).
 
 ```
 python skills/elite-territory/scripts/ed_territory.py simulate Gongali
 python skills/elite-territory/scripts/ed_territory.py simulate scenario.json --strategies direct,examples/strategies/slow_dilute_then_strike.json
+python skills/elite-territory/scripts/ed_territory.py powerplay Lave --goal fortify
 ```
 
 ### Dashboard
@@ -163,6 +164,17 @@ Influence in a system always adds up to 100%, so every point you give a rival co
 - Say "set our campaign" with your squadron's faction, target and power.
 - Tip: a small, fast model is enough for the assistant. The analysis is done by the plugin's code; the model only picks a tool and talks.
 
+### EDMC plugin (optional, for members without COVAS:NEXT)
+
+Squadron members who fly with [EDMarketConnector](https://github.com/EDCD/EDMarketConnector) instead of COVAS:NEXT can still log their work, docking and Powerplay readings for the campaign, and open the dashboard.
+
+- Run `python tools/build.py`, or take `EDMC/EDTerritory` from the zip.
+- In EDMC open File > Settings > Plugins > Open, and copy the `EDTerritory` folder there.
+- Restart EDMC. The main window gets a Territory line with a Dashboard button.
+- Optional: in Settings, on the EDTerritory tab, set the data folder. Left blank it uses the COVAS:NEXT data folder if there is one, else `~/.ed-territory`.
+
+If COVAS:NEXT is running on the same PC, the EDMC plugin stands by so nothing is counted twice; every journal line is also remembered, so running both never doubles your log.
+
 ### EDCoPilot (optional)
 
 - In COVAS:NEXT go to Plugin Settings > EDCoPilot and turn on **Enable EDCoPilot Integration**.
@@ -201,6 +213,7 @@ Update later with `/plugin marketplace update operation-lipstick`.
 | `covas-plugin/EDTerritory/ed_territory_live.py` | EDDN live feed listener, store, lookups and alerts |
 | `covas-plugin/EDTerritory/ed_territory_dash.py` | Dashboard server (local only) |
 | `covas-plugin/EDTerritory/dashboard/` | Dashboard page, style and script |
+| `edmc-plugin/EDTerritory/load.py` | EDMC plugin: logs work for players without COVAS:NEXT, uses the same shared modules |
 | `server/` | Squadron sync server (Cloudflare Worker and D1 schema) |
 | `docs/SIMULATOR.md` | Simulator guide and file formats |
 | `docs/SQUADRON.md` | Squadron campaigns and server setup |
@@ -214,7 +227,7 @@ Update later with `/plugin marketplace update operation-lipstick`.
 | `skills/elite-territory/SKILL.md` | Claude skill definition |
 | `skills/elite-territory/scripts/ed_territory.py` | Command line used by the Claude skill and the change report |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin packaging |
-| `tools/build.py` | Builds the standalone skill folder and the share zip |
+| `tools/build.py` | Builds the standalone skill folder, the EDMC plugin folder and the share zip |
 | `CHANGES.md` | What changed and why |
 
 ## Ground rules

@@ -66,10 +66,10 @@ class Lean(BaseModel):
 
 
 class IntelArgs(Lean):
-    action: Literal["brief", "region", "changes", "playbook", "simulate", "learnings", "live", "dashboard"] = Field(
+    action: Literal["brief", "region", "changes", "playbook", "simulate", "powerplay", "learnings", "live", "dashboard"] = Field(
         default="brief",
         description="brief: one system. region: who holds what nearby. changes: what moved since last check. "
-                    "playbook: tactics. simulate: rank takeover strategies for a system. learnings: what the simulator has learned. "
+                    "playbook: tactics. simulate: rank takeover strategies for a system. powerplay: chance of a Powerplay goal over the next weeks. learnings: what the simulator has learned. "
                     "live: galaxy feed status and alerts; with faction_name where it is present; with power_name its systems by pressure. "
                     "dashboard: open the dashboard window.")
     system_name: str = Field(default="", description="System. Empty means the current system.")
@@ -77,6 +77,7 @@ class IntelArgs(Lean):
     faction_name: str = Field(default="", description="Region: faction to list holdings for.")
     topic: str = Field(default="", description="Playbook topic. Empty lists topics.")
     power_name: str = Field(default="", description="Live: Powerplay power to list systems for.")
+    goal: str = Field(default="", description="Powerplay: hold, fortify, stronghold, acquire or undermine. Empty picks one.")
 
 
 class CampaignArgs(Lean):
@@ -129,6 +130,8 @@ CACHE_PHRASES: dict[str, tuple[str, dict]] = {
     "what changed since last time": ("territory_intel", {"action": "changes"}),
     "simulate this system": ("territory_intel", {"action": "simulate"}),
     "run the simulator": ("territory_intel", {"action": "simulate"}),
+    "simulate powerplay": ("territory_intel", {"action": "powerplay"}),
+    "powerplay outlook": ("territory_intel", {"action": "powerplay"}),
     "campaign status": ("territory_campaign", {"action": "show"}),
     "check my missions": ("territory_campaign", {"action": "missions"}),
     "squadron status": ("territory_campaign", {"action": "squadron"}),
@@ -346,6 +349,14 @@ class EDTerritory(PluginBase):
             return
         ev = event.content or {}
         name = ev.get("event")
+        if time.time() - getattr(self, "_beat", 0) > 60:
+            # Tells the EDMC plugin that COVAS:NEXT is logging this game already.
+            self._beat = time.time()
+            try:
+                with open(core._side_file(self.data_dir, "covas_alive.txt"), "w", encoding="utf-8") as fh:
+                    fh.write(str(int(self._beat)))
+            except OSError:
+                pass
         if name == "Docked":
             self.station = ev.get("StationName")
             self.station_faction = (ev.get("StationFaction") or {}).get("Name")
@@ -357,7 +368,8 @@ class EDTerritory(PluginBase):
         system = _state(states, "Location").get("StarSystem") or ev.get("StarSystem")
         if system:
             self.system = system
-        moved = core.record_game_event(ev, system, self.station_faction, self.data_dir, at_carrier=self.at_carrier)
+        moved = core.record_game_event(ev, system, self.station_faction, self.data_dir,
+                                       at_carrier=self.at_carrier, station=self.station)
         if moved and moved["finished"]:
             self._comms("advisor", f"Goal finished: {moved.get('count')} {moved.get('activity')}.")
         if moved and moved["finished"] and self.helper:
@@ -412,12 +424,24 @@ class EDTerritory(PluginBase):
             return self.dashboard.open_window()
         if args.action == "simulate":
             try:
-                scn = sim.scenario_from_system(args.system_name.strip() or None, camp)
+                scn = sim.scenario_from_system(args.system_name.strip() or None, camp, data_dir=self.data_dir)
                 sim.save_scenario(scn, None, self.data_dir)
                 res = sim.simulate(scn, days=30, runs=200, data_dir=self.data_dir)
             except Exception as e:
                 return f"Simulation failed: {e}"
             return sim.format_result(res, top=3)
+        if args.action == "powerplay":
+            goal = args.goal.strip().lower() or None
+            if goal and goal not in sim.PP_GOALS:
+                return "Powerplay goals: " + ", ".join(sim.PP_GOALS) + "."
+            try:
+                scn = sim.pp_scenario(args.system_name.strip() or None, camp, goal, data_dir=self.data_dir)
+                res = sim.simulate_powerplay(scn, weeks=4, runs=300, data_dir=self.data_dir)
+            except ValueError as e:
+                return str(e)
+            except Exception as e:
+                return f"Powerplay simulation failed: {e}"
+            return sim.format_powerplay(res)
         if args.action == "changes":
             return core.changes(self.data_dir)
         if args.action == "live":

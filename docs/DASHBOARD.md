@@ -57,7 +57,9 @@ The top bar shows where you are, the station you are docked at, the last BGS tic
 ![Simulator section](images/dashboard-simulator.jpg)
 
 - Set the system, the goal (take control or remove the target), how many commanders, hours a day, work per hour, days and runs, then Run simulation. Refresh data fetches the system again from EDSM.
-- The factions table lets you try "what if": change any faction's starting influence, or which faction is ours and which is the target, and run again.
+- Leave work per hour blank to use the rate measured from your logged play; the box shows it once there is enough (3 hours). The line above the ranking says whether the rate was measured and where the station data came from.
+- The factions table lets you try "what if": change any faction's starting influence, or which faction is ours and which is the target, and run again. It also lists each faction's stations with the services they offer (market, cartographics, genomics) and its active and pending states.
+- Notes under the ranking explain what shaped the result, such as a running election, a faction whose stations cannot take trade or data, or a measured work rate.
 - Strategies ranked best first, with success chance, median days to the goal, footprint (how visible the campaign is) a day, average conflicts, and your real results with that strategy when you have any.
 
 ### Simulator replay
@@ -66,9 +68,21 @@ The top bar shows where you are, the station you are docked at, the last BGS tic
 
 - Click a strategy to watch one sample run of it day by day. Play, pause, drag the slider to any day, and pick the speed. New run rolls the dice again for every strategy.
 - Influence lines move as the days pass; ours is orange and the target red. Conflict days are shaded and a control change is marked on the chart.
-- The line under the chart shows who controls the system, which faction we are backing, and the score of any running war or election.
-- The event list follows along: conflicts pending, starting and ending, control changing hands, factions retreating, and the day the goal was reached.
+- The line under the chart shows who controls the system, which faction we are backing, the score of every running war or election, and how much the day's work counts when states change it.
+- The event list follows along: conflicts pending, starting and ending, states starting and ending, expansions, control changing hands, factions retreating, and the day the goal was reached.
 - What the simulator has learned so far is shown at the bottom.
+
+### Powerplay
+
+![Powerplay section](images/dashboard-powerplay.jpg)
+
+- Set the system (blank for where you are), the goal (or Pick for me), commanders, hours a day, merits per hour (blank for your measured rate), weeks and runs, then Run Powerplay weeks.
+- Where it stands: the state, controlling power, control progress, this week's reinforcement and undermining, how far into the week the reading is and how many earlier weeks were seen. The line above says where the reading came from; a reading from the live feed is marked as unverified.
+- Outlook: the chance of the goal within the weeks chosen, the median number of weeks, what the squadron adds a week, what other players add a week, and the merits still needed this week.
+- One sample run is drawn week by week, with state changes marked, and listed in a table under the chart.
+![Powerplay learning setting](images/dashboard-powerplay-learning.jpg)
+
+- What the model learns from: a checkbox to also learn from the live galaxy feed, with a warning beside it. The feed trains the model much faster, but anyone can send reports to it, so it is off by default and the model learns from your own and your teammates' jumps. The line under it says how many reading pairs came from each source.
 
 ### Squadron
 

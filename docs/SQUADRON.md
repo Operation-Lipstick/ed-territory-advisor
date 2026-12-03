@@ -11,6 +11,7 @@ Run one campaign with your whole squadron instead of everyone keeping their own 
 | Squadron goal ("40 missions this week, across everyone") | Your model file (each person calibrates their own, from the pooled data) |
 | Everyone's logged work: missions, trade, data, bounties, conflict zones, negative work | Your change report and snapshots |
 | Simulator observations and real campaign results | |
+| Powerplay readings from each jump (state, progress, reinforcement, undermining), so everyone's Powerplay model learns from them | Whether your Powerplay model also learns from the live feed |
 
 Work is logged automatically from game events as before; with a squadron campaign it is also sent to the squadron server in the background.
 
@@ -107,7 +108,7 @@ Then set a create key as described above.
 - Campaign name, settings and target list.
 - Each member's in-game commander name, role, join date and last sync time.
 - A private token per member, stored only as a SHA-256 hash.
-- Work entries (system, faction, activity, influence effects or credits), simulator observations and real results.
+- Work entries (system, faction, activity, influence effects or credits), simulator observations, Powerplay readings and real results.
 
 No email addresses, account names, real names or IP addresses are stored. Only the server owner can read the database.
 

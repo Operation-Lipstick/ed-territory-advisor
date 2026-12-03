@@ -487,14 +487,24 @@
         if (role.value === "ours") S.simRoles.ours = f.name;
         if (role.value === "target") S.simRoles.target = f.name;
       });
+      const sv = f.services || null;
+      const have = sv ? [sv.market ? "market" : "", sv.cartographics ? "cartographics" : "", sv.genomics ? "genomics" : ""].filter(Boolean) : [];
+      const stations = (f.assets || 0) + (have.length ? ` (${have.join(", ")})` : "");
+      const states = (f.states || []).join(", ") + ((f.pending || []).length ? ` (pending ${f.pending.join(", ")})` : "");
       tb.append(el("tr", {}, el("td", {}, f.name), el("td", {}, role), el("td", {}, inp),
-        el("td", { class: "num" }, f.assets || 0), el("td", {}, (f.states || []).join(", ") || "None")));
+        el("td", {}, stations), el("td", {}, states.trim() || "None")));
     });
-    $("#sim-meta").textContent = `${res.system}, ${res.runs} runs of ${res.days} days, ${res.budget_units_per_day} work units a day, model trained on ${res.model_observations} observations`;
+    const sq = scn.squadron || {};
+    $("#sim-meta").textContent = `${res.system}, ${res.runs} runs of ${res.days} days, ${res.budget_units_per_day} work units a day`
+      + (res.measured ? " (measured from logged play)" : "") + `, stations from ${scn.stations_source || "EDSM"}, model trained on ${res.model_observations} observations`;
+    const units = $("#sim-form").elements.units_per_hour;
+    if (!units.value && sq.units_per_hour) units.placeholder = String(sq.units_per_hour);
+    const nl = clear($("#sim-notes"));
+    (res.notes || []).forEach((t) => nl.append(el("li", {}, t)));
     const rt = clear($("#sim-results"));
     res.results.forEach((x, i) => {
       const tr = el("tr", { "data-s": x.strategy, title: x.description },
-        el("td", {}, title(x.strategy), i === 0 ? el("span", { class: "tag us", style: "margin-left:8px" }, "best") : null),
+        el("td", {}, title(x.strategy), i === 0 ? el("span", { class: "tag us" }, "best") : null),
         el("td", {}, el("div", { class: "bar-cell" }, bar(x.success_chance * 100, 100), el("b", {}, Math.round(x.success_chance * 100) + "%"))),
         el("td", { class: "num" }, x.median_days ? x.median_days : "Not within " + res.days),
         el("td", { class: "num" }, x.footprint_per_day),
@@ -538,17 +548,16 @@
 
   function replayEvents(days, run, camp) {
     const ev = [];
+    const list = (d) => d.conflicts || (d.conflict ? [d.conflict] : []);
+    const key = (c) => c.pair.join("|");
     for (let i = 1; i < days.length; i++) {
       const a = days[i - 1], b = days[i];
       if (b.pending && !(a.pending && a.pending.pair.join() === b.pending.pair.join()))
         ev.push({ day: b.day, cls: "", text: `${title(b.pending.type)} pending between ${b.pending.pair.join(" and ")}` });
-      if (b.conflict && !a.conflict)
-        ev.push({ day: b.day, cls: "big", text: `${title(b.conflict.type)} starts: ${b.conflict.pair.join(" vs ")}` });
-      if (a.conflict && !b.conflict) {
-        const w = a.conflict.won;
-        ev.push({ day: b.day, cls: "big", text: `${title(a.conflict.type)} ends: ${a.conflict.pair.join(" vs ")}` });
-        if (w) { /* final tally is in the next state; shown below via controller change */ }
-      }
+      const was = new Map(list(a).map((c) => [key(c), c])), now = new Map(list(b).map((c) => [key(c), c]));
+      now.forEach((c, k) => { if (!was.has(k)) ev.push({ day: b.day, cls: "big", text: `${title(c.type)} starts: ${c.pair.join(" vs ")}` }); });
+      was.forEach((c, k) => { if (!now.has(k)) ev.push({ day: b.day, cls: "big", text: `${title(c.type)} ends: ${c.pair.join(" vs ")}` }); });
+      (b.notes || []).forEach((t) => ev.push({ day: b.day, cls: "", text: t }));
       if (b.controller !== a.controller)
         ev.push({ day: b.day, cls: "win", text: `Control passes to ${b.controller}` });
       Object.keys(a.inf).forEach((n) => { if (b.inf[n] === undefined) ev.push({ day: b.day, cls: "", text: `${n} retreats from the system` }); });
@@ -568,9 +577,10 @@
     let cur = null;
     R.days.forEach((x, i) => {
       if (i > at) return;
-      if (x.conflict && !cur) cur = { from: i, to: i, color: "rgba(255,65,48,0.10)" };
-      else if (x.conflict && cur) cur.to = i;
-      else if (!x.conflict && cur) { bands.push(cur); cur = null; }
+      const on = (x.conflicts && x.conflicts.length) || x.conflict;
+      if (on && !cur) cur = { from: i, to: i, color: "rgba(255,65,48,0.10)" };
+      else if (on && cur) cur.to = i;
+      else if (!on && cur) { bands.push(cur); cur = null; }
     });
     if (cur) bands.push(cur);
     const marks = [];
@@ -581,8 +591,10 @@
     const st = clear($("#rp-state"));
     st.append(el("b", {}, "Controller "), d.controller || "?");
     if (R.proxy) st.append("   ", el("b", {}, "Backing "), R.proxy);
-    if (d.conflict) st.append("   ", el("b", {}, title(d.conflict.type) + " "), `${d.conflict.pair[0]} ${d.conflict.won[0]} : ${d.conflict.won[1]} ${d.conflict.pair[1]}`);
-    else if (d.pending) st.append("   ", el("b", {}, "Pending "), `${title(d.pending.type)}, ${d.pending.pair.join(" vs ")}`);
+    const running = d.conflicts || (d.conflict ? [d.conflict] : []);
+    running.forEach((c) => st.append("   ", el("b", {}, title(c.type) + " "), `${c.pair[0]} ${c.won[0]} : ${c.won[1]} ${c.pair[1]}`));
+    if (d.work_factor !== undefined && d.work_factor !== 1) st.append("   ", el("b", {}, "Work counts "), `x${d.work_factor}`);
+    if (!running.length && d.pending) st.append("   ", el("b", {}, "Pending "), `${title(d.pending.type)}, ${d.pending.pair.join(" vs ")}`);
     const ol = clear($("#rp-events"));
     R.events.filter((e) => e.day <= d.day).forEach((e) => ol.append(el("li", { class: e.cls }, el("em", {}, "Day " + e.day), e.text)));
     ol.scrollTop = ol.scrollHeight;
@@ -615,6 +627,122 @@
   $("#sim-form").addEventListener("submit", (e) => { e.preventDefault(); runSim(); });
   $("#sim-refresh").addEventListener("click", () => runSim(true));
   window.addEventListener("resize", () => { if (S.replay) drawReplay(); });
+
+  // --------------------------------------------------------- powerplay ---
+  const PP_LABEL = { hold: "Hold it", fortify: "Fortify", stronghold: "Stronghold", acquire: "Acquire", undermine: "Undermine" };
+
+  async function runPP() {
+    const btn = $("#pp-run");
+    btn.disabled = true;
+    note("#pp-note", "Running.");
+    try {
+      const r = await api("/api/powerplay", form($("#pp-form")));
+      if (r.error) throw new Error(r.error);
+      renderPP(r);
+      note("#pp-note", "");
+    } catch (e) { note("#pp-note", e.message, true); }
+    btn.disabled = false;
+  }
+
+  function kvRows(node, rows) {
+    clear(node);
+    rows.filter((x) => x[1] !== null && x[1] !== undefined && x[1] !== "")
+      .forEach(([k, v]) => node.append(el("dt", {}, k), el("dd", {}, String(v))));
+  }
+
+  function renderPP(r) {
+    $("#pp-body").hidden = false;
+    const scn = r.scenario, res = r.result;
+    $("#pp-src").textContent = `${scn.source}, ${(scn.data_time || "").replace("T", " ").replace("Z", " UTC")}`;
+    const prog = typeof scn.control_progress === "number" ? Math.round(scn.control_progress * 100) + "%" : null;
+    kvRows($("#pp-start"), [
+      ["System", scn.system], ["State", scn.state || (scn.controlling_power ? "" : "Unclaimed")],
+      ["Controlling power", scn.controlling_power || "None"], ["Control progress", prog],
+      ["This week", `${fmtNum(Math.round(scn.reinforcement))} reinforcement, ${fmtNum(Math.round(scn.undermining))} undermining`],
+      ["Acquisition", (scn.conflict || []).map((c) => `${c.power} ${Math.round(c.progress * 100)}%`).join(", ")],
+      ["Week elapsed", Math.round((scn.week_elapsed || 0) * 100) + "%"],
+      ["Earlier weeks seen", (scn.weekly_history || []).length || "None"],
+    ]);
+    kvRows($("#pp-out"), [
+      ["Goal", PP_LABEL[res.goal] || res.goal],
+      ["Chance", `${Math.round(res.success_chance * 100)}% within ${res.weeks} weeks`],
+      ["Median", res.median_weeks ? `${res.median_weeks} weeks` : "Not within the horizon"],
+      ["Squadron a week", `${fmtNum(res.squad_merits_per_week)} merits (${scn.squadron.commanders} commanders, ${scn.squadron.hours_per_day} h a day, ${fmtNum(scn.squadron.merits_per_hour)} an hour)`],
+      ["Others a week", `${fmtNum(res.others_per_week.reinforcement)} reinforcement, ${fmtNum(res.others_per_week.undermining)} undermining`],
+      ["Still needed this week", res.merits_needed_this_week === null ? null : fmtNum(res.merits_needed_this_week) + " merits"],
+    ]);
+    const nl = clear($("#pp-notes"));
+    (res.notes || []).forEach((t) => nl.append(el("li", {}, t)));
+    const tr = res.trace || [];
+    const acq = tr.some((w) => w.acquisition);
+    const pctOf = (v) => (v === undefined || v === null ? null : Math.max(0, Math.min(100, v * 100)));
+    let series;
+    if (acq) {
+      const powers = [...new Set(tr.flatMap((w) => Object.keys(w.acquisition || {})))];
+      series = powers.map((p, i) => ({
+        name: p + " acquisition", color: PALETTE[(i + 1) % PALETTE.length], bold: false,
+        points: [scn.controlling_power ? null : pctOf(((scn.conflict || []).find((c) => c.power === p) || { progress: 0 }).progress),
+          ...tr.map((w) => pctOf((w.acquisition || {})[p]))],
+      }));
+      // Weeks the system was still held: keep the control progress line too.
+      if (scn.controlling_power || tr.some((w) => w.controller)) {
+        series.unshift({ name: "Control progress", color: "#ff7a12", bold: true,
+          points: [scn.controlling_power ? pctOf(scn.control_progress || 0) : null,
+            ...tr.map((w) => (w.controller ? pctOf(w.progress) : null))] });
+      }
+    } else {
+      series = [{ name: "Control progress", color: "#ff7a12", bold: true,
+        points: [pctOf(scn.control_progress || 0), ...tr.map((w) => pctOf(w.progress))] }];
+    }
+    const marks = tr.filter((w) => w.event).map((w) => ({ day: w.week, color: "#8ee06a", text: w.event }));
+    const labels = ["Now", ...tr.map((w) => "Week " + w.week)];
+    drawLines($("#pp-chart"), series, { days: Math.max(1, tr.length), labels, marks });
+    legend($("#pp-legend"), series);
+    const head = clear($("#pp-head")), body = clear($("#pp-weeks"));
+    head.append(el("tr", {}, ["Week", "State", "Controller", acq ? "Acquisition" : "Progress", "Reinforcement",
+      "Undermining", "Squadron", "What happened"].map((h) => el("th", {}, h))));
+    tr.forEach((w) => body.append(el("tr", {},
+      el("td", { class: "num" }, w.week), el("td", {}, w.state || ""), el("td", {}, w.controller || "None"),
+      el("td", {}, acq ? Object.entries(w.acquisition || {}).map(([p, v]) => `${p} ${Math.round(v * 100)}%`).join(", ")
+        : Math.round((w.progress || 0) * 100) + "%"),
+      el("td", { class: "num" }, w.reinforcement === undefined ? "" : fmtNum(w.reinforcement)),
+      el("td", { class: "num" }, w.undermining === undefined ? "" : fmtNum(w.undermining)),
+      el("td", { class: "num" }, fmtNum(w.squad || 0)), el("td", {}, w.event || ""))));
+  }
+
+  $("#pp-form").addEventListener("submit", (e) => { e.preventDefault(); runPP(); });
+
+  function ppLearnText(r) {
+    const src = r.learned_from || {};
+    const names = { own: "your jumps", team: "teammates' jumps", live: "the live feed" };
+    const parts = Object.entries(src).filter(([, n]) => n).map(([k, n]) => `${n} from ${names[k] || k}`);
+    return (r.feed ? "Learning from your jumps, teammates' jumps and the live feed." : "Learning from your own and teammates' jumps only.")
+      + (parts.length ? ` Pairs used: ${parts.join(", ")}.` : " No same-week pairs learned from yet.");
+  }
+
+  loaders.pp = async () => {
+    try {
+      const r = await api("/api/pp_learning");
+      $("#pp-feed").checked = !!r.feed;
+      note("#pp-feed-note", ppLearnText(r));
+    } catch (e) { note("#pp-feed-note", e.message, true); }
+  };
+
+  $("#pp-feed").addEventListener("change", async (e) => {
+    const box = e.target;
+    box.disabled = true;
+    note("#pp-feed-note", "Relearning.");
+    try {
+      const r = await api("/api/pp_learning", { feed: box.checked });
+      box.checked = !!r.feed;
+      note("#pp-feed-note", ppLearnText(r));
+      toast(r.feed ? "Powerplay learns from the live feed too" : "Powerplay learns from your squadron only");
+    } catch (err) {
+      box.checked = !box.checked;
+      note("#pp-feed-note", err.message, true);
+    }
+    box.disabled = false;
+  });
 
   loaders.sim = () => {
     if (!S.sim) api("/api/learnings").then((l) => { $("#sim-learn").textContent = l.text; }).catch(() => {});

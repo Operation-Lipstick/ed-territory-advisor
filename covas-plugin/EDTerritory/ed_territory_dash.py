@@ -50,7 +50,7 @@ DEFAULT_PORT = 47715
 MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -100,6 +100,7 @@ class Comms:
 HELP = """Local commands (start with / to run here even when COVAS:NEXT is connected):
 /brief [system]            system brief
 /sim [system]              run the simulator
+/pp [system] [goal]        Powerplay weeks (goal: hold, fortify, stronghold, acquire, undermine)
 /changes                   what moved since the last check
 /live                      galaxy feed status and alerts
 /live faction NAME         where a faction is present
@@ -252,9 +253,37 @@ class Dashboard:
         hit = self._scn_cache.get(key)
         if hit and not fresh and time.time() - hit[0] < SCENARIO_TTL:
             return json.loads(json.dumps(hit[1]))
-        scn = sim.scenario_from_system(name or None, core.load_campaign(self.data_dir))
+        scn = sim.scenario_from_system(name or None, core.load_campaign(self.data_dir), data_dir=self.data_dir)
         self._scn_cache[key] = (time.time(), scn)
         return json.loads(json.dumps(scn))
+
+    def powerplay(self, body: dict) -> dict:
+        name = _clean(body.get("system"), 60)
+        camp = core.load_campaign(self.data_dir)
+        if not name:
+            name = (self.context() or {}).get("system") or ""
+        goal = body.get("goal") if body.get("goal") in sim.PP_GOALS else None
+        mph = body.get("merits_per_hour")
+        scn = sim.pp_scenario(name or None, camp, goal,
+                              int(_num(body.get("commanders"), 1, 50, 3)),
+                              _num(body.get("hours_per_day"), 0.1, 16, 1.5),
+                              _num(mph, 50, 50000, 1500) if mph not in (None, "") else None,
+                              data_dir=self.data_dir)
+        weeks = int(_num(body.get("weeks"), 1, 12, 4))
+        runs = int(_num(body.get("runs"), 20, 1000, 300))
+        with self._sim_lock:
+            res = sim.simulate_powerplay(scn, weeks=weeks, runs=runs, data_dir=self.data_dir)
+        return {"scenario": scn, "result": res, "text": sim.format_powerplay(res)}
+
+    def pp_learning(self, body: dict | None = None) -> dict:
+        """Read, or with body {'feed': bool} set, whether Powerplay learns from the feed."""
+        text = ""
+        if body is not None:
+            with self._sim_lock:
+                text = sim.set_feed_learning(body.get("feed") is True, self.data_dir)
+        pp = sim.load_model(self.data_dir)["powerplay"]
+        return {"feed": bool(pp.get("learn_from_feed")), "learned_from": pp.get("learned_from") or {},
+                "samples": pp.get("samples") or {}, "updated": pp.get("updated"), "text": text}
 
     def simulate(self, body: dict) -> dict:
         name = _clean(body.get("system"), 60)
@@ -265,7 +294,9 @@ class Dashboard:
         sq = scn["squadron"]
         sq["commanders"] = _num(body.get("commanders"), 1, 50, sq["commanders"])
         sq["hours_per_day"] = _num(body.get("hours_per_day"), 0.1, 16, sq["hours_per_day"])
-        sq["units_per_hour"] = _num(body.get("units_per_hour"), 0.5, 30, sq["units_per_hour"])
+        if body.get("units_per_hour") not in (None, ""):  # blank keeps the measured rate
+            sq["units_per_hour"] = _num(body.get("units_per_hour"), 0.5, 30, sq["units_per_hour"])
+            sq["measured"] = False
         if body.get("goal") in ("flip", "remove"):
             scn["campaign"]["goal"] = body["goal"]
         names = {f["name"] for f in scn["factions"]}
@@ -422,6 +453,10 @@ class Dashboard:
             if cmd in ("sim", "simulate"):
                 scn = self.scenario(arg or here or camp.get("home_system") or "")
                 return sim.format_result(sim.simulate(scn, days=30, runs=200, data_dir=self.data_dir), top=4)
+            if cmd in ("pp", "powerplay"):
+                goal = rest[-1].lower() if rest and rest[-1].lower() in sim.PP_GOALS else None
+                name = " ".join(rest[:-1] if goal else rest) or here or ""
+                return self.powerplay({"system": name, "goal": goal})["text"]
             if cmd == "changes":
                 return core.changes(self.data_dir)
             if cmd == "live":
@@ -616,6 +651,8 @@ def _make_handler(dash: Dashboard):
                 return {"rows": live.region(_clean(q.get("name"), 60), _num(q.get("radius"), 1, 60, 20), dash.data_dir)}
             if path == "/api/squadron":
                 return dash.squadron()
+            if path == "/api/pp_learning":
+                return dash.pp_learning()
             if path == "/api/learnings":
                 return {"text": sim.learnings(dash.data_dir), "model": sim.load_model(dash.data_dir),
                         "outcomes": sim.outcome_record(dash.data_dir)}
@@ -640,6 +677,10 @@ def _make_handler(dash: Dashboard):
                 return dash.log_work(body)
             if path == "/api/simulate":
                 return dash.simulate(body)
+            if path == "/api/powerplay":
+                return dash.powerplay(body)
+            if path == "/api/pp_learning":
+                return dash.pp_learning(body)
             if path == "/api/changes":
                 return {"text": core.changes(dash.data_dir)}
             return {"error": "unknown"}

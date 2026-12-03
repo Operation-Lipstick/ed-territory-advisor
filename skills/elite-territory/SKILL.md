@@ -43,6 +43,8 @@ If `squadron status` shows a squadron campaign, settings and targets are shared 
 
 Before recommending a plan for a system, run `simulate` on it and base the recommendation on the ranking. To compare custom ideas, write a strategy JSON (format in the repo's docs/SIMULATOR.md) and pass it with `--strategies`. For what-ifs (more commanders, forced election, a lost station), export a scenario, edit the JSON and simulate the file. Results compare strategies; day counts are rough until `learnings` shows calibration on real observations. When the squadron picks a strategy, save it with `campaign --strategy` so the real result trains the model.
 
+For Powerplay questions (can we fortify, hold, acquire or undermine a system, and how long will it take), run `powerplay SYSTEM` with `--goal` when the user names one. Say when the start comes from the live feed, because that is unverified. `pp-learning` shows whether the Powerplay model also learns from the live feed; only change it (`pp-learning feed` or `pp-learning squadron`) when the user asks, and when turning the feed on, tell them it trains faster but anyone can send fake reports to the feed. `rates` shows the squadron's measured work and merits per hour; use it when the user asks how fast they are going or when a what-if needs a realistic rate.
+
 Start every session with `campaign` (no flags prints the saved campaign) and `changes` (what moved since the last check). Keep script output in the answer short; summarise rather than paste it.
 
 ## Workflow

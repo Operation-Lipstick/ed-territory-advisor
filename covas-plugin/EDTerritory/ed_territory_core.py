@@ -326,8 +326,13 @@ def load_campaign(data_dir: str | None = None) -> dict:
 
 
 def save_campaign(camp: dict, data_dir: str | None = None) -> None:
-    with open(_campaign_path(data_dir), "w", encoding="utf-8") as fh:
+    # Write then swap, so COVAS:NEXT and the EDMC plugin sharing one folder
+    # never read a half-written file.
+    path = _campaign_path(data_dir)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(camp, fh, indent=2)
+    os.replace(tmp, path)
 
 
 def update_campaign(data_dir: str | None = None, **fields) -> dict:
@@ -835,8 +840,10 @@ def _read_json(path: str, default):
 
 
 def _write_json(path: str, data) -> None:
-    with open(path, "w", encoding="utf-8") as fh:
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh)
+    os.replace(tmp, path)
 
 
 def _parse_tick(raw) -> str | None:
@@ -1028,7 +1035,8 @@ def _work_entries(ev: dict, system: str | None, station_faction: str | None,
     if name == "MissionAccepted":
         missions = _open_missions(data_dir)
         missions[str(ev.get("MissionID"))] = {"system": here, "faction": ev.get("Faction"),
-                                              "name": ev.get("Name"), "t": time.time()}
+                                              "name": ev.get("Name"), "t": time.time(),
+                                              "station": ev.get("_station")}
         _save_missions(missions, data_dir)
         return []
 
@@ -1053,6 +1061,8 @@ def _work_entries(ev: dict, system: str | None, station_faction: str | None,
                 "note": note(by_system.get(main_sys, {})), "effects": by_system.get(main_sys, {})}
         if conflict:
             main["conflict"] = conflict
+        if opened.get("station"):
+            main["station"] = opened["station"]
         out = [main]
         for s, fx in by_system.items():
             if s != main_sys:
@@ -1151,8 +1161,112 @@ def _work_entries(ev: dict, system: str | None, station_faction: str | None,
     return []
 
 
+# ------------------------------------------- what your own journal has seen ---
+#
+# Stations you dock at (who owns them and which services they have), the
+# Powerplay readings of systems you jump into, and when merits were earned.
+# All of it comes from your own game, so the simulator can plan on it.
+
+STATION_KEEP = 4000
+PP_KEEP_PER_SYSTEM = 30
+SEEN_KEEP = 600
+LOGGED_EVENTS = {
+    "MissionAccepted", "MissionCompleted", "MissionFailed", "MissionAbandoned", "MarketSell",
+    "MarketBuy", "RedeemVoucher", "SellExplorationData", "MultiSellExplorationData",
+    "SellOrganicData", "CommitCrime", "FactionKillBond", "PowerplayMeritsGained",
+}
+
+
+def _utc_stamp() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _already_seen(ev: dict, data_dir: str | None) -> bool:
+    """True when this exact journal line was handled before. COVAS:NEXT and
+    the EDMC plugin read the same journal, so without this a commander running
+    both would log every mission twice."""
+    import hashlib
+    key = hashlib.sha1(json.dumps(ev, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:20]
+    path = _side_file(data_dir, "seen_events.json")
+    seen = _read_json(path, [])
+    if not isinstance(seen, list):
+        seen = []
+    if key in seen:
+        return True
+    seen.append(key)
+    try:
+        _write_json(path, seen[-SEEN_KEEP:])
+    except OSError:
+        pass
+    return False
+
+
+def _record_station(ev: dict, data_dir: str | None) -> None:
+    sysname, st = ev.get("StarSystem"), ev.get("StationName")
+    if not sysname or not st or ev.get("StationType") == "FleetCarrier":
+        return  # carriers belong to no faction
+    services = {str(s).lower() for s in ev.get("StationServices") or []}
+    path = _side_file(data_dir, "stations.json")
+    seen = _read_json(path, {})
+    key = f"{sysname.lower()}|{st.lower()}"
+    seen.pop(key, None)
+    seen[key] = {
+        "system": sysname, "station": st, "faction": (ev.get("StationFaction") or {}).get("Name"),
+        "type": ev.get("StationType"), "market": "commodities" in services,
+        "cartographics": "exploration" in services, "genomics": "vistagenomics" in services,
+        "missions": "missions" in services, "time": ev.get("timestamp") or _utc_stamp(),
+    }
+    _write_json(path, dict(list(seen.items())[-STATION_KEEP:]))
+
+
+def docked_stations(system: str, data_dir: str | None = None) -> list[dict]:
+    """Stations in a system as you last saw them when docking."""
+    low = (system or "").lower()
+    return [s for k, s in _read_json(_side_file(data_dir, "stations.json"), {}).items()
+            if k.split("|", 1)[0] == low]
+
+
+def _record_powerplay(ev: dict, data_dir: str | None) -> None:
+    if not ev.get("StarSystem") or not (ev.get("PowerplayState") or ev.get("ControllingPower")):
+        return
+    pp = system_from_journal(ev)["powerplay"]
+    pp["time"] = ev.get("timestamp") or _utc_stamp()
+    path = _side_file(data_dir, "pp_seen.json")
+    seen = _read_json(path, {})
+    key = ev["StarSystem"].lower()
+    rows = seen.pop(key, {"system": ev["StarSystem"], "rows": []})
+    rows["rows"] = (rows["rows"] + [pp])[-PP_KEEP_PER_SYSTEM:]
+    seen[key] = rows
+    _write_json(path, dict(list(seen.items())[-1500:]))
+    # Share the reading with the squadron so everyone's Powerplay model learns
+    # from it. Sent as an observation row marked "pp"; the minute goes in the
+    # faction slot because the server keeps one row per system, faction and day.
+    t = str(pp["time"])
+    if pp.get("control_progress") is not None or pp.get("conflict"):
+        _queue("observations", {
+            "kind": "pp", "utc": t[:10] + " " + t[11:16], "pp_time": t[:20],
+            "system": ev["StarSystem"], "faction": "Powerplay " + t[11:16],
+            "state": pp.get("state"), "power": pp.get("controlling_power"),
+            "progress": pp.get("control_progress"), "reinf": pp.get("reinforcement"),
+            "under": pp.get("undermining")}, data_dir)
+
+
+def powerplay_seen(system: str | None = None, data_dir: str | None = None) -> dict:
+    """Your own Powerplay readings: {system_lc: {'system', 'rows': [...]}}, or one system's."""
+    seen = _read_json(_side_file(data_dir, "pp_seen.json"), {})
+    if system is None:
+        return seen
+    return seen.get(system.lower()) or {}
+
+
+def merit_events(data_dir: str | None = None) -> list[list]:
+    """[[utc, merits], ...] for merits you earned, oldest first."""
+    return _read_json(_side_file(data_dir, "merits_log.json"), [])
+
+
 def record_game_event(ev: dict, system: str | None, station_faction: str | None,
-                      data_dir: str | None = None, at_carrier: bool = False) -> dict | None:
+                      data_dir: str | None = None, at_carrier: bool = False,
+                      station: str | None = None) -> dict | None:
     """Auto-log campaign-relevant work and advance the tracked goal.
 
     Returns {'done', 'count', 'finished', 'activity'} when the goal moved.
@@ -1161,13 +1275,27 @@ def record_game_event(ev: dict, system: str | None, station_faction: str | None,
     if name in ("FSDJump", "Location", "CarrierJump", "Docked"):
         try:
             _remember_system(ev, data_dir)
+            if name == "Docked":
+                _record_station(ev, data_dir)
+            else:
+                _record_powerplay(ev, data_dir)
         except OSError:
             pass
+    if name in LOGGED_EVENTS and _already_seen(ev, data_dir):
+        return None
     if name == "PowerplayMeritsGained":
         camp = load_campaign(data_dir)
         _add_merits(camp, ev, system)
         save_campaign(camp, data_dir)
+        try:
+            log = merit_events(data_dir)
+            log.append([ev.get("timestamp") or _utc_stamp(), int(ev.get("MeritsGained") or 0)])
+            _write_json(_side_file(data_dir, "merits_log.json"), log[-3000:])
+        except (OSError, ValueError):
+            pass
         return None
+    if name == "MissionAccepted" and station:
+        ev = dict(ev, _station=station)
     entries = _work_entries(ev, system, station_faction, at_carrier, data_dir)
     if not entries:
         return None

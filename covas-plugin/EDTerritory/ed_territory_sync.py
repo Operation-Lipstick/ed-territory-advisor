@@ -198,6 +198,7 @@ WORK_LABELS = {"missions": "mission", "trade": "trade", "data": "exploration dat
                "trade_buy": "trade purchase", "black_market": "black market sale",
                "bonds": "combat bonds", "cz": "conflict zone win", "crime": "murder"}
 CZ_SIZES = ("low", "medium", "high")
+OBS_ACTIVITIES = ("missions", "trade", "data", "organic", "bounties", "black_market", "trade_buy", "crime")
 
 
 def clean_text(v, n: int = 60) -> str:
@@ -229,10 +230,22 @@ def clean_row(kind: str, r: dict) -> dict | None:
         return {**base, "system": clean_text(r.get("system"), 60), "faction": clean_text(r.get("faction"), 80),
                 "kind": k, "activity": label, "effects": eff, "value_cr": _num(r.get("value_cr")),
                 "tick": clean_text(r.get("tick"), 16), "carrier": r.get("carrier") is True, "teammate": True}
+    if kind == "observations" and r.get("kind") == "pp":
+        return {**base, "kind": "pp", "system": clean_text(r.get("system"), 60),
+                "faction": clean_text(r.get("faction"), 80), "pp_time": clean_text(r.get("pp_time"), 20),
+                "state": clean_text(r.get("state"), 20), "power": clean_text(r.get("power"), 40),
+                "progress": _num(r.get("progress")), "reinf": _num(r.get("reinf")),
+                "under": _num(r.get("under"))}
     if kind == "observations":
-        return {**base, "system": clean_text(r.get("system"), 60), "faction": clean_text(r.get("faction"), 80),
-                "population": _num(r.get("population")), "units": _num(r.get("units")) or 0.0,
-                "delta": _num(r.get("delta")) or 0.0, "conflict": bool(r.get("conflict"))}
+        out = {**base, "system": clean_text(r.get("system"), 60), "faction": clean_text(r.get("faction"), 80),
+               "population": _num(r.get("population")), "units": _num(r.get("units")) or 0.0,
+               "delta": _num(r.get("delta")) or 0.0, "conflict": bool(r.get("conflict"))}
+        # Work split by activity (u_missions, u_trade, ...), flat so the server keeps it.
+        for k in OBS_ACTIVITIES:
+            v = _num(r.get("u_" + k))
+            if v is not None:
+                out["u_" + k] = v
+        return out
     return {**base, "system": clean_text(r.get("system"), 60), "strategy": clean_text(r.get("strategy"), 40),
             "success": bool(r.get("success")), "days": _num(r.get("days"))}
 

@@ -2,8 +2,9 @@
 
   python tools/build.py
 
-Outputs (both ignored by git):
+Outputs (all ignored by git):
   dist/elite-territory/          drop into ~/.claude/skills/ (standalone skill)
+  dist/EDMC/EDTerritory/         drop into EDMC's plugins folder
   dist/ED-Territory-Advisor.zip  for people who do not use git
 
 The repo itself is the Claude Code plugin; nothing needs building for that.
@@ -23,8 +24,26 @@ SKILL_SRC = os.path.join(ROOT, "skills", "elite-territory")
 # squadron token (sync.json) and the create key.
 PRIVATE = ("__pycache__", "*.pyc", "campaign.json", "snapshot.json", "report.txt", "sync.json",
            "outbox.jsonl", "team_*", "create_key.txt", "tick.json", "live.db", "live.db-wal", "live.db-shm", "no_live.txt", "no_dashboard.txt", "dash_token.txt", "dash_port.txt", "addresses.json", "missions_open.json", "model.json", "observations.jsonl", "outcomes.jsonl", "scenarios",
-           "node_modules", ".wrangler")
+           "sim_history.jsonl", "stations.json", "pp_seen.json", "merits_log.json", "seen_events.json",
+           "covas_alive.txt", "*.tmp", "node_modules", ".wrangler")
 IGNORE = shutil.ignore_patterns(*PRIVATE)
+EDMC_SRC = os.path.join(ROOT, "edmc-plugin", "EDTerritory")
+EDMC_OUT = os.path.join(DIST, "EDMC", "EDTerritory")
+# Shared modules the EDMC plugin needs next to its load.py.
+EDMC_SHARED = ("ed_territory_core.py", "ed_territory_sim.py", "ed_territory_sync.py",
+               "ed_territory_live.py", "ed_territory_dash.py", "playbook.md", "dashboard")
+
+
+def build_edmc() -> None:
+    shutil.rmtree(EDMC_OUT, ignore_errors=True)
+    shutil.copytree(EDMC_SRC, EDMC_OUT, ignore=IGNORE)
+    src = os.path.join(COVAS_SRC, "EDTerritory")
+    for name in EDMC_SHARED:
+        p = os.path.join(src, name)
+        if os.path.isdir(p):
+            shutil.copytree(p, os.path.join(EDMC_OUT, name), ignore=IGNORE)
+        elif os.path.exists(p):
+            shutil.copy(p, EDMC_OUT)
 
 
 def _private(name: str) -> bool:
@@ -48,7 +67,7 @@ def build_zip() -> str:
         z.write(os.path.join(ROOT, "CHANGES.md"), f"{top}/CHANGES.md")
         z.write(os.path.join(COVAS_SRC, "character-prompt.txt"), f"{top}/character-prompt.txt")
         for base, prefix in ((os.path.join(COVAS_SRC, "EDTerritory"), "EDTerritory"),
-                             (SKILL_OUT, "elite-territory")):
+                             (SKILL_OUT, "elite-territory"), (EDMC_OUT, "EDMC/EDTerritory")):
             for dirpath, dirnames, files in os.walk(base):
                 dirnames[:] = [d for d in dirnames if not _private(d)]
                 for f in files:
@@ -63,5 +82,7 @@ def build_zip() -> str:
 if __name__ == "__main__":
     os.makedirs(DIST, exist_ok=True)
     build_skill()
+    build_edmc()
     print("skill:", SKILL_OUT)
+    print("edmc: ", EDMC_OUT)
     print("zip:  ", build_zip())

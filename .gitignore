@@ -23,3 +23,9 @@ live.db-shm
 dash_token.txt
 dash_port.txt
 no_dashboard.txt
+stations.json
+pp_seen.json
+merits_log.json
+seen_events.json
+covas_alive.txt
+*.tmp
