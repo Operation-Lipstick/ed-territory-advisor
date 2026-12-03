@@ -2,6 +2,26 @@
 
 What changed in each version and why. Newest first.
 
+## 2.4.0: live galaxy feed
+
+Goal of this release: see the galaxy as it changes, not as EDSM last saw it.
+
+- **EDDN listener** (`ed_territory_live.py`): while COVAS:NEXT runs, the advisor listens to EDDN, where other players' uploaders send every system arrival, and keeps the latest influence, states, conflicts and Powerplay numbers of every populated system it hears in `live.db`. It uses COVAS:NEXT's bundled pyzmq, or a small built-in ZeroMQ client when that is missing, so nothing extra needs installing. Why: EDSM can be days old and carries no Powerplay data; the feed is minutes old and has reinforcement and undermining totals.
+- **Fresher briefs and change reports.** A system heard live in the last 6 hours is briefed from the feed; otherwise the newer of the feed and EDSM is used, and the brief says which.
+- **Faction and power lookups.** "Where is Faction X present" lists every system heard with that faction, and "which Aisling Duval systems are under pressure" lists a power's systems by undermining against reinforcement.
+- **Alerts.** Spoken when a target or the home system changes hands, our or the target faction heads into war, civil war or election, a system our power controls tips into being undermined, or Powerplay control of a target changes. Smaller moves (the target faction gaining 2 points or more, our faction losing 2 or more, Expansion or Retreat) are kept for "any alerts". At most one announcement every ten minutes, and never on a system's first report.
+- **History** for the campaign's systems and for systems with our or the target faction or power, kept 90 days.
+- **Command line** `live` with listen, status, system, faction, power, region, alerts and history. `live listen` runs on its own, so an always-on PC or server can keep building the picture while nobody plays.
+- **docs/LIVE.md**: what it does, alerts, coverage limits, privacy and how to turn it off (`no_live.txt` in the plugin folder).
+
+### Safety
+
+Listening is read only and anonymous. Feed text comes from other players' uploaders, so names are shortened and stripped of markup before they are stored, and alerts reach the assistant labelled as data. Legacy galaxy data, test feeds and reports older than an hour are ignored.
+
+### Token cost
+
+About 80 tokens more per request: the `live` action and a `power_name` field on `territory_intel`. Two new phrases skip the tool-picking step: "any alerts" and "live status". A spoken alert costs one AI call, at most every ten minutes.
+
 ## 2.3.0: work logging that counts what the BGS counts
 
 Goal of this release: log squadron work the way the game scores it, so the simulator learns from correct numbers. The approach follows the journal format and the counting BGS-Tally made standard.

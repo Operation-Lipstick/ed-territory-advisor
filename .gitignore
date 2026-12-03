@@ -17,3 +17,6 @@ team_*.jsonl
 covas-plugin/EDTerritory/server.txt
 server/wrangler.deploy.toml
 covas-plugin/EDTerritory/create_key.txt
+live.db
+live.db-wal
+live.db-shm

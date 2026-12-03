@@ -9,6 +9,7 @@
   python ed_territory.py goal [ACTIVITY COUNT] [--faction F] [--system S]
   python ed_territory.py changes        (no AI needed; safe to schedule after the daily tick)
   python ed_territory.py squadron [status|create|join|leave|invite|new-code|remove|promote|demote|sync] [ARG]
+  python ed_territory.py live [listen|status|system|faction|power|region|alerts|history] [ARG] [--minutes N] [--radius R]
 
 Campaign data is stored where COVAS:NEXT keeps it if the plugin is installed,
 so Claude and the in-game assistant share one campaign.
@@ -36,6 +37,7 @@ else:
 import ed_territory_core as core  # noqa: E402
 import ed_territory_sim as sim  # noqa: E402
 import ed_territory_sync as sync  # noqa: E402
+import ed_territory_live as live  # noqa: E402
 
 
 def shared_data_dir() -> str:
@@ -44,6 +46,51 @@ def shared_data_dir() -> str:
     if os.path.isdir(covas):
         return os.path.join(covas, "plugin_data", "EDTerritory")
     return os.path.join(os.path.expanduser("~"), ".ed-territory")
+
+
+def run_live(a, data_dir: str) -> None:
+    if a.action == "listen":
+        import time
+        def show(msg, alerts):
+            for level, text in alerts:
+                print(("ALERT " if level == "major" else "note  ") + text, flush=True)
+        lst = live.Listener(data_dir, on_message=show).start()
+        print(f"Listening to EDDN, saving to {live.db_path(data_dir)}. Ctrl+C to stop.", flush=True)
+        end = time.time() + a.minutes * 60 if a.minutes else None
+        try:
+            while end is None or time.time() < end:
+                time.sleep(30)
+                print(f"  heard {lst.heard:,} messages, kept {lst.kept:,} system reports", flush=True)
+        except KeyboardInterrupt:
+            pass
+        lst.stop()
+        time.sleep(1.5)
+        print(live.format_status(data_dir))
+        return
+    if a.action in ("system", "faction", "power", "region", "history") and not a.arg:
+        sys.exit(f"live {a.action} needs a name.")
+    if a.action == "status":
+        print(live.format_status(data_dir))
+    elif a.action == "system":
+        rec = live.lookup(a.arg, data_dir)
+        if not rec:
+            sys.exit("Not heard live yet.")
+        camp = core.load_campaign(data_dir)
+        res = core.analyze(rec, camp)
+        print(core.format_brief(res, core.powerplay_brief(res.get("powerplay"), camp)))
+    elif a.action == "faction":
+        print(live.format_presence(a.arg, data_dir, limit=50))
+    elif a.action == "power":
+        print(live.format_power(a.arg, data_dir, limit=30))
+    elif a.action == "region":
+        print(live.format_region(a.arg, a.radius, data_dir, limit=60))
+    elif a.action == "alerts":
+        rows = live.recent_alerts(data_dir, hours=24 * 7, limit=50)
+        print("\n".join(f"{r['utc']} {r['level']}: {r['text']}" for r in rows) or "No alerts in the last week.")
+    elif a.action == "history":
+        for h in live.history(a.arg, data_dir, limit=30):
+            top = ", ".join(f"{f} {i}" for f, i in sorted(h["inf"].items(), key=lambda kv: -kv[1])[:4])
+            print(f"{h['updated']}: {h['controller']} controls; {top}")
 
 
 def main() -> None:
@@ -123,11 +170,18 @@ def main() -> None:
     sq.add_argument("--commander", default="", help="your commander name if the journal has none")
     sq.add_argument("--create-key", default="", help="key for a server that only lets key holders create campaigns")
 
+    lv = sub.add_parser("live", help="live galaxy data from the EDDN feed")
+    lv.add_argument("action", nargs="?", default="status",
+                    choices=["listen", "status", "system", "faction", "power", "region", "alerts", "history"])
+    lv.add_argument("arg", nargs="?", default="", help="system, faction, power or region centre")
+    lv.add_argument("--minutes", type=float, default=0, help="listen: stop after this long (0 runs until Ctrl+C)")
+    lv.add_argument("--radius", type=float, default=30)
+
     a = p.parse_args()
     data_dir = os.environ.get("ED_TERRITORY_DATA") or shared_data_dir()
 
     if a.cmd == "brief":
-        data = core.get_system(a.system or None)
+        data = core.get_system(a.system or None, data_dir)
         if not data:
             sys.exit("No data for that system.")
         camp = core.load_campaign(data_dir)
@@ -136,6 +190,8 @@ def main() -> None:
             print(json.dumps(res, indent=2))
         else:
             print(core.format_brief(res, core.powerplay_brief(res.get("powerplay"), camp)))
+    elif a.cmd == "live":
+        run_live(a, data_dir)
     elif a.cmd == "region":
         camp = core.load_campaign(data_dir)
         print(core.format_region(core.region_scan(a.center, a.radius, a.faction or camp.get("target_faction"))))

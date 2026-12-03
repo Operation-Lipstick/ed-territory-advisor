@@ -222,14 +222,47 @@ def sphere(center: str, radius: float = 20.0) -> list[dict]:
     return sorted(out, key=lambda s: s.get("distance") or 0)
 
 
-def get_system(name: str | None) -> dict | None:
-    """Journal data if `name` is empty or is the system you are in, else EDSM."""
+def _live():
+    try:
+        import ed_territory_live as live
+        return live
+    except ImportError:
+        return None
+
+
+def _newer(a: dict | None, b: dict | None) -> dict | None:
+    if not a or not b:
+        return a or b
+    return a if (a.get("timestamp") or "") >= (b.get("timestamp") or "") else b
+
+
+def best_system(name: str, data_dir: str | None = None) -> dict | None:
+    """The freshest record for a named system: the live EDDN feed when it heard
+    the system in the last 6 hours, otherwise whichever of EDDN and EDSM is newer."""
+    live = _live()
+    rec = live.lookup(name, data_dir) if live else None
+    if rec:
+        age = time.time() - (live._epoch(rec.get("timestamp")) or 0)
+        if age < 6 * 3600:
+            return rec
+    try:
+        edsm = system_from_edsm(name)
+    except Exception:
+        if rec:
+            return rec
+        raise
+    return _newer(rec, edsm)
+
+
+def get_system(name: str | None, data_dir: str | None = None) -> dict | None:
+    """Journal data if `name` is empty or is the system you are in, else the
+    live feed or EDSM, whichever is fresher."""
     event = last_location()
     if event and (not name or event.get("StarSystem", "").lower() == name.lower()):
         return system_from_journal(event)
     if not name:
         return None
-    return system_from_edsm(name)
+    return best_system(name, data_dir)
 
 
 # --------------------------------------------------------------- campaign ---
@@ -560,7 +593,7 @@ def changes(data_dir: str | None = None, min_move: float = 1.0) -> str:
     new, lines = {}, []
     for name in systems:
         try:
-            data = system_from_edsm(name)
+            data = best_system(name, data_dir)
         except Exception as e:  # network or EDSM outage
             lines.append(f"{name}: could not fetch ({e}).")
             continue
@@ -570,7 +603,7 @@ def changes(data_dir: str | None = None, min_move: float = 1.0) -> str:
         cur = {f["name"]: {"inf": f["influence"], "states": sorted(set(f["active"]) | set(f["pending"]))}
                for f in data["factions"]}
         prev = old.get(name)
-        pop = (prev or {}).get("population")
+        pop = data.get("population") or (prev or {}).get("population")
         if pop is None:
             pop = edsm_population(name)
         new[name] = {"controller": data["controlling_faction"], "factions": cur, "population": pop}

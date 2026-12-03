@@ -87,6 +87,15 @@ python skills/elite-territory/scripts/ed_territory.py simulate Gongali
 python skills/elite-territory/scripts/ed_territory.py simulate scenario.json --strategies direct,examples/strategies/slow_dilute_then_strike.json
 ```
 
+### Live galaxy feed
+
+While COVAS:NEXT runs, the advisor listens to EDDN, the network other players' uploaders send every system arrival to, and keeps the latest influence, states and Powerplay numbers of every populated system it hears. Briefs and the change report use it when it is fresher than EDSM, and you are warned when a target changes hands, our or the target faction heads into a conflict, or a system our power controls starts being undermined. Ask "any alerts", "where is Faction X present" or "which Aisling Duval systems are under pressure". Full guide: [docs/LIVE.md](docs/LIVE.md).
+
+```
+python skills/elite-territory/scripts/ed_territory.py live listen
+python skills/elite-territory/scripts/ed_territory.py live faction "Our Faction"
+```
+
 ### Squadron campaigns
 
 One commander creates a campaign and shares an invite like `ABCD-EFGH@sync.example.com`; everyone who joins gets the same targets and plan, their work counts toward a squadron goal, and the simulator learns from all of them. Owners and officers steer the plan; members add work. It runs on a small server your squadron hosts on Cloudflare's free plan (code in `server/`). Full guide, including the one-time server setup: [docs/SQUADRON.md](docs/SQUADRON.md).
@@ -104,6 +113,7 @@ Playbook topics: layers, influence basics, raise influence, quiet pressure, conf
 ```
 Elite Dangerous ──writes──> Journal files (your PC)
                                  │
+EDDN live feed ───> live.db   │
 EDSM public API ──────────┐      │
                           v      v
                  ed_territory_core.py  (analysis + playbook)
@@ -116,7 +126,8 @@ EDSM public API ──────────┐      │
 ```
 
 - **Journal**: the game writes every jump to `Saved Games\Frontier Developments\Elite Dangerous`. The jump event holds exact faction influence, states, conflicts and Powerplay progress for the system you arrive in.
-- **EDSM**: used for systems you are not in, region scans and the change report. No Powerplay data.
+- **EDDN live feed**: other players' system arrivals, relayed in real time and kept in `live.db`. Used for systems you are not in when it is fresher than EDSM, for faction and power lookups, and for alerts. Includes Powerplay data.
+- **EDSM**: used for systems you are not in when the live feed has nothing fresher, region scans and the change report. No Powerplay data.
 - **Analysis**: flags faction pairs within about 5 points (conflict risk), factions near 75% (expansion) or under 2.5% (retreat), compares your faction to the target, then suggests a method: close the gap, dilute a dominant faction, steer toward an election, or block an expansion.
 - **Campaign file**: `%APPDATA%\com.covas-next.ui\plugin_data\EDTerritory\campaign.json`. Each player has their own.
 
@@ -176,9 +187,11 @@ Update later with `/plugin marketplace update operation-lipstick`.
 | `covas-plugin/EDTerritory/ed_territory_core.py` | Journal reader, EDSM client, analysis, change report (shared by everything) |
 | `covas-plugin/EDTerritory/ed_territory_sim.py` | Outcome simulator, scenario export and learning |
 | `covas-plugin/EDTerritory/ed_territory_sync.py` | Squadron campaign sync client |
+| `covas-plugin/EDTerritory/ed_territory_live.py` | EDDN live feed listener, store, lookups and alerts |
 | `server/` | Squadron sync server (Cloudflare Worker and D1 schema) |
 | `docs/SIMULATOR.md` | Simulator guide and file formats |
 | `docs/SQUADRON.md` | Squadron campaigns and server setup |
+| `docs/LIVE.md` | Live galaxy feed guide |
 | `examples/strategies/` | Example custom strategy files |
 | `covas-plugin/EDTerritory/playbook.md` | Tactics the assistant reads from |
 | `covas-plugin/EDTerritory/manifest.json` | COVAS:NEXT plugin manifest |
