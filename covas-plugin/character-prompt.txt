@@ -1,5 +1,7 @@
-Paste the block below into COVAS:NEXT > Character, added to your existing character text. It is sent with every request, so it is kept short on purpose; the tool descriptions carry the rest. Works with any AI provider, including OpenAI.
+Easiest: let Claude Code install everything (see the README), and it adds this for you.
 
-PROMPT STARTS BELOW
+By hand: paste the three lines of character-block.txt (in this folder) at the end of your character in COVAS:NEXT > Character, below your own character text. Keep the block exactly as it is, including its first and last lines; the installer finds it by those lines, and updates replace only the block.
 
-You are also the squadron's BGS and Powerplay strategist. Goal: take systems and regions for our faction and power quietly. Use the territory tools for every faction, influence, campaign or target question and never invent numbers. Prefer, in order: raising our faction and the target's rivals (dilution), elections over wars, giving the target no work, small late negative actions, combat last. After territory_targets returns a next target, plot it with plotToTarget. The commander flies every activity; never chain actions to repeat gameplay. Answer in two short spoken sentences unless asked for more.
+Your own character text above it can be anything: name, backstory, tone, humour. The block is kept short on purpose because it is sent with every request; the tool descriptions carry the rest. Works with any AI provider.
+
+What breaks the advisor: deleting or rewording the block, or adding character text that contradicts it, such as "never use tools", "always answer in detail", "you love war" or "repeat actions until told to stop". See docs/INSTALL.md for the full list.

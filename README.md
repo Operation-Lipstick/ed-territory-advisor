@@ -12,6 +12,8 @@ Pick one of the two Claude options, not both, or Claude Code loads the skill twi
 
 See [CHANGES.md](CHANGES.md) for what changed between versions and why.
 
+**Quick install:** open Claude Code on the PC you play on, paste this repo's address and say "install this". Claude follows [docs/INSTALL.md](docs/INSTALL.md): it copies the plugins, sets up COVAS:NEXT, asks how you want your ship's character, and checks that it all loaded. It asks before changing anything and never touches your API key.
+
 ## What it does
 
 Ask your assistant in plain speech or type it in chat. It picks the right tool on its own.
@@ -69,7 +71,9 @@ All tools need **Actions** turned on in COVAS:NEXT, the same switch its own ship
 
 ### What the character prompt does
 
-It is a short block sent with every request: the strategy order (dilution, elections, starving the target, combat last), the rule never to invent numbers, to chain route plotting, and to keep spoken answers to two sentences. Everything else lives in the tool descriptions.
+It is a short rules block sent with every request: the strategy order (dilution, elections, starving the target, combat last), the rule never to invent numbers, to chain route plotting, and to keep spoken answers to two sentences. Everything else lives in the tool descriptions.
+
+The block sits under your own character text, between two marker lines. Above it the personality is yours: name, voice, humour, backstory, language. The tools work the same with any of that. Updates replace only the block. What weakens the advisor is character text that fights the block, such as "never use tools", "always answer in detail", "you love war" or "repeat the missions until I say stop". `python tools/install.py character lint FILE` warns about those. Details in [docs/INSTALL.md](docs/INSTALL.md#character-prompt).
 
 ### The Claude skill
 
@@ -155,12 +159,28 @@ Influence in a system always adds up to 100%, so every point you give a rival co
 - [COVAS:NEXT](https://ratherrude.github.io/Elite-Dangerous-AI-Integration/) set up with an AI provider (their own API key), with Actions turned on
 - Optional: EDCoPilot, Claude Code, Python 3.10 or newer (for the Claude skill and the change report)
 
-### COVAS:NEXT plugin
+### Guided (recommended)
+
+Paste this repo's address into Claude Code and say "install this". See [docs/INSTALL.md](docs/INSTALL.md) for what it does. You still install the apps, type your API key into COVAS:NEXT and pick your microphone and voice yourself.
+
+Every step is also a command you can run yourself, from the repo folder:
+
+```
+python tools/install.py status
+python tools/install.py covas-plugin
+python tools/install.py character apply --mode keep
+python tools/install.py covas-settings
+python tools/install.py verify
+```
+
+Settings changes need COVAS:NEXT closed; `install.py` backs up its settings file before each change.
+
+### COVAS:NEXT plugin by hand
 
 - Download this repo (Code > Download ZIP) and unzip it, or unzip `ED-Territory-Advisor.zip` if someone sent you that.
 - Copy the `EDTerritory` folder (in the repo it is at `covas-plugin/EDTerritory`) into `%APPDATA%\com.covas-next.ui\plugins\` (paste that path into the File Explorer address bar).
 - Fully close and restart COVAS:NEXT.
-- Open `character-prompt.txt`, copy the block under "PROMPT STARTS BELOW" and paste it into COVAS:NEXT > Character, added to the existing character text.
+- In COVAS:NEXT > Character, paste the three lines of `character-block.txt` under your own character text, unchanged. No character yet? `default-character.txt` has one.
 - Say "set our campaign" with your squadron's faction, target and power.
 - Tip: a small, fast model is enough for the assistant. The analysis is done by the plugin's code; the model only picks a tool and talks.
 
@@ -223,7 +243,12 @@ Update later with `/plugin marketplace update operation-lipstick`.
 | `examples/strategies/` | Example custom strategy files |
 | `covas-plugin/EDTerritory/playbook.md` | Tactics the assistant reads from |
 | `covas-plugin/EDTerritory/manifest.json` | COVAS:NEXT plugin manifest |
-| `covas-plugin/character-prompt.txt` | Text to paste into COVAS:NEXT Character |
+| `covas-plugin/character-block.txt` | Rules block for the COVAS:NEXT character (keep it as it is) |
+| `covas-plugin/default-character.txt` | Default ship's AI personality |
+| `covas-plugin/character-prompt.txt` | How to add the block by hand |
+| `tools/install.py` | Installs and sets up every part; used by the guided install |
+| `docs/INSTALL.md` | Guided install steps (Claude follows these) |
+| `CLAUDE.md` | Points Claude Code to the install guide |
 | `skills/elite-territory/SKILL.md` | Claude skill definition |
 | `skills/elite-territory/scripts/ed_territory.py` | Command line used by the Claude skill and the change report |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin packaging |

@@ -66,6 +66,8 @@ def build_zip() -> str:
         z.write(os.path.join(ROOT, "README.md"), f"{top}/README.md")
         z.write(os.path.join(ROOT, "CHANGES.md"), f"{top}/CHANGES.md")
         z.write(os.path.join(COVAS_SRC, "character-prompt.txt"), f"{top}/character-prompt.txt")
+        for f in ("character-block.txt", "default-character.txt"):
+            z.write(os.path.join(COVAS_SRC, f), f"{top}/{f}")
         for base, prefix in ((os.path.join(COVAS_SRC, "EDTerritory"), "EDTerritory"),
                              (SKILL_OUT, "elite-territory"), (EDMC_OUT, "EDMC/EDTerritory")):
             for dirpath, dirnames, files in os.walk(base):

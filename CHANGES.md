@@ -2,6 +2,15 @@
 
 What changed in each version and why. Newest first.
 
+## 2.7.0: guided install
+
+Goal of this release: paste the repo's address into Claude Code, say "install this", and have everything set up without reading a manual.
+
+- **Installer** (`tools/install.py`). Checks the PC, copies the COVAS:NEXT plugin, the EDMC plugin or the Claude skill, writes the character, turns on the COVAS:NEXT settings the advisor needs (actions, the action cache, route plotting, optional EDCoPilot), closes and starts COVAS:NEXT politely and checks its log that the plugin loaded. Every step is safe to repeat and has a dry run. It backs up COVAS:NEXT's settings before each change, refuses to change them while COVAS:NEXT is running, and never reads or writes API keys. Why: setup was a dozen manual steps, and the character paste was the one most often done wrong.
+- **Guided install guide** (`docs/INSTALL.md`, plus a root `CLAUDE.md` pointing to it). Tells Claude what to check, what to ask and what never to touch. During setup it asks whether to keep your current character, use the default one or describe a new personality.
+- **Character rules block.** The prompt is now a marked block (`character-block.txt`) that sits under your own character text. Updates replace only the block and keep your personality; the old unmarked paste is found and replaced too. `character lint` warns about lines that fight the block, such as "never use tools", "always answer in detail" or "repeat the missions until I say stop". Why: players can make the ship's AI anyone they like without breaking the tools.
+- **Default character** (`default-character.txt`): a calm, dry-witted flight officer, for players who have none.
+
 ## 2.6.0: a richer simulator, Powerplay weeks and EDMC
 
 Goal of this release: simulate with the things that actually decide the BGS and Powerplay, measured from your own play where possible.
