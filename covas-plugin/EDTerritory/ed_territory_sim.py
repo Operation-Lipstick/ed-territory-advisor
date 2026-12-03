@@ -156,9 +156,11 @@ def pop_scale(population: float | None, model: dict) -> float:
 def scenario_from_system(name: str | None, camp: dict | None = None, goal: str = "flip",
                          commanders: int = 3, hours_per_day: float = 1.5,
                          units_per_hour: float = 4.0) -> dict:
-    """Build a scenario from live data: journal if you are there, else EDSM."""
+    """Build a scenario: journal if you are there, else EDSM. The EDDN live
+    feed is not used, because scenarios are saved and planned on and its
+    reports cannot be verified."""
     camp = camp or {}
-    data = core.get_system(name)
+    data = core.get_system(name, live_ok=False)
     if not data or not data.get("factions"):
         raise ValueError(f"No faction data for {name or 'the current system'}.")
     sysname = data["system"]

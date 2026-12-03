@@ -1,7 +1,7 @@
 {
     "guid": "6f1c2a8e-4b7d-4e2a-9c3f-ed7e771704a1",
     "name": "ED Territory Advisor",
-    "version": "2.4.1",
+    "version": "2.4.2",
     "author": "Operation Lipstick",
     "repository": "https://github.com/Operation-Lipstick/ed-territory-advisor",
     "description": "BGS and Powerplay takeover advisor: faction influence, conflicts, region scans, campaign tracking and a quiet-takeover playbook.",

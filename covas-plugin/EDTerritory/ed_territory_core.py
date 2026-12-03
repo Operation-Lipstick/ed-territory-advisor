@@ -237,10 +237,12 @@ def _newer(a: dict | None, b: dict | None) -> dict | None:
 
 
 def best_system(name: str, data_dir: str | None = None) -> dict | None:
-    """The freshest record for a named system: the live EDDN feed when it heard
-    the system in the last 6 hours, otherwise whichever of EDDN and EDSM is newer.
-    Only live pictures confirmed by two different uploaders are used, so one
-    forged report cannot steer briefs, snapshots or the simulator."""
+    """For briefs (advice read to the commander): the live EDDN feed when it
+    heard the system in the last 6 hours, otherwise whichever of EDDN and EDSM
+    is newer. EDDN reports cannot be verified (anyone can post, and the
+    uploader ID is whatever the sender claims), so live records are labelled
+    unverified, and nothing that is saved or learned from (change report
+    snapshots, simulator observations, campaign results) uses this function."""
     live = _live()
     rec = live.lookup(name, data_dir) if live else None
     if rec:
@@ -256,15 +258,16 @@ def best_system(name: str, data_dir: str | None = None) -> dict | None:
     return _newer(rec, edsm)
 
 
-def get_system(name: str | None, data_dir: str | None = None) -> dict | None:
+def get_system(name: str | None, data_dir: str | None = None, live_ok: bool = True) -> dict | None:
     """Journal data if `name` is empty or is the system you are in, else the
-    live feed or EDSM, whichever is fresher."""
+    live feed or EDSM, whichever is fresher. live_ok=False skips the live feed
+    for anything that is saved or planned on."""
     event = last_location()
     if event and (not name or event.get("StarSystem", "").lower() == name.lower()):
         return system_from_journal(event)
     if not name:
         return None
-    return best_system(name, data_dir)
+    return best_system(name, data_dir) if live_ok else system_from_edsm(name)
 
 
 # --------------------------------------------------------------- campaign ---
@@ -595,7 +598,9 @@ def changes(data_dir: str | None = None, min_move: float = 1.0) -> str:
     new, lines = {}, []
     for name in systems:
         try:
-            data = best_system(name, data_dir)
+            # EDSM only: snapshots feed the simulator and record campaign
+            # results, so unverifiable live reports must not reach them.
+            data = system_from_edsm(name)
         except Exception as e:  # network or EDSM outage
             lines.append(f"{name}: could not fetch ({e}).")
             continue

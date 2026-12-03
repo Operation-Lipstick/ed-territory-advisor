@@ -11,8 +11,8 @@ The advisor keeps the latest picture of every populated system it hears in `live
 | "Any alerts" / "Live status" | Feed status, when each target and your home system was last heard, and alerts from the last 24 hours |
 | "Where is Faction X present?" | Every system the feed has heard Faction X in, with influence and which it controls |
 | "Which Aisling Duval systems are under pressure?" | That power's systems, most undermined first, with reinforcement, undermining and control progress |
-| "Brief me on Gongali" | Uses the confirmed live record when it is from the last 6 hours, otherwise whichever of live and EDSM is newer, and says which it used |
-| "What changed" | Uses the freshest data per target the same way |
+| "Brief me on Gongali" | Uses the confirmed live record when it is from the last 6 hours, otherwise whichever of live and EDSM is newer, and says which it used and that live data is unverified |
+| "What changed" | Compares EDSM data only, so the change report and anything learned from it never rest on unverified reports |
 
 Command line, from the repo or the skill folder:
 
@@ -29,11 +29,15 @@ python skills/elite-territory/scripts/ed_territory.py live history "Lu Dis"
 
 `live listen` runs the listener without COVAS:NEXT. Leave it running on a PC or server that is always on, and the picture of the galaxy keeps building while nobody plays.
 
-## Trust: two reports before anything counts
+## Trust: live data is unverified
 
-Anyone can post to EDDN, so a single report is only a claim. A system's picture counts once a second, different uploader reports the same numbers. Only confirmed pictures are used in briefs, the change report (and so the simulator's observations and automatic campaign results), history and alerts. A lone report that disagrees is kept aside and shown as "one report so far, unconfirmed" in `live status` and `live system`, and never replaces a confirmed picture on its own.
+Anyone can post to EDDN, and the uploader ID in each message is chosen by the sender, so nothing in the feed can be verified. The advisor treats it that way:
 
-Busy systems are usually confirmed within minutes. Quiet systems may wait longer for a second visitor; until then EDSM is used for them as before.
+- A picture is only marked "confirmed" once a second uploader ID sends exactly the same record (every faction, state, conflict and Powerplay number). This filters out buggy or out of date clients. It does not stop someone who forges two IDs on purpose.
+- Everything from the feed is labelled as unverified player reports wherever it is shown: briefs, lookups, `live status` and spoken alerts.
+- The feed never feeds anything that is saved or learned from. The change report snapshots, the simulator's observations, automatic campaign results and simulator scenarios use EDSM and your own journal only.
+
+A lone report that disagrees is kept aside and shown as "one report so far, unconfirmed" in `live system`, and never replaces a confirmed picture on its own. Busy systems are usually confirmed within minutes; quiet systems may wait longer, and EDSM is used for them as before.
 
 ## Alerts
 

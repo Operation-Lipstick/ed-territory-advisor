@@ -2,6 +2,15 @@
 
 What changed in each version and why. Newest first.
 
+## 2.4.2: live data treated as unverified
+
+Fixes from a second security review.
+
+- **The two report check was not a security control.** The uploader ID in an EDDN message is chosen by the sender, so one person can send the same forged report under two IDs and have it "confirmed". The check stays, because it filters out buggy and stale clients, but nothing relies on it for trust any more.
+- **Live data never reaches anything saved or learned from.** The change report snapshots, the simulator's observations, automatic campaign results and simulator scenarios now use EDSM and your own journal only. Live data is still used for briefs, lookups and alerts, where it is labelled as unverified player reports, and the assistant is told to say so when it matters.
+- **Confirmation compares the whole record.** A second report now has to match every faction, state, conflict and Powerplay number, not just the headline figures.
+- **Future timestamps are clamped** to the time the report arrived, so a forged report cannot stay "newest" forever.
+
 ## 2.4.1: live feed hardening
 
 Fixes from a security review of 2.4.0.

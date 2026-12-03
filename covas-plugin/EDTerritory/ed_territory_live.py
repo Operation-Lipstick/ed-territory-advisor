@@ -241,7 +241,9 @@ def parse(raw: bytes, now: float | None = None) -> dict | None:
     if t is None or t < now - MAX_AGE_S or t > now + 600:
         return None
     msg = dict(msg)
-    msg["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+    # Never later than when it arrived, so a forged future time cannot lock
+    # out later reports.
+    msg["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(min(t, now)))
     try:
         msg["Population"] = int(msg["Population"]) if msg.get("Population") is not None else None
         msg["SystemAddress"] = int(msg["SystemAddress"]) if msg.get("SystemAddress") is not None else None
@@ -326,6 +328,13 @@ def compare(old: dict | None, new: dict, watch: Watch) -> list[tuple[str, str]]:
     return out
 
 
+def _same_key(sysd: dict) -> str:
+    """Everything a consumer can see except when and from where, so a repeat
+    only counts when the whole record matches."""
+    return json.dumps({k: v for k, v in sysd.items() if k not in ("timestamp", "source", "confirmed")},
+                      sort_keys=True, separators=(",", ":"))
+
+
 def _compact(sysd: dict) -> dict:
     return {"inf": {f["name"]: f["influence"] for f in sysd.get("factions") or []},
             "states": {f["name"]: sorted(_states(f)) for f in sysd.get("factions") or [] if _states(f)},
@@ -363,10 +372,13 @@ def store(conn: sqlite3.Connection, msg: dict, watch: Watch) -> list[tuple[str, 
     latest = json.loads(row[1]) if row and row[1] else None
     confirmed = json.loads(row[4]) if row and row[4] else None
     confirmed_at = row[5] if row else None
-    # Anyone can post to EDDN, so one report is only a claim. A picture counts
-    # once a second, different uploader reports the same numbers; only then
-    # does it reach briefs, change reports, history and alerts.
-    if latest is not None and _compact(latest) == _compact(sysd):
+    # Anyone can post to EDDN and the uploader ID is whatever the sender
+    # claims, so no report can be verified. Requiring a second, different
+    # uploader ID to repeat the same numbers filters out buggy clients and
+    # one-off bad data; it does not stop a determined forger. That is why live
+    # data is only used for labelled advice and alerts, never for change
+    # report snapshots, simulator scenarios, observations or campaign results.
+    if latest is not None and _same_key(latest) == _same_key(sysd):
         seen = set(json.loads(row[2] or "[]"))
         if not uploader or uploader in seen:
             return []  # the same uploader repeating itself proves nothing
@@ -506,8 +518,9 @@ def _read(data_dir: str | None) -> sqlite3.Connection | None:
 
 def lookup(name: str, data_dir: str | None = None, unconfirmed: bool = False) -> dict | None:
     """Live record for a system in the shared system shape. By default only a
-    picture confirmed by two different uploaders; with unconfirmed=True the
-    latest report, marked with 'confirmed': False when nobody has matched it."""
+    picture repeated under two different uploader IDs; with unconfirmed=True
+    the latest report, marked 'confirmed': False when nobody has repeated it.
+    Either way it is unverified player data (see store())."""
     conn = _read(data_dir)
     if not conn:
         return None
@@ -526,7 +539,8 @@ def lookup(name: str, data_dir: str | None = None, unconfirmed: bool = False) ->
         sysd["confirmed"] = int(row[2] or 0) >= 2
     else:
         return None
-    sysd["source"] = "eddn" if sysd["confirmed"] else "eddn, one report, unconfirmed"
+    sysd["source"] = ("live feed, unverified player reports" if sysd["confirmed"]
+                      else "live feed, one unverified player report")
     return sysd
 
 
@@ -647,7 +661,7 @@ def format_status(data_dir: str | None = None, alerts: int = 5) -> str:
             lines.append(f"  {name}: not heard yet.")
     al = recent_alerts(data_dir, limit=alerts)
     if al:
-        lines.append("Alerts, last 24 h:")
+        lines.append("Alerts, last 24 h (from unverified player reports):")
         lines += [f"  {a['text']} ({age_text(a['utc'])})" for a in al]
     else:
         lines.append("No alerts in the last 24 h.")
