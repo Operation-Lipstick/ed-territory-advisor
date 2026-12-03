@@ -2,6 +2,16 @@
 
 What changed in each version and why. Newest first.
 
+## 2.4.1: live feed hardening
+
+Fixes from a security review of 2.4.0.
+
+- **Two reports before anything counts.** Anyone can post to EDDN, so one forged report could have steered a brief, a change report snapshot, the simulator's observations or even an automatic campaign win. A system's live picture now counts only once a second, different uploader reports the same numbers. Briefs, change reports, history and alerts use confirmed pictures only; a lone disagreeing report is shown as unconfirmed and never replaces a confirmed one.
+- **Strict timestamps and numbers.** The report time is rebuilt from the parsed time instead of stored as sent, so extra text cannot ride along into a brief. Population, system address and position must be real numbers or the report is dropped.
+- **No decompression bombs.** Messages are capped at 1 MB after decompression and 1 MB on the wire.
+
+An existing `live.db` is upgraded in place.
+
 ## 2.4.0: live galaxy feed
 
 Goal of this release: see the galaxy as it changes, not as EDSM last saw it.

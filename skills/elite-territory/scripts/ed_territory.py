@@ -72,9 +72,11 @@ def run_live(a, data_dir: str) -> None:
     if a.action == "status":
         print(live.format_status(data_dir))
     elif a.action == "system":
-        rec = live.lookup(a.arg, data_dir)
+        rec = live.lookup(a.arg, data_dir, unconfirmed=True)
         if not rec:
             sys.exit("Not heard live yet.")
+        if not rec["confirmed"]:
+            print("One report so far, not yet confirmed by a second player. Treat with care.")
         camp = core.load_campaign(data_dir)
         res = core.analyze(rec, camp)
         print(core.format_brief(res, core.powerplay_brief(res.get("powerplay"), camp)))

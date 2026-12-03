@@ -11,7 +11,7 @@ The advisor keeps the latest picture of every populated system it hears in `live
 | "Any alerts" / "Live status" | Feed status, when each target and your home system was last heard, and alerts from the last 24 hours |
 | "Where is Faction X present?" | Every system the feed has heard Faction X in, with influence and which it controls |
 | "Which Aisling Duval systems are under pressure?" | That power's systems, most undermined first, with reinforcement, undermining and control progress |
-| "Brief me on Gongali" | Uses the live record when it was heard in the last 6 hours, otherwise whichever of live and EDSM is newer, and says which it used |
+| "Brief me on Gongali" | Uses the confirmed live record when it is from the last 6 hours, otherwise whichever of live and EDSM is newer, and says which it used |
 | "What changed" | Uses the freshest data per target the same way |
 
 Command line, from the repo or the skill folder:
@@ -29,6 +29,12 @@ python skills/elite-territory/scripts/ed_territory.py live history "Lu Dis"
 
 `live listen` runs the listener without COVAS:NEXT. Leave it running on a PC or server that is always on, and the picture of the galaxy keeps building while nobody plays.
 
+## Trust: two reports before anything counts
+
+Anyone can post to EDDN, so a single report is only a claim. A system's picture counts once a second, different uploader reports the same numbers. Only confirmed pictures are used in briefs, the change report (and so the simulator's observations and automatic campaign results), history and alerts. A lone report that disagrees is kept aside and shown as "one report so far, unconfirmed" in `live status` and `live system`, and never replaces a confirmed picture on its own.
+
+Busy systems are usually confirmed within minutes. Quiet systems may wait longer for a second visitor; until then EDSM is used for them as before.
+
 ## Alerts
 
 Spoken (at most one announcement every ten minutes; alerts in between are folded into the next one):
@@ -44,7 +50,7 @@ Kept for when you ask:
 - Our faction loses 2 points or more in a target system.
 - Our faction or the target faction gets Expansion or Retreat.
 
-The first report of a system never raises an alert, because there is nothing to compare it with.
+Alerts come from confirmed changes only, and the first confirmed picture of a system never raises one, because there is nothing to compare it with.
 
 ## Coverage and limits
 
@@ -56,7 +62,7 @@ The first report of a system never raises an alert, because there is nothing to 
 
 ## Privacy and safety
 
-Listening is read only and anonymous: the advisor sends nothing to EDDN and needs no account. Text in the feed comes from other players' uploaders, so system and faction names are shortened and stripped of markup before they are stored, and alerts are passed to the assistant labelled as data, the same way teammates' data is.
+Listening is read only and anonymous: the advisor sends nothing to EDDN and needs no account. Text in the feed comes from other players' uploaders, so system and faction names are shortened and stripped of markup before they are stored, timestamps are rebuilt from the parsed time, numbers are checked, oversized or over-compressed messages are dropped, and alerts are passed to the assistant labelled as data, the same way teammates' data is.
 
 ## Turning it off
 

@@ -46,7 +46,8 @@ CONFLICTS = {"War", "CivilWar", "Election"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS systems (
   name_lc TEXT PRIMARY KEY, name TEXT, address INTEGER, x REAL, y REAL, z REAL,
-  population INTEGER, controller TEXT, power TEXT, pp_state TEXT, updated TEXT, data TEXT);
+  population INTEGER, controller TEXT, power TEXT, pp_state TEXT, updated TEXT, data TEXT,
+  uploaders TEXT, confirms INTEGER DEFAULT 0, confirmed TEXT, confirmed_at TEXT);
 CREATE INDEX IF NOT EXISTS systems_power ON systems(power);
 CREATE TABLE IF NOT EXISTS presence (
   faction_lc TEXT, system_lc TEXT, faction TEXT, influence REAL, state TEXT, updated TEXT,
@@ -83,6 +84,11 @@ def connect(data_dir: str | None = None) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(systems)")}
+    for col, kind in (("uploaders", "TEXT"), ("confirms", "INTEGER DEFAULT 0"),
+                      ("confirmed", "TEXT"), ("confirmed_at", "TEXT")):
+        if col not in cols:  # live.db from 2.4.0
+            conn.execute(f"ALTER TABLE systems ADD COLUMN {col} {kind}")
     return conn
 
 
@@ -173,7 +179,7 @@ def _frames_builtin(stop: threading.Event) -> Iterator[bytes | None]:
                     size, head = struct.unpack(">Q", bytes(buf[1:9]))[0], 9
                 else:
                     size, head = buf[1], 2
-                if size > 16 * 1024 * 1024:
+                if size > 1024 * 1024:
                     raise ConnectionError("frame too large")
                 if len(buf) < head + size:
                     break
@@ -201,11 +207,22 @@ def frames(stop: threading.Event) -> Iterator[bytes | None]:
         yield f
 
 
+MAX_MESSAGE = 1_000_000   # decompressed bytes; real arrivals are a few kilobytes
+
+
 def parse(raw: bytes, now: float | None = None) -> dict | None:
-    """A live-galaxy system arrival with faction data, or None."""
+    """A live-galaxy system arrival with faction data, or None. The timestamp
+    is rebuilt from the parsed time and numbers are coerced, so nothing but
+    validated values leaves this function in those fields."""
     try:
-        env = json.loads(zlib.decompress(raw))
+        z = zlib.decompressobj()
+        text = z.decompress(raw, MAX_MESSAGE)
+        if z.unconsumed_tail or len(text) >= MAX_MESSAGE:
+            return None  # oversized or a decompression bomb
+        env = json.loads(text)
     except (zlib.error, ValueError):
+        return None
+    if not isinstance(env, dict):
         return None
     ref = str(env.get("$schemaRef") or "")
     if not ref.endswith("/schemas/journal/1") and not ref.endswith("/schemas/journal/1#"):
@@ -218,10 +235,24 @@ def parse(raw: bytes, now: float | None = None) -> dict | None:
     version = str((env.get("header") or {}).get("gameversion") or "")
     if version.startswith(("2.", "3.")):
         return None  # Legacy galaxy
-    t = _epoch(msg.get("timestamp"))
+    ts = msg.get("timestamp")
+    t = _epoch(ts) if isinstance(ts, str) and len(ts) <= 25 else None
     now = now or time.time()
     if t is None or t < now - MAX_AGE_S or t > now + 600:
         return None
+    msg = dict(msg)
+    msg["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+    try:
+        msg["Population"] = int(msg["Population"]) if msg.get("Population") is not None else None
+        msg["SystemAddress"] = int(msg["SystemAddress"]) if msg.get("SystemAddress") is not None else None
+        pos = msg.get("StarPos")
+        msg["StarPos"] = [float(v) for v in pos][:3] if isinstance(pos, list) and len(pos) == 3 else [None] * 3
+        if not all(v is None or math.isfinite(v) for v in msg["StarPos"]):
+            return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+    uploader = (env.get("header") or {}).get("uploaderID")
+    msg["_uploader"] = str(uploader)[:64] if uploader else ""
     return msg
 
 
@@ -325,29 +356,59 @@ def store(conn: sqlite3.Connection, msg: dict, watch: Watch) -> list[tuple[str, 
         return []
     name = sysd["system"]
     key = name.lower()
-    row = conn.execute("SELECT updated, data FROM systems WHERE name_lc = ?", (key,)).fetchone()
-    if row and row[0] and row[0] >= (msg.get("timestamp") or ""):
-        return []
-    old = json.loads(row[1]) if row and row[1] else None
+    ts = msg["timestamp"]
+    uploader = msg.get("_uploader") or ""
+    row = conn.execute("SELECT updated, data, uploaders, confirms, confirmed, confirmed_at "
+                       "FROM systems WHERE name_lc = ?", (key,)).fetchone()
+    latest = json.loads(row[1]) if row and row[1] else None
+    confirmed = json.loads(row[4]) if row and row[4] else None
+    confirmed_at = row[5] if row else None
+    # Anyone can post to EDDN, so one report is only a claim. A picture counts
+    # once a second, different uploader reports the same numbers; only then
+    # does it reach briefs, change reports, history and alerts.
+    if latest is not None and _compact(latest) == _compact(sysd):
+        seen = set(json.loads(row[2] or "[]"))
+        if not uploader or uploader in seen:
+            return []  # the same uploader repeating itself proves nothing
+        seen.add(uploader)
+        confirms = int(row[3] or 1) + 1
+        updated = max(row[0] or "", ts)
+        data = sysd if ts >= (row[0] or "") else latest
+    else:
+        if row and (row[0] or "") >= ts:
+            return []  # an older report that disagrees with what we have
+        seen = {uploader} if uploader else set()
+        confirms = 1
+        updated, data = ts, sysd
+    data["timestamp"] = updated
+
+    alerts: list[tuple[str, str]] = []
+    pp = data.get("powerplay") or {}
+    if confirms >= 2 and (confirmed is None or _compact(confirmed) != _compact(data)):
+        names = {f["name"] for f in data.get("factions") or []}
+        interesting = key in watch.systems or names & set(watch.factions.values()) \
+            or pp.get("controlling_power") in set(watch.powers.values())
+        if interesting:
+            conn.execute("INSERT INTO history VALUES (?,?,?,?)",
+                         (key, updated, data.get("controlling_faction"),
+                          json.dumps(_compact(data), separators=(",", ":"))))
+            alerts = compare(confirmed, data, watch)
+        confirmed, confirmed_at = data, updated
+    elif confirms >= 2 and confirmed is not None:
+        confirmed["timestamp"], confirmed_at = updated, updated  # same picture, seen again
+
     pos = msg.get("StarPos") or [None, None, None]
-    pp = sysd.get("powerplay") or {}
     conn.execute(
-        "INSERT OR REPLACE INTO systems VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT OR REPLACE INTO systems (name_lc, name, address, x, y, z, population, controller, power, pp_state, "
+        "updated, data, uploaders, confirms, confirmed, confirmed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (key, name, msg.get("SystemAddress"), pos[0], pos[1], pos[2], msg.get("Population"),
-         sysd.get("controlling_faction"), pp.get("controlling_power"), pp.get("state"),
-         msg.get("timestamp"), json.dumps(sysd, separators=(",", ":"))))
+         data.get("controlling_faction"), pp.get("controlling_power"), pp.get("state"), updated,
+         json.dumps(data, separators=(",", ":")), json.dumps(sorted(seen)[-10:]), confirms,
+         json.dumps(confirmed, separators=(",", ":")) if confirmed else None, confirmed_at))
     conn.execute("DELETE FROM presence WHERE system_lc = ?", (key,))
     conn.executemany("INSERT OR REPLACE INTO presence VALUES (?,?,?,?,?,?)",
-                     [(f["name"].lower(), key, f["name"], f["influence"], f.get("state"), msg.get("timestamp"))
-                      for f in sysd.get("factions") or []])
-    names = {f["name"] for f in sysd.get("factions") or []}
-    interesting = key in watch.systems or names & set(watch.factions.values()) \
-        or pp.get("controlling_power") in set(watch.powers.values())
-    if interesting and (old is None or _compact(old) != _compact(sysd)):
-        conn.execute("INSERT INTO history VALUES (?,?,?,?)",
-                     (key, msg.get("timestamp"), sysd.get("controlling_faction"),
-                      json.dumps(_compact(sysd), separators=(",", ":"))))
-    alerts = compare(old, sysd, watch) if interesting else []
+                     [(f["name"].lower(), key, f["name"], f["influence"], f.get("state"), updated)
+                      for f in data.get("factions") or []])
     for level, text in alerts:
         conn.execute("INSERT INTO alerts (utc, level, system, text) VALUES (?,?,?,?)",
                      (_utc_now(), level, name, text))
@@ -443,22 +504,29 @@ def _read(data_dir: str | None) -> sqlite3.Connection | None:
     return connect(data_dir)
 
 
-def lookup(name: str, data_dir: str | None = None) -> dict | None:
-    """Latest live record for a system, in the shared system shape."""
+def lookup(name: str, data_dir: str | None = None, unconfirmed: bool = False) -> dict | None:
+    """Live record for a system in the shared system shape. By default only a
+    picture confirmed by two different uploaders; with unconfirmed=True the
+    latest report, marked with 'confirmed': False when nobody has matched it."""
     conn = _read(data_dir)
     if not conn:
         return None
     try:
-        row = conn.execute("SELECT data, updated, population FROM systems WHERE name_lc = ?",
+        row = conn.execute("SELECT confirmed, data, confirms FROM systems WHERE name_lc = ?",
                            (name.strip().lower(),)).fetchone()
     finally:
         conn.close()
     if not row:
         return None
-    sysd = json.loads(row[0])
-    sysd["source"], sysd["timestamp"] = "eddn", row[1]
-    if row[2] is not None:
-        sysd["population"] = row[2]
+    if row[0] and not unconfirmed:
+        sysd = json.loads(row[0])
+        sysd["confirmed"] = True
+    elif unconfirmed and row[1]:
+        sysd = json.loads(row[1])
+        sysd["confirmed"] = int(row[2] or 0) >= 2
+    else:
+        return None
+    sysd["source"] = "eddn" if sysd["confirmed"] else "eddn, one report, unconfirmed"
     return sysd
 
 
@@ -571,9 +639,10 @@ def format_status(data_dir: str | None = None, alerts: int = 5) -> str:
              f"(last message {age_text(st.get('last_message'))})."]
     watched = [s for s in ([camp.get("home_system")] + list(camp.get("targets") or [])) if s]
     for name in watched[:8]:
-        rec = lookup(name, data_dir)
+        rec = lookup(name, data_dir, unconfirmed=True)
         if rec:
-            lines.append(f"  {rec['system']}: {rec.get('controlling_faction')} controls, heard {age_text(rec['timestamp'])}.")
+            note = "" if rec["confirmed"] else " (one report so far, unconfirmed)"
+            lines.append(f"  {rec['system']}: {rec.get('controlling_faction')} controls, heard {age_text(rec['timestamp'])}{note}.")
         else:
             lines.append(f"  {name}: not heard yet.")
     al = recent_alerts(data_dir, limit=alerts)

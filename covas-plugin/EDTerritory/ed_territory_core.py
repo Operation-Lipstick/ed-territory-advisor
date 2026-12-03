@@ -238,7 +238,9 @@ def _newer(a: dict | None, b: dict | None) -> dict | None:
 
 def best_system(name: str, data_dir: str | None = None) -> dict | None:
     """The freshest record for a named system: the live EDDN feed when it heard
-    the system in the last 6 hours, otherwise whichever of EDDN and EDSM is newer."""
+    the system in the last 6 hours, otherwise whichever of EDDN and EDSM is newer.
+    Only live pictures confirmed by two different uploaders are used, so one
+    forged report cannot steer briefs, snapshots or the simulator."""
     live = _live()
     rec = live.lookup(name, data_dir) if live else None
     if rec:
