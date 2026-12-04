@@ -103,6 +103,12 @@ Say "open the dashboard" and a window opens with everything in one place: the ca
 python skills/elite-territory/scripts/ed_territory.py dashboard
 ```
 
+Typing `/` in comms lists every command, grouped by where it works.
+
+### Galaxy map
+
+The dashboard's Map page shows the populated galaxy in 3D, coloured by faction or power, with your campaign targets, your route, wars and elections, and amber marks where the advisor recommends you work next. It needs a browser with WebGL and nothing else to install; the first time it offers to fill the whole galaxy from a galaxy dump. What it needs, how to use it and its keys: [docs/MAP.md](docs/MAP.md).
+
 ### Live galaxy feed
 
 While COVAS:NEXT runs, the advisor listens to EDDN, the network other players' uploaders send every system arrival to, and keeps the latest influence, states and Powerplay numbers of every populated system it hears. Briefs use it when it is fresher than EDSM (labelled as unverified player reports; the change report, the simulator and campaign results never do), and you are warned when a target changes hands, our or the target faction heads into a conflict, or a system our power controls starts being undermined. Ask "any alerts", "where is Faction X present" or "which Aisling Duval systems are under pressure". Full guide: [docs/LIVE.md](docs/LIVE.md).
@@ -161,7 +167,7 @@ Influence in a system always adds up to 100%, so every point you give a rival co
 
 ### Guided (recommended)
 
-Paste this repo's address into Claude Code and say "install this". See [docs/INSTALL.md](docs/INSTALL.md) for what it does. You still install the apps, type your API key into COVAS:NEXT and pick your microphone and voice yourself.
+Paste this repo's address into Claude Code and say "install this". See [docs/INSTALL.md](docs/INSTALL.md) for what it does. To set up a friend, give them [docs/INSTALL-FOR-A-FRIEND.md](docs/INSTALL-FOR-A-FRIEND.md): they drop it into their Claude Code and say "do this", and it installs or updates and restarts COVAS:NEXT. You still install the apps, type your API key into COVAS:NEXT and pick your microphone and voice yourself.
 
 Every step is also a command you can run yourself, from the repo folder:
 
