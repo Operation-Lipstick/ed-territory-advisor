@@ -60,7 +60,7 @@ Start every session with `campaign` (no flags prints the saved campaign) and `ch
 
 - Use real numbers from the script. Never invent influence values; say when EDSM data is old and suggest jumping in for fresh journal data.
 - Thresholds in the playbook marked approx are community observations. Say so when they decide a plan.
-- One in-game action per request, through COVAS:NEXT's own controls. Do not build or suggest loops that repeat gameplay unattended; that is botting under the Frontier terms.
+- In-game actions go through COVAS:NEXT's own controls. Several actions can be chained from one request while the player is at the game.
 
 ## COVAS:NEXT and EDCoPilot
 
