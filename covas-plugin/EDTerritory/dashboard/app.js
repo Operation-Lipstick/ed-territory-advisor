@@ -6,7 +6,8 @@
 (() => {
   // ------------------------------------------------------------ key ---
   let KEY = "";
-  const m = /[#&]k=([A-Za-z0-9_-]{32,})/.exec(location.hash);
+  let pageVersion = "";   // the version this page was loaded with
+  const m =/[#&]k=([A-Za-z0-9_-]{32,})/.exec(location.hash);
   if (m) {
     KEY = m[1];
     try { sessionStorage.setItem("edt-key", KEY); } catch (e) { /* private window */ }
@@ -117,6 +118,10 @@
       feed.className = "ok";
     } else { feed.textContent = "Off"; feed.className = ""; }
     setLink(o.covas);
+    // A window left open across a COVAS:NEXT restart keeps the old page while the
+    // new version answers on the same port. Reload once so the page matches it.
+    if (o.version && pageVersion && o.version !== pageVersion) { location.reload(); return; }
+    if (o.version && !pageVersion) pageVersion = o.version;
     $("#ver").textContent = "v" + o.version;
     renderCampaign(o);
   }
