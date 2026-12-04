@@ -64,7 +64,7 @@ DEFAULT_PORT = 47715
 MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
-VERSION = "2.6.0"
+VERSION = "2.8.0"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -154,18 +154,18 @@ COVAS_COMMANDS = [
     ("whats the invite code", "The squadron invite code", "whats the invite code"),
     ("open the dashboard", "Open this dashboard", "open the dashboard"),
 ]
-CLAUDE_COMMANDS = [   # the elite-territory skill's commands (ed_territory.py), used by Claude
+CLAUDE_COMMANDS = [   # the elite-territory skill's commands (ed_territory.py), in the same order as the dashboard's
     ("brief [system]", "System brief"), ("region CENTER", "Who holds what nearby"),
-    ("campaign", "Show or set campaign fields"), ("scenario [system]", "Export a scenario from live data"),
-    ("simulate [system]", "Run strategies against a system or scenario"), ("powerplay [system]", "Simulate Powerplay weeks"),
-    ("rates", "What the squadron really does per hour"), ("pp-learning [feed|squadron]", "What the Powerplay model learns from"),
-    ("strategies", "List built-in strategies"), ("calibrate", "Refit the model from observations"),
-    ("learnings", "What the model has learned"), ("outcome SYSTEM STRATEGY RESULT", "Record a real campaign result"),
-    ("log SYSTEM FACTION ACTIVITY", "Log manual work"), ("playbook [topic]", "Tactics"),
-    ("targets [add|remove|clear|next]", "The target list"), ("changes", "What moved since the last check"),
-    ("goal [ACTIVITY COUNT]", "Personal or squadron goals"), ("squadron [action]", "Create, join and run a squadron campaign"),
+    ("changes", "What moved since the last check"),
+    ("campaign", "Show or set campaign fields"), ("targets [add|remove|clear|next]", "The target list"),
+    ("log SYSTEM FACTION ACTIVITY", "Log manual work"), ("goal [ACTIVITY COUNT]", "Personal or squadron goals"),
+    ("simulate [system]", "Run strategies against a system or scenario"), ("scenario [system]", "Export a scenario from live data"),
+    ("strategies", "List built-in strategies"), ("powerplay [system]", "Simulate Powerplay weeks"),
     ("live [action]", "The live EDDN feed"), ("map [open|seed]", "Open the map or fill it from a galaxy dump"),
-    ("dashboard", "Open this dashboard without COVAS:NEXT"),
+    ("squadron [action]", "Create, join and run a squadron campaign"), ("rates", "What the squadron really does per hour"),
+    ("outcome SYSTEM STRATEGY RESULT", "Record a real campaign result"), ("calibrate", "Refit the model from observations"),
+    ("learnings", "What the model has learned"), ("pp-learning [feed|squadron]", "What the Powerplay model learns from"),
+    ("playbook [topic]", "Tactics"), ("dashboard", "Open this dashboard without COVAS:NEXT"),
 ]
 
 

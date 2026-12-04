@@ -2,6 +2,19 @@
 
 What changed in each version and why. Newest first.
 
+## 2.8.0: galaxy map
+
+Goal of this release: see the whole territory at once, and know where to fly next without asking.
+
+- **Galaxy map** (Map tab, also `map open` in the skill). A 3D map of every system from a galaxy dump (`map seed`), filled in as you and the galaxy feed see changes. Zoom from the whole galaxy down to one system, colour by faction, power or state, plot routes and see recent history. The frame rate is capped at 60 and never set lower. Why: the advisor knew the territory but could only describe it in text.
+- **Adaptive quality.** On weaker PCs or without a graphics card the map steps down through four quality levels instead of stuttering, and steps back up when it can. An fps readout can be switched on in the map's corner.
+- **Bookmarks and Share to squadron.** Save a view of the map, and share it with your squadron through the sync server.
+- **Recommended for your goals.** A map toggle that marks the systems and sectors worth working for your campaign targets, your faction's close fights and thin leads, your goal and your power's acquisition and undermining range, with the missions to take in each. Why: the next move should be visible on the map, not worked out by hand.
+- **Tidier Powerplay menu.** Powers you turn off fold away under "Show all"; the separate Powerplay legend is gone because the toggles say the same thing.
+- **Command list.** Typing `/` in comms lists every command, grouped by where it works: the dashboard, COVAS:NEXT (phrases that run straight away), the Claude skill and EDMC. Arrow keys and Enter pick one.
+- **Safer squadron data.** Squadron Powerplay reports stamped in the future are ignored, so they cannot outrank newer reports.
+- The dashboard and EDMC plugin now show the right version number.
+
 ## 2.7.0: guided install
 
 Goal of this release: paste the repo's address into Claude Code, say "install this", and have everything set up without reading a manual.
