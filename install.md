@@ -1,6 +1,6 @@
-# Install or update ED Territory Advisor 2.8.0
+# Install ED Territory Advisor
 
-**For the player:** open Claude Code on the Windows PC you play Elite Dangerous on, drag this file into the chat (or paste it), and say "do this". Claude asks before every download, before closing or starting COVAS:NEXT, and before changing any setting. You only need to answer its questions. Typing your AI provider's API key into COVAS:NEXT is the one thing you do yourself, and only if you have never set it up.
+**For the player:** open [Claude Code](https://claude.com/claude-code) on the Windows PC you play Elite Dangerous on, drag this file into the chat (or paste it), and say "install this". It works for a first install and for updates. Claude asks before every download, before closing or starting COVAS:NEXT, and before changing any setting. You only need to answer its questions. Typing your AI provider's API key into COVAS:NEXT is the one thing you do yourself, and only if you have never set it up.
 
 ---
 
@@ -68,6 +68,7 @@ Then follow the "Character prompt" and "COVAS:NEXT settings" sections of `docs/I
 
 - **EDMC plugin**, only if they fly with EDMarketConnector: `python tools/install.py edmc-plugin`, then they restart EDMC themselves.
 - **Claude skill**, if they want to plan from Claude Code too: `python tools/install.py skill`. It works in a new Claude Code session.
+- **Update skill** (offer this to everyone): a small Claude skill that checks GitHub for a newer version and, when they say yes, updates the plugin, the Claude skill and itself, then restarts COVAS:NEXT. Ask, then run `python tools/install.py update-skill`. Later they just tell Claude "check for ED Territory updates". It needs the repo folder kept where it is (it remembers the path).
 
 ## Step 6: restart COVAS:NEXT
 
@@ -91,9 +92,10 @@ python tools/install.py verify
 
 Say, in a few lines:
 
-- 2.8.0 is installed and loaded.
+- Which version is installed, and that it loaded.
 - The dashboard opens when they start a conversation in COVAS:NEXT (or say "open the dashboard"). The new **Map** is in its left menu. The first time, the map offers to fill the whole galaxy: Spansh (about 4.7 GB download, includes Powerplay), EDSM (about 540 MB, no Powerplay) or live only (no download). It needs a browser with WebGL, which any current Chrome, Edge or Firefox has.
 - Typing `/` in the dashboard's comms box lists every command.
 - In game, try: "brief me", "next target", "station advice", "open the dashboard".
 - If they have no campaign yet, they can say "set our campaign: our faction X, target Y, our power Z", or join a squadron with "join campaign" plus the invite they were given.
 - The full map guide is `docs/MAP.md` in the repo folder.
+- If they took the update skill: to update later, tell Claude "check for ED Territory updates".

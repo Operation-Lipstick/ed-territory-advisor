@@ -15,6 +15,8 @@ is backed up first. It never reads, prints or changes AI provider API keys.
   python tools/install.py covas-settings [--edcopilot on|off]
   python tools/install.py covas running|stop|start
   python tools/install.py verify                 check COVAS:NEXT loaded the plugin
+  python tools/install.py check-update           installed version against the newest on GitHub
+  python tools/install.py update-skill           add the Claude skill that checks for updates and installs them
 
 Settings changes need COVAS:NEXT closed, because it writes its settings file
 when it exits and would undo them.
@@ -32,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COVAS_SRC = os.path.join(ROOT, "covas-plugin", "EDTerritory")
@@ -46,6 +49,8 @@ EDCOPILOT_GUID = "ec3eee66-8c4c-4ede-be36-b8612b14a5c0"
 COVAS_EXE_NAME = "COVAS NEXT.exe"
 KEEP_IN_PLUGIN = ("create_key.txt",)   # a squadron owner's own file; never overwritten
 SKIP = shutil.ignore_patterns("__pycache__", "*.pyc", "*.tmp")
+LATEST_MANIFEST = "https://raw.githubusercontent.com/Operation-Lipstick/ed-territory-advisor/main/covas-plugin/EDTerritory/manifest.json"
+UPDATE_SKILL_SRC = os.path.join(ROOT, "tools", "update-skill", "SKILL.md")
 MAX_CHARACTER = 4000                   # characters; longer text is sent with every request
 
 
@@ -92,6 +97,11 @@ def journal_dir() -> str:
 def skill_dir() -> str:
     home = _env("USERPROFILE", os.path.expanduser("~"))
     return os.path.join(home, ".claude", "skills", "elite-territory")
+
+
+def update_skill_dir() -> str:
+    home = _env("USERPROFILE", os.path.expanduser("~"))
+    return os.path.join(home, ".claude", "skills", "ed-territory-update")
 
 
 def _version(manifest: str) -> str | None:
@@ -372,6 +382,64 @@ def install_skill(dry: bool) -> str:
     return "Claude skill: " + _copy_tree(build.SKILL_OUT, skill_dir(), dry)
 
 
+def install_update_skill(dry: bool) -> str:
+    """The ed-territory-update skill, with this repo folder written into it so
+    Claude knows where to pull and install from."""
+    with open(UPDATE_SKILL_SRC, encoding="utf-8") as fh:
+        text = fh.read().replace("{{REPO}}", ROOT.replace("\\", "/"))
+    dst = os.path.join(update_skill_dir(), "SKILL.md")
+    if dry:
+        return f"Update skill: (dry run) would write {dst}"
+    os.makedirs(update_skill_dir(), exist_ok=True)
+    with open(dst, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return f"Update skill: written to {dst}. It works in a new Claude Code session; say \"check for ED Territory updates\"."
+
+
+def _vtuple(v: str | None) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return ()
+
+
+def check_update() -> dict:
+    """Installed versions against the newest manifest on GitHub. Reads one small
+    public file; sends nothing about the player."""
+    url = os.environ.get("ED_TERRITORY_UPDATE_URL") or LATEST_MANIFEST
+    latest, error = None, ""
+    if not url.startswith(("https://", "file:")):
+        error = "update address must be https"
+    else:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "ed-territory-installer"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                m = json.loads(r.read(200_000).decode("utf-8"))
+            latest = str(m.get("version") or (m.get("plugin") or {}).get("version") or "") or None
+        except (OSError, ValueError) as e:
+            error = f"could not reach GitHub ({e.__class__.__name__})"
+    installed = _version(os.path.join(covas_plugin_dir(), "manifest.json"))
+    edmc = os.path.join(edmc_plugins_dir(), "EDTerritory", "load.py")
+    edmc_v = None
+    if os.path.isfile(edmc):
+        with open(edmc, encoding="utf-8", errors="replace") as fh:
+            m = re.search(r'^VERSION = "([\d.]+)"', fh.read(), re.M)
+            edmc_v = m.group(1) if m else None
+    have = [v for v in (installed, edmc_v) if v]
+    repo = repo_version()
+    return {
+        "latest": latest,
+        "repo_version": repo,
+        "covas_plugin_version": installed,
+        "edmc_plugin_version": edmc_v,
+        "repo_folder": ROOT,
+        "repo_is_git": os.path.isdir(os.path.join(ROOT, ".git")),
+        "repo_behind": bool(latest and _vtuple(latest) > _vtuple(repo)),
+        "update_available": bool(latest and have and any(_vtuple(latest) > _vtuple(v) for v in have)),
+        "error": error,
+    }
+
+
 # ----------------------------------------------------------------- checks ---
 
 def verify() -> dict:
@@ -418,6 +486,7 @@ def status() -> dict:
         "edmc_installed": edmc_installed(),
         "edmc_plugin": os.path.isfile(os.path.join(edmc_plugins_dir(), "EDTerritory", "load.py")),
         "claude_skill_folder": os.path.isdir(skill_dir()),
+        "update_skill": os.path.isfile(os.path.join(update_skill_dir(), "SKILL.md")),
     }
     if cfg is not None:
         i, ch = _active_character(cfg) if cfg.get("characters") else (None, {})
@@ -455,6 +524,8 @@ def main(argv: list[str] | None = None) -> None:
     cv = sub.add_parser("covas")
     cv.add_argument("action", choices=["running", "stop", "start"])
     sub.add_parser("verify")
+    sub.add_parser("check-update")
+    sub.add_parser("update-skill")
     a = p.parse_args(argv)
 
     if a.cmd == "status":
@@ -483,6 +554,10 @@ def main(argv: list[str] | None = None) -> None:
                "stop": covas_stop, "start": covas_start}[a.action]())
     elif a.cmd == "verify":
         print(json.dumps(verify(), indent=2))
+    elif a.cmd == "check-update":
+        print(json.dumps(check_update(), indent=2))
+    elif a.cmd == "update-skill":
+        print(install_update_skill(a.dry_run))
 
 
 if __name__ == "__main__":

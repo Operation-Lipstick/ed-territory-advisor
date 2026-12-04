@@ -167,7 +167,7 @@ Influence in a system always adds up to 100%, so every point you give a rival co
 
 ### Guided (recommended)
 
-Paste this repo's address into Claude Code and say "install this". See [docs/INSTALL.md](docs/INSTALL.md) for what it does. To set up a friend, give them [docs/INSTALL-FOR-A-FRIEND.md](docs/INSTALL-FOR-A-FRIEND.md): they drop it into their Claude Code and say "do this", and it installs or updates and restarts COVAS:NEXT. You still install the apps, type your API key into COVAS:NEXT and pick your microphone and voice yourself.
+Paste this repo's address into Claude Code and say "install this". See [docs/INSTALL.md](docs/INSTALL.md) for what it does. Or give anyone [install.md](install.md): they drop it into their Claude Code and say "install this", and it installs or updates and restarts COVAS:NEXT. You still install the apps, type your API key into COVAS:NEXT and pick your microphone and voice yourself.
 
 Every step is also a command you can run yourself, from the repo folder:
 
