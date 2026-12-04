@@ -44,6 +44,7 @@ Ranking score = blended success chance minus a footprint penalty, so a quiet str
 | `powerplay [SYSTEM] [--goal hold\|fortify\|stronghold\|acquire\|undermine] [--commanders N] [--hours H] [--merits M] [--weeks 4] [--runs 400] [--seed N] [--json]` | Simulate Powerplay weeks for a system. See Powerplay below. |
 | `rates` | What the squadron really does per hour, measured from the work log. |
 | `pp-learning [feed\|squadron]` | Whether the Powerplay model also learns from the live feed (`feed`) or only from your own and teammates' jumps (`squadron`, the default). No argument shows the current setting. |
+| `sweep [--power P] [--reach 20] [--rivals a,b] [--commanders N] [--hours H] [--strategies 60] [--runs 120] [--stealth 0.4] [--max-systems 400] [--combat avoid\|allow] [--plus 2] [--plans 5] [--json]` | Rank every rival system on a power's border, with a mission plan for the best ones. See Frontier sweep below. |
 | `strategies` | List the built-in strategies. |
 | `calibrate` | Refit the model from collected observations. |
 | `outcome SYSTEM STRATEGY success\|fail [--days N]` | Record a real campaign result. |
@@ -124,6 +125,42 @@ Built-in strategies cover the common plans. Write your own as JSON and pass the 
 - Each conflict day is won by whichever side puts in more of the right kind of effort, with a margin. First to 4 days wins, up to 7 days. The winner takes a station, and the loser loses influence. Losing the main station can hand over control.
 - Factions under 2.5% with no stations retreat after 5 days.
 
+## Frontier sweep
+
+`sweep --power "Aisling Duval"` answers "where do we start?" for a whole border instead of one system. It reads every system in the local galaxy database (load it with `map seed`), finds each rival-held system within `--reach` ly of your power's space, and ranks them on two layers.
+
+**Powerplay.** Each rival system is played forward with the undermining goal, twice: once with the squadron and once without it. The difference is what the squadron adds, so a system that is collapsing anyway ranks low. Its value is the system plus the rival exploited systems that would lose their only support if it dropped a tier (Fortified supports about 20 ly and Stronghold about 30 ly, approx). Two quietness terms adjust the score: **cover** (how much of the week's undermining would be other players', so ours blends in) and **watched** (how much reinforcement the defenders put in). A system with no Powerplay reading is scored at a third, because its start is a guess.
+
+**BGS.** The best few hundred systems (`--max-systems`) get a strategy search: the built-in strategies plus `--strategies` generated ones, varying the opening (0 to 14 days), how effort is split (our proxy, one to three rivals), the strike that follows, negative work, budget and conflict choice. Each strategy is tried with each of the three factions most worth backing, because the pairing decides whether a conflict is an election or a war. Successive halving plays every strategy a few times, keeps the best third, plays those more, and gives the finalists `--runs` runs. The goal is to unseat the controller. The score is success minus `--stealth` times footprint per unit of budget, so with equal odds the quieter plan wins.
+
+**Missions first** (the default, `--combat avoid`). The squadron spends 80% of its time on missions and the rest on exploration data and profitable trade, with no bounty hunting. Conflicts are only fought when they are elections, which missions decide; when a war starts the squadron sits it out. Built-in strategies are switched to that too, and `combat_only` is left out. `--combat allow` searches combat plans as well.
+
+**Mission plans.** For the top picks (`--plans`), the winning plan is turned into the missions to run: for each phase, which faction gets how many missions a day (counted at `--plus` influence per mission, 2 by default), the credits of data and trade on top, any target missions to take and abandon, what to do in a conflict, and the faction never to work for. Each plan also gives the Powerplay undermining for the same system: merits a week, merits still needed this week and hours per commander, with the non-combat activities.
+
+The report lists the neighbours on the border, a combined ranking, the Powerplay picks, the BGS picks and which kinds of plan won most often across the border. The full result is saved under `sweeps/` in the data folder.
+
+A full sweep of a large power (about 4,000 rival systems, 72,000 system, strategy and backing combinations, 2.5 million simulated campaigns) takes about seven minutes on a 16-core PC.
+
+Limits: the galaxy database is seed data plus the live feed, so it is unverified and can be days old; station ownership is estimated (the controller two, any faction over 5% one); Powerplay rates are starting guesses until calibration has data. Use the sweep to scout, then confirm a pick with `powerplay SYSTEM` and `simulate SYSTEM` after a jump in.
+
+## Campaign plans
+
+`plans apply` turns a sweep into a campaign: each top pick (or the systems you name) is saved as a plan with the faction to unseat, the faction to back, the strategy, the daily mission list and the Powerplay undermining, and is added to the targets. Every plan assumes the whole squadron's time, so `--active 1` (the default) starts the best BGS plan and queues the rest in ranking order.
+
+| Command | What it does |
+|---|---|
+| `plans` | Today's work for the active plans; queued ones listed by position |
+| `plans show SYSTEM` | One plan in full, with its recent checks |
+| `plans review [SYSTEM]` | Fresh check after the tick: gap and trend, conflicts, Powerplay, odds from today, and a new search; advice is keep going, switch, fly in for data, consider dropping or won |
+| `plans switch SYSTEM` | Adopt the method the last review found better (day 1 restarts) |
+| `plans resume / pause / remove SYSTEM` | Start a queued plan, stop one, or delete it |
+| `plans export FILE`, `plans import FILE` | Share plans with teammates |
+| `plans auto [on or off]` | Review on its own after every tick, or show whether it does |
+
+The same plans are on the dashboard's Campaign tab, with Review now, a tickbox for the review after every tick, and per-plan buttons. COVAS:NEXT answers "campaign plans" and "review the campaign", reads out the verdicts, and can turn the automatic review on or off. The automatic review runs about 45 minutes after the tick, once EDSM has the new numbers, while COVAS:NEXT, EDMC or the dashboard is running; a lock file keeps it to one review per tick on the PC.
+
+The review uses the journal or EDSM, never the live feed, for the BGS (it falls back to the feed only when neither has the system, and says so). Powerplay readings come from the galaxy database and are unverified. A switch is suggested only when another method beats the current one by 10 points of success chance. Each check is kept in the plan, and the last report is saved as `plans_review.txt` next to the campaign.
+
 ## How it learns
 
 The simulator gets better from three sources, all automatic once you play with the plugin installed:
@@ -194,7 +231,7 @@ Each player learns from their own data. To pool learning across the squadron, co
 
 ## Limits
 
-- Single-system model. Region plans are one scenario per system.
+- Single-system model. Region plans are one scenario per system (`sweep` runs many of them, but systems do not affect each other).
 - Powerplay uses the published state ladder but guessed merit rates until calibration has data. It does not model other powers reacting to your squadron.
 - State effects are community estimates until edited in `model.json`.
 - Conflict types, stake choice and the day-win rule are approximations.

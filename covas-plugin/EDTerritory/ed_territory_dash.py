@@ -41,6 +41,8 @@ import ed_territory_sync as sync
 import ed_territory_live as live
 import ed_territory_map as tmap
 import ed_territory_seed as tseed
+import ed_territory_plans as tplans
+import ed_territory_update as tupdate
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(HERE, "dashboard")
@@ -64,7 +66,7 @@ DEFAULT_PORT = 47715
 MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
-VERSION = "2.8.0"
+VERSION = "2.9.0"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -123,6 +125,8 @@ DASH_COMMANDS = [   # in the order a session runs: where am I, the campaign, goa
     ("/targets", "List the campaign targets", "/targets"),
     ("/next", "The next target to fly to", "/next"),
     ("/target add|remove NAME", "Edit the target list", "/target add "),
+    ("/plans", "Campaign plans and today's missions", "/plans"),
+    ("/review [system]", "Review the campaign plans on fresh data", "/review"),
     ("/goal", "Goal status", "/goal"),
     ("/goal start COUNT ACTIVITY", "Start a personal goal (missions, trade, data, organic, bounties)", "/goal start "),
     ("/goal stop", "Stop the personal goal", "/goal stop"),
@@ -146,6 +150,8 @@ COVAS_COMMANDS = [
     ("next target", "The next target to fly to", "next target"),
     ("station advice", "Docked: whose station it is and whose missions to take", "station advice"),
     ("check my missions", "Review your missions against the campaign", "check my missions"),
+    ("campaign plans", "Today's missions for the active plans", "campaign plans"),
+    ("review the campaign", "Review the plans on fresh data", "review the campaign"),
     ("goal status", "How the goal is going", "goal status"),
     ("run the simulator", "BGS simulator for this system", "run the simulator"),
     ("powerplay outlook", "Powerplay weeks for this system", "powerplay outlook"),
@@ -158,7 +164,8 @@ CLAUDE_COMMANDS = [   # the elite-territory skill's commands (ed_territory.py), 
     ("brief [system]", "System brief"), ("region CENTER", "Who holds what nearby"),
     ("changes", "What moved since the last check"),
     ("campaign", "Show or set campaign fields"), ("targets [add|remove|clear|next]", "The target list"),
-    ("log SYSTEM FACTION ACTIVITY", "Log manual work"), ("goal [ACTIVITY COUNT]", "Personal or squadron goals"),
+    ("log SYSTEM FACTION ACTIVITY", "Log manual work"),
+    ("plans [apply|review|switch|auto on|off]", "Campaign plans from a sweep, and the daily review"), ("goal [ACTIVITY COUNT]", "Personal or squadron goals"),
     ("simulate [system]", "Run strategies against a system or scenario"), ("scenario [system]", "Export a scenario from live data"),
     ("strategies", "List built-in strategies"), ("powerplay [system]", "Simulate Powerplay weeks"),
     ("live [action]", "The live EDDN feed"), ("map [open|seed]", "Open the map or fill it from a galaxy dump"),
@@ -192,11 +199,13 @@ HELP = ("Local commands (start with / to run here even when COVAS:NEXT is connec
 
 class Dashboard:
     def __init__(self, data_dir: str | None, send_to_covas: Callable[[str], None] | None = None,
-                 context: Callable[[], dict] | None = None, port: int | None = None):
+                 context: Callable[[], dict] | None = None, port: int | None = None,
+                 on_review: Callable[[str], None] | None = None):
         self.data_dir = data_dir or sim.data_dir_default()
         os.makedirs(self.data_dir, exist_ok=True)
         self.send_to_covas = send_to_covas
         self.context = context or (lambda: {})
+        self.on_review = on_review   # COVAS:NEXT speaks review results through this
         self.port = port or self._saved_port()
         self.token = self._token()
         self.comms = Comms()
@@ -252,6 +261,9 @@ class Dashboard:
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True, name="ed-territory-dash")
         self.thread.start()
+        # Reviews the campaign plans after each tick when that is switched on.
+        tplans.start_watcher(self.data_dir, notify=self.review_note)
+        tupdate.start_checker(self.data_dir, VERSION)
         return self
 
     def stop(self) -> None:
@@ -302,6 +314,7 @@ class Dashboard:
                          "can_edit": sync.can_edit(self.data_dir)},
             "live": live.stats(self.data_dir),
             "outbox": sync.pending(self.data_dir),
+            "update": tupdate.check(self.data_dir, VERSION, network=False),
         }
 
     def work_log(self, limit: int = 200) -> list[dict]:
@@ -442,6 +455,62 @@ class Dashboard:
         camp["targets"] = clean
         core.save_campaign(camp, self.data_dir)
         return {"ok": True, "note": "Targets saved." + core._share(self.data_dir)}  # noqa: SLF001
+
+    def update_action(self, body: dict) -> dict:
+        action = _clean(body.get("action"), 20)
+        job = tupdate.check(self.data_dir, VERSION, network=False)["job"]
+        try:
+            if action == "check":
+                return tupdate.check(self.data_dir, VERSION, force=True)
+            if action == "download":
+                return {"ok": True, "job": tupdate.start_download(self.data_dir, VERSION)}
+            if action == "prompt":
+                if job.get("state") != "ready":
+                    return {"error": "Download the update first."}
+                return {"ok": True, "prompt": tupdate.claude_prompt(job["folder"], job["version"])}
+            if action == "claude":
+                return {"ok": True, "note": tupdate.open_in_claude(job.get("folder", ""), job.get("version", ""))}
+            if action == "folder":
+                return {"ok": True, "note": tupdate.open_folder(job.get("folder", ""))}
+        except (ValueError, OSError) as e:
+            return {"error": str(e)}
+        return {"error": "unknown update action"}
+
+    def review_note(self, text: str) -> None:
+        self.comms.add("advisor", text)
+        if self.on_review:
+            try:
+                self.on_review(text)
+            except Exception:
+                pass
+
+    def plans(self) -> dict:
+        return tplans.dashboard_view(self.data_dir)
+
+    def plans_action(self, body: dict) -> dict:
+        action = _clean(body.get("action"), 20)
+        system = _clean(body.get("system"), 60)
+        if action == "auto":
+            return {"ok": True, "note": tplans.set_auto(bool(body.get("enabled")), self.data_dir)}
+        if action == "review":
+            if tplans.running():
+                return {"ok": True, "note": "A review is already running."}
+
+            def run():
+                text = tplans.run_review(self.data_dir, system or None)
+                self.comms.add("advisor", tplans.short_report(text, False) if text.startswith("Campaign review") else text)
+            threading.Thread(target=run, daemon=True).start()
+            return {"ok": True, "started": True,
+                    "note": "Reviewing on fresh data. This takes up to a minute; the result shows below and in comms."}
+        try:
+            if action == "switch":
+                return {"ok": True, "note": tplans.switch(system, self.data_dir)}
+            if action in ("start", "pause", "remove"):
+                status = {"start": "active", "pause": "paused", "remove": "remove"}[action]
+                return {"ok": True, "note": tplans.set_status(system, status, self.data_dir)}
+        except PermissionError as e:
+            return {"error": str(e)}
+        return {"error": "unknown plans action"}
 
     def goal(self, body: dict) -> dict:
         action = body.get("action")
@@ -619,6 +688,12 @@ class Dashboard:
             if cmd == "campaign":
                 head = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in camp.items() if isinstance(v, str) and v)
                 return f"Campaign: {head or 'not set'}. Targets: {', '.join(camp.get('targets', [])) or 'none'}."
+            if cmd == "plans":
+                if rest and rest[0].lower() == "auto" and len(rest) > 1:
+                    return tplans.set_auto(rest[1].lower() in ("on", "yes", "true"), self.data_dir)
+                return tplans.plans_text(self.data_dir, arg or None)
+            if cmd == "review":
+                return tplans.run_review(self.data_dir, arg or None)
             if cmd == "squadron":
                 return sync.status(self.data_dir)
             if cmd == "learnings":
@@ -818,6 +893,8 @@ def _make_handler(dash: Dashboard):
                         "outcomes": sim.outcome_record(dash.data_dir)}
             if path == "/api/report":
                 return {"text": core.last_report(dash.data_dir) or ""}
+            if path == "/api/plans":
+                return dash.plans()
             if path == "/api/playbook":
                 return {"text": core.playbook(_clean(q.get("topic"), 40) or None)}
             return {"error": "unknown"}
@@ -841,6 +918,10 @@ def _make_handler(dash: Dashboard):
                 return dash.powerplay(body)
             if path == "/api/pp_learning":
                 return dash.pp_learning(body)
+            if path == "/api/plans":
+                return dash.plans_action(body)
+            if path == "/api/update":
+                return dash.update_action(body)
             if path == "/api/changes":
                 return {"text": core.changes(dash.data_dir)}
             if path == "/api/map/plot":

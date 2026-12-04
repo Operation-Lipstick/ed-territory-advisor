@@ -39,7 +39,7 @@ import ed_territory_core as core  # noqa: E402
 import ed_territory_sim as sim  # noqa: E402
 
 PLUGIN_NAME = "ED Territory"
-VERSION = "2.8.0"
+VERSION = "2.9.0"
 COVAS_FRESH_S = 180          # COVAS:NEXT writes a heartbeat every minute while the game runs
 CONFIG_KEY = "edterritory_data_dir"
 CONTEXT_EVENTS = {"Docked", "Location", "FSDJump", "CarrierJump", "SupercruiseEntry",
@@ -113,6 +113,13 @@ def plugin_start3(plugin_dir: str) -> str:
     _stop.clear()
     _worker = threading.Thread(target=_work, name="ed-territory", daemon=True)
     _worker.start()
+    try:
+        # Reviews the campaign plans after each tick when that is switched on
+        # (COVAS:NEXT runs the same watcher; a lock file keeps it to one review).
+        import ed_territory_plans as tplans
+        tplans.start_watcher(data_dir(), stop=_stop)
+    except Exception:
+        logger.exception("ED Territory plan watcher did not start")
     return PLUGIN_NAME
 
 

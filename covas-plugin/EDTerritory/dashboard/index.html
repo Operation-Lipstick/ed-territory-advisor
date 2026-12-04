@@ -28,6 +28,17 @@
   </dl>
 </header>
 
+<div class="update-bar" id="upd" role="status" hidden>
+  <span class="upd-text" id="upd-text"></span>
+  <span class="upd-ops">
+    <button class="btn small" type="button" id="upd-download">Download</button>
+    <button class="btn small" type="button" id="upd-claude" hidden>Install with Claude</button>
+    <button class="btn ghost small" type="button" id="upd-copy" hidden>Copy prompt for Claude</button>
+    <button class="btn ghost small" type="button" id="upd-folder" hidden>Open folder</button>
+    <button class="btn ghost small" type="button" id="upd-later">Later</button>
+  </span>
+</div>
+
 <div class="frame">
   <nav class="tabs" aria-label="Sections">
     <button class="tab on" data-tab="campaign">Campaign</button>
@@ -72,6 +83,21 @@
           <button class="btn" type="submit">Add</button>
           <span class="note" id="targets-note"></span>
         </form>
+      </div>
+
+      <div class="block" id="plans-block">
+        <h2>Campaign plans <small>one system each, from a frontier sweep</small></h2>
+        <div class="inline plans-ctl">
+          <button class="btn" type="button" id="plans-review">Review now</button>
+          <label class="check"><input type="checkbox" id="plans-auto"> Review after every tick</label>
+          <span class="note" id="plans-note"></span>
+        </div>
+        <p class="plans-status" id="plans-status"></p>
+        <ol class="plans" id="plans"></ol>
+        <details class="plans-report" id="plans-report-wrap" hidden>
+          <summary>Last review report</summary>
+          <pre class="text" id="plans-report"></pre>
+        </details>
       </div>
 
       <div class="block">

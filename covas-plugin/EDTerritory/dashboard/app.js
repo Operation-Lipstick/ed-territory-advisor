@@ -124,7 +124,60 @@
     if (o.version && !pageVersion) pageVersion = o.version;
     $("#ver").textContent = "v" + o.version;
     renderCampaign(o);
+    renderUpdate(o.update);
   }
+
+  // -------------------------------------------------------- update bar ---
+  let updFast = 0;
+  function renderUpdate(u) {
+    const bar = $("#upd");
+    let later = "";
+    try { later = localStorage.getItem("edt-upd-later") || ""; } catch (e) { /* ignore */ }
+    const job = (u && u.job) || {};
+    const busy = job.state === "downloading" || job.state === "unpacking";
+    const show = !!(u && u.available && (later !== u.latest || busy || job.state === "ready"));
+    bar.hidden = !show;
+    document.body.classList.toggle("has-update", show);
+    if (!show) return;
+    const t = clear($("#upd-text"));
+    bar.classList.toggle("err", job.state === "failed");
+    if (job.state === "ready") {
+      t.append("Version ", el("b", {}, job.version), " is downloaded. Install with Claude, which closes and restarts COVAS:NEXT only after you say yes.");
+    } else if (busy || job.state === "failed") {
+      t.append(job.note || "Downloading.");
+    } else {
+      t.append("Update available: ", el("b", {}, `v${u.latest}`), u.title ? `, ${u.title}` : "", `. You have v${u.installed}.`);
+    }
+    $("#upd-download").hidden = job.state === "ready";
+    $("#upd-download").disabled = busy;
+    $("#upd-download").textContent = busy ? "Downloading" : job.state === "failed" ? "Try again" : "Download";
+    $("#upd-claude").hidden = !(job.state === "ready" && u.claude_cli);
+    $("#upd-copy").hidden = job.state !== "ready";
+    $("#upd-folder").hidden = job.state !== "ready";
+    $("#upd-later").hidden = busy || job.state === "ready";
+    clearTimeout(updFast);
+    if (busy) updFast = setTimeout(loadOverview, 1500);
+  }
+
+  async function updAct(action) {
+    try {
+      const r = await api("/api/update", { action });
+      if (r.prompt) {
+        try { await navigator.clipboard.writeText(r.prompt); toast("Prompt copied. Paste it into Claude Code on this PC."); }
+        catch (e) { window.prompt("Copy this into Claude Code:", r.prompt); }
+      } else if (r.note) toast(r.note);
+    } catch (e) { toast(e.message, true); }
+    loadOverview();
+  }
+  $("#upd-download").addEventListener("click", () => updAct("download"));
+  $("#upd-claude").addEventListener("click", () => updAct("claude"));
+  $("#upd-copy").addEventListener("click", () => updAct("prompt"));
+  $("#upd-folder").addEventListener("click", () => updAct("folder"));
+  $("#upd-later").addEventListener("click", () => {
+    const u = S.overview && S.overview.update;
+    try { if (u) localStorage.setItem("edt-upd-later", u.latest); } catch (e) { /* ignore */ }
+    renderUpdate(u);
+  });
 
   function setLink(on, err) {
     const l = $("#ro-link");
@@ -218,6 +271,82 @@
     if (!v) return;
     e.currentTarget.reset();
     saveTargets([...(S.overview.targets || []), v]);
+  });
+
+  // ------------------------------------------------------------- plans ---
+  let plansPoll = 0;
+  async function loadPlans() {
+    let v;
+    try { v = await api("/api/plans"); } catch (e) { note("#plans-note", e.message, true); return; }
+    const editable = S.overview && S.overview.squadron ? S.overview.squadron.can_edit : true;
+    const auto = v.auto || {};
+    const cb = $("#plans-auto");
+    if (document.activeElement !== cb) cb.checked = !!auto.auto;
+    $("#plans-review").disabled = !!v.running || !v.plans.some((p) => p.status === "active");
+    $("#plans-review").textContent = v.running ? "Reviewing" : "Review now";
+    $("#plans-status").textContent = (auto.auto ? `Reviews about ${v.delay_min} minutes after each tick while this dashboard, COVAS:NEXT or EDMC runs. ` : "")
+      + (auto.last_run ? `Last review ${auto.last_run}${auto.last_kind ? " (" + auto.last_kind + ")" : ""}.` : "No review yet.");
+    const ol = clear($("#plans"));
+    if (!v.plans.length) {
+      ol.append(el("li", { class: "empty" }, "No plans yet. Run a frontier sweep, then save its picks with the skill's plans apply."));
+    }
+    for (const p of v.plans) {
+      const act = (action, label, cls) => el("button", { class: "btn small " + (cls || "ghost"), type: "button",
+        onclick: () => plansAct(action, p.system, action === "remove" ? `Remove the plan for ${p.system}?` : "") }, label);
+      const ops = el("span", { class: "p-ops" },
+        p.status === "active" && act("review", "Review"),
+        p.can_switch && editable && act("switch", "Switch to better plan", "btn"),
+        p.status !== "active" && p.status !== "won" && editable && act("start", "Start"),
+        p.status === "active" && editable && act("pause", "Pause"),
+        editable && act("remove", "Remove", "danger"));
+      const goal = p.unseat ? `Unseat ${p.unseat}, backing ${p.backing}` : "Powerplay only";
+      const odds = p.success_chance != null ? `, ${Math.round(p.success_chance * 100)}% when planned` : "";
+      const li = el("li", {},
+        el("div", { class: "p-head" },
+          el("span", { class: "p-name" }, p.system),
+          el("span", { class: "p-meta" }, `${p.rival_power}, ${p.pp_state}`),
+          el("span", { class: "p-state " + p.status }, p.status === "active" ? `active, day ${p.day}` : p.status === "queued" ? `queued, ${p.order}` : p.status),
+          ops),
+        el("p", { class: "p-line" }, goal + odds + "."));
+      if (p.today.length) {
+        li.append(el("p", { class: "p-line" }, "Today, for the whole squadron:"),
+          el("ul", { class: "p-today" }, p.today.map((t) => el("li", {}, t))),
+          el("p", { class: "p-line" }, `Never work for ${p.unseat}. Elections only; sit out any war.`));
+      }
+      if (p.status === "active" && p.undermine && p.undermine.needed) {
+        li.append(el("p", { class: "p-line" }, `Powerplay: undermine ${p.rival_power}, about ${fmtNum(p.undermine.needed)} merits still needed this week (${p.undermine.hours_each} h each).`));
+      }
+      if (p.last) {
+        const adv = p.last.advice || "";
+        li.append(el("p", { class: "p-verdict" }, el("b", { class: adv.split(" ")[0] }, adv),
+          `${p.last.date}. ${(p.last.summary || "").replace(/^[^.]*\.\s*/, "")}`));
+      }
+      ol.append(li);
+    }
+    $("#plans-report").textContent = v.report || "";
+    $("#plans-report-wrap").hidden = !v.report;
+    clearTimeout(plansPoll);
+    if (v.running) plansPoll = setTimeout(loadPlans, 3000);
+  }
+
+  async function plansAct(action, system, ask) {
+    if (ask && !confirm(ask)) return;
+    try {
+      const r = await api("/api/plans", { action, system });
+      note("#plans-note", r.note);
+      if (action !== "review") loadOverview();
+    } catch (e) { note("#plans-note", e.message, true); }
+    loadPlans();
+  }
+
+  loaders.campaign = loadPlans;
+  $("#plans-review").addEventListener("click", () => plansAct("review", ""));
+  $("#plans-auto").addEventListener("change", async (e) => {
+    try {
+      const r = await api("/api/plans", { action: "auto", enabled: e.currentTarget.checked });
+      note("#plans-note", r.note);
+    } catch (err) { note("#plans-note", err.message, true); }
+    loadPlans();
   });
 
   $("#goal-form").addEventListener("submit", async (e) => {
@@ -1039,6 +1168,7 @@
     pollComms();
     setInterval(loadOverview, 6000);
     setInterval(pollComms, 1500);
+    setInterval(() => { if ($("#v-campaign").classList.contains("on")) loadPlans(); }, 30000);
     let tab = "campaign";
     try { tab = localStorage.getItem("edt-tab") || "campaign"; } catch (e) { /* ignore */ }
     show($("#v-" + tab) ? tab : "campaign");

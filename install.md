@@ -98,4 +98,4 @@ Say, in a few lines:
 - In game, try: "brief me", "next target", "station advice", "open the dashboard".
 - If they have no campaign yet, they can say "set our campaign: our faction X, target Y, our power Z", or join a squadron with "join campaign" plus the invite they were given.
 - The full map guide is `docs/MAP.md` in the repo folder.
-- If they took the update skill: to update later, tell Claude "check for ED Territory updates".
+- When a new version is out, the dashboard shows an update bar: Download, then Install with Claude (or Copy prompt for Claude) does the rest. If they took the update skill, they can also tell Claude "check for ED Territory updates".

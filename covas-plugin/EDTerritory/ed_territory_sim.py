@@ -723,7 +723,8 @@ def _run_once(scn: dict, strategy: dict, model: dict, days: int, budget: float,
         ph = _phase(strategy, day)
         rivals = sorted((f for f in w.inf if f not in (target, ours)), key=lambda f: -w.inf[f])
         role_map = {"ours": ours, "rival1": rivals[0] if rivals else None,
-                    "rival2": rivals[1] if len(rivals) > 1 else None}
+                    "rival2": rivals[1] if len(rivals) > 1 else None,
+                    "rival3": rivals[2] if len(rivals) > 2 else None}
         frozen = {f for c in w.conflicts for f in c["pair"]}
         our_conf = next((c for c in w.conflicts if ours in c["pair"]), None)
         effort = {f: 0.0 for f in w.inf}

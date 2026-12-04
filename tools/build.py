@@ -31,7 +31,7 @@ EDMC_SRC = os.path.join(ROOT, "edmc-plugin", "EDTerritory")
 EDMC_OUT = os.path.join(DIST, "EDMC", "EDTerritory")
 # Shared modules the EDMC plugin needs next to its load.py.
 EDMC_SHARED = ("ed_territory_core.py", "ed_territory_sim.py", "ed_territory_sync.py",
-               "ed_territory_live.py", "ed_territory_dash.py", "ed_territory_map.py", "ed_territory_seed.py", "playbook.md", "dashboard")
+               "ed_territory_live.py", "ed_territory_dash.py", "ed_territory_plans.py", "ed_territory_sweep.py", "ed_territory_update.py", "ed_territory_map.py", "ed_territory_seed.py", "playbook.md", "dashboard")
 
 
 def build_edmc() -> None:

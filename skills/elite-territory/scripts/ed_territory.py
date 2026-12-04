@@ -183,6 +183,38 @@ def main() -> None:
     pw.add_argument("--seed", type=int, default=None)
     pw.add_argument("--json", action="store_true")
 
+    sw = sub.add_parser("sweep", help="rank every rival system on a power's border with thousands of simulated plans")
+    sw.add_argument("--power", default="", help="our power (default: the campaign's power)")
+    sw.add_argument("--reach", type=float, default=20.0, help="ly from our systems that counts as the border")
+    sw.add_argument("--rivals", default="", help="comma list of rival powers to keep (default: all)")
+    sw.add_argument("--commanders", type=int, default=3)
+    sw.add_argument("--hours", type=float, default=1.5)
+    sw.add_argument("--rate", type=float, default=4.0, help="BGS work units per commander hour")
+    sw.add_argument("--merits", type=float, default=None, help="merits per commander hour (default 1500)")
+    sw.add_argument("--strategies", type=int, default=60, help="generated strategies per system, on top of the built-ins")
+    sw.add_argument("--runs", type=int, default=120, help="runs for the strategies that survive to the last round")
+    sw.add_argument("--days", type=int, default=30)
+    sw.add_argument("--weeks", type=int, default=4)
+    sw.add_argument("--stealth", type=float, default=0.4, help="footprint penalty; higher favours quieter plans")
+    sw.add_argument("--max-systems", type=int, default=400, help="systems that get the BGS search")
+    sw.add_argument("--workers", type=int, default=None)
+    sw.add_argument("--seed", type=int, default=1)
+    sw.add_argument("--top", type=int, default=15)
+    sw.add_argument("--combat", choices=["avoid", "allow"], default="avoid",
+                    help="avoid (default): missions first, elections only, no bounty hunting")
+    sw.add_argument("--plus", type=float, default=2.0, help="average + of influence per mission, for mission counts")
+    sw.add_argument("--plans", type=int, default=5, help="mission plans to print")
+    sw.add_argument("--json", action="store_true")
+
+    pn = sub.add_parser("plans", help="per-system campaign plans from a sweep, and the daily review")
+    pn.add_argument("action", nargs="?", default="list",
+                    choices=["list", "show", "apply", "review", "switch", "pause", "resume", "remove", "export", "import", "auto"])
+    pn.add_argument("args", nargs="*", help="apply: systems (default the top picks). show/review/switch/pause/resume/remove: a system. export/import: a file")
+    pn.add_argument("--from", dest="src", default="", help="sweep file for apply (default: the latest)")
+    pn.add_argument("--top", type=int, default=8, help="apply: how many top picks when no systems are named")
+    pn.add_argument("--runs", type=int, default=150, help="review: simulated runs per strategy")
+    pn.add_argument("--active", type=int, default=1, help="apply: plans that start now; the rest wait in the queue")
+
     sub.add_parser("rates", help="what the squadron really does per hour, from the work log")
     pl = sub.add_parser("pp-learning", help="should the Powerplay model also learn from the live feed")
     pl.add_argument("source", nargs="?", choices=["feed", "squadron"],
@@ -350,6 +382,51 @@ def main() -> None:
             sys.exit(str(e))
         res = sim.simulate_powerplay(scn, a.weeks, a.runs, a.seed, data_dir)
         print(json.dumps(res, indent=2) if a.json else sim.format_powerplay(res))
+    elif a.cmd == "sweep":
+        import ed_territory_sweep as tsweep
+        power = a.power or core.load_campaign(data_dir).get("our_power")
+        if not power:
+            sys.exit("Say which power: --power \"Aisling Duval\", or set it with campaign --our-power.")
+        try:
+            res = tsweep.sweep(power, a.reach, [r.strip() for r in a.rivals.split(",") if r.strip()] or None,
+                               a.commanders, a.hours, a.rate, a.merits, a.strategies, a.runs, a.days, a.weeks,
+                               400, a.stealth, a.max_systems, a.seed, a.workers, data_dir,
+                               progress=lambda m: print(m, file=sys.stderr), combat=a.combat, avg_plus=a.plus)
+        except ValueError as e:
+            sys.exit(str(e))
+        path = tsweep.save(res, data_dir)
+        print(json.dumps(res, indent=1) if a.json else tsweep.format_sweep(res, a.top, a.plans) + f"\nSaved: {path}")
+    elif a.cmd == "plans":
+        import ed_territory_plans as tplans
+        arg = " ".join(a.args).strip()
+        try:
+            if a.action == "apply":
+                camp = core.load_campaign(data_dir)
+                src = a.src or tplans.latest_sweep(data_dir, camp.get("our_power"))
+                if not src:
+                    sys.exit("No sweep saved yet. Run `sweep --power POWER` first.")
+                print(tplans.apply(tplans.load_sweep(src), list(a.args) or None, a.top, data_dir, src, a.active))
+            elif a.action == "review":
+                print(tplans.run_review(data_dir, arg or None, runs=a.runs))
+            elif a.action == "auto":
+                if arg.lower() in ("on", "off"):
+                    print(tplans.set_auto(arg.lower() == "on", data_dir))
+                else:
+                    s = tplans.auto_settings(data_dir)
+                    print(f"Automatic review after each tick is {'on' if s['auto'] else 'off'}. "
+                          f"Last review: {s.get('last_run') or 'never'}" + (f" ({s['last_kind']})." if s.get('last_kind') else "."))
+            elif a.action == "switch":
+                print(tplans.switch(arg, data_dir))
+            elif a.action in ("pause", "resume", "remove"):
+                print(tplans.set_status(arg, {"pause": "paused", "resume": "active"}.get(a.action, a.action), data_dir))
+            elif a.action == "export":
+                print(tplans.export(arg or "campaign_plans.json", data_dir))
+            elif a.action == "import":
+                print(tplans.import_file(arg, data_dir))
+            else:
+                print(tplans.plans_text(data_dir, arg or None))
+        except (PermissionError, ValueError, OSError) as e:
+            sys.exit(str(e))
     elif a.cmd == "pp-learning":
         if a.source:
             print(sim.set_feed_learning(a.source == "feed", data_dir))

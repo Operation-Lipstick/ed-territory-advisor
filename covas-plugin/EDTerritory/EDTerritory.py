@@ -40,9 +40,11 @@ import ed_territory_sim as sim  # noqa: E402
 import ed_territory_sync as sync  # noqa: E402
 import ed_territory_live as live  # noqa: E402
 import ed_territory_dash as dash  # noqa: E402
+import ed_territory_plans as tplans  # noqa: E402
 
 GOAL_EVENT = "territory_goal_done"
 LIVE_EVENT = "territory_live_alert"
+REVIEW_EVENT = "territory_plans_review"
 LIVE_SPEAK_GAP_S = 600   # at most one spoken live alert every ten minutes
 
 
@@ -81,10 +83,14 @@ class IntelArgs(Lean):
 
 
 class CampaignArgs(Lean):
-    action: Literal["show", "set", "log", "missions", "squadron", "create", "join", "leave", "invite",
+    action: Literal["show", "set", "log", "missions", "plans", "review", "switch_plan", "auto_review",
+                    "squadron", "create", "join", "leave", "invite",
                     "new_code", "remove", "promote", "demote"] = Field(
         default="show",
         description="show: campaign and recent work. set: save fields. log: record work not auto-logged. missions: sort active missions by who they help. "
+                    "plans: the per-system campaign plans and today's missions. review: check the plans on fresh data (runs in the background, the result is announced). "
+                    "switch_plan: adopt the better method the last review found, for system_name; only after the commander agrees. "
+                    "auto_review: turn the review after every tick on or off with enabled. "
                     "Squadron (shared campaign): squadron status, create, join, leave, invite code, new_code, remove/promote/demote a member.")
     code: str = Field(default="", description="join: invite like ABCD-EFGH@server. create: campaign name.")
     member: str = Field(default="", description="remove/promote/demote: commander name.")
@@ -95,7 +101,8 @@ class CampaignArgs(Lean):
     goal: str = ""
     home_system: str = ""
     strategy: str = Field(default="", description="set: strategy now in use, e.g. dilution. Real results train the simulator.")
-    system_name: str = Field(default="", description="log: where.")
+    system_name: str = Field(default="", description="log: where. plans, review, switch_plan: one system (optional for plans and review).")
+    enabled: bool = Field(default=True, description="auto_review: on or off.")
     faction_name: str = Field(default="", description="log: which faction it helped.")
     activity: str = Field(default="", description="log: what was done.")
 
@@ -141,6 +148,8 @@ CACHE_PHRASES: dict[str, tuple[str, dict]] = {
     "list targets": ("territory_targets", {"action": "list"}),
     "any alerts": ("territory_intel", {"action": "live"}),
     "live status": ("territory_intel", {"action": "live"}),
+    "campaign plans": ("territory_campaign", {"action": "plans"}),
+    "review the campaign": ("territory_campaign", {"action": "review"}),
     "goal status": ("territory_goal", {"action": "status"}),
     "how many left": ("territory_goal", {"action": "status"}),
     "open the dashboard": ("territory_intel", {"action": "dashboard"}),
@@ -242,6 +251,7 @@ class EDTerritory(PluginBase):
         helper.register_sideeffect(self.on_event)
         helper.register_event(GOAL_EVENT, lambda e: True, self.goal_prompt)
         helper.register_event(LIVE_EVENT, lambda e: True, self.live_prompt)
+        helper.register_event(REVIEW_EVENT, lambda e: True, self.review_prompt)
         helper.register_status_generator(self.status)
         self._background_sync()
         self._start_live()
@@ -267,7 +277,7 @@ class EDTerritory(PluginBase):
             return
         try:
             self.dashboard = dash.Dashboard(self.data_dir, send_to_covas=self._send_to_covas,
-                                            context=self._dash_context).start()
+                                            context=self._dash_context, on_review=self._review_done).start()
             log("info", f"EDTerritory: dashboard at http://127.0.0.1:{self.dashboard.port}/")
         except Exception as e:
             log("debug", f"EDTerritory: dashboard not started ({e})")
@@ -311,6 +321,17 @@ class EDTerritory(PluginBase):
         batch, self.live_queue = self.live_queue, []
         self.live_spoken = time.time()
         self.helper.dispatch_event(PluginEvent(plugin_event_name=LIVE_EVENT, plugin_event_content={"alerts": batch}))
+
+    def _review_done(self, text: str) -> None:
+        if self.helper:
+            self.helper.dispatch_event(PluginEvent(plugin_event_name=REVIEW_EVENT,
+                                                   plugin_event_content={"text": text[:1500]}))
+
+    def review_prompt(self, event) -> str:
+        text = sync.clean_text((event.plugin_event_content or {}).get("text"), 1500)
+        return ("The campaign plans were just reviewed on fresh data: " + text
+                + " Tell the commander the verdict for each plan in a few short sentences. If a plan says switch, "
+                  "ask whether to adopt the new method; do not switch without a yes.")
 
     def live_prompt(self, event) -> str:
         alerts = (event.plugin_event_content or {}).get("alerts") or []
@@ -478,6 +499,28 @@ class EDTerritory(PluginBase):
             except PermissionError as e:
                 return str(e)
             return "Saved: " + ", ".join(f"{k} {camp[k]}" for k in fields if camp.get(k)) + "." + camp.get("_sync", "")
+        if args.action == "plans":
+            return tplans.plans_text(self.data_dir, args.system_name.strip() or None)
+        if args.action == "review":
+            if tplans.running():
+                return "A review is already running; the result will be announced."
+
+            def run():
+                text = tplans.run_review(self.data_dir, args.system_name.strip() or None)
+                note = tplans.short_report(text, False) if text.startswith("Campaign review") else text
+                self._comms("advisor", note)
+                self._review_done(note)
+            threading.Thread(target=run, daemon=True).start()
+            return "Review started on fresh data. It takes up to a minute; the result will be announced."
+        if args.action == "switch_plan":
+            if not args.system_name.strip():
+                return "Say which system."
+            try:
+                return tplans.switch(args.system_name.strip(), self.data_dir)
+            except PermissionError as e:
+                return str(e)
+        if args.action == "auto_review":
+            return tplans.set_auto(args.enabled, self.data_dir)
         if args.action == "squadron":
             return sync.status(self.data_dir)
         if args.action == "create":

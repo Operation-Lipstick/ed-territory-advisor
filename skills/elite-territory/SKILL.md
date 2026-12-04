@@ -22,6 +22,8 @@ python <skill dir>/scripts/ed_territory.py log SYSTEM FACTION "6 missions"
 python <skill dir>/scripts/ed_territory.py playbook [TOPIC]
 python <skill dir>/scripts/ed_territory.py scenario [SYSTEM] [-o FILE] [--goal flip|unseat] [--commanders N] [--hours H]
 python <skill dir>/scripts/ed_territory.py simulate [FILE or SYSTEM] [--strategies a,b,custom.json] [--days 30] [--runs 400]
+python <skill dir>/scripts/ed_territory.py sweep [--power P] [--reach 20] [--rivals a,b] [--strategies 60] [--runs 120] [--stealth 0.4] [--max-systems 400] [--combat avoid|allow] [--plans 5]
+python <skill dir>/scripts/ed_territory.py plans [list|show|apply|review|switch|pause|resume|remove|export|import|auto on|off] [SYSTEM or FILE]
 python <skill dir>/scripts/ed_territory.py strategies | calibrate | learnings
 python <skill dir>/scripts/ed_territory.py outcome SYSTEM STRATEGY success|fail [--days N]
 python <skill dir>/scripts/ed_territory.py campaign --strategy NAME
@@ -42,6 +44,10 @@ If `squadron status` shows a squadron campaign, settings and targets are shared 
 ## Simulator
 
 Before recommending a plan for a system, run `simulate` on it and base the recommendation on the ranking. To compare custom ideas, write a strategy JSON (format in the repo's docs/SIMULATOR.md) and pass it with `--strategies`. For what-ifs (more commanders, forced election, a lost station), export a scenario, edit the JSON and simulate the file. Results compare strategies; day counts are rough until `learnings` shows calibration on real observations. When the squadron picks a strategy, save it with `campaign --strategy` so the real result trains the model.
+
+For "where should we start" or "which rival systems are weakest" across a whole border, run `sweep --power POWER`. It forecasts undermining for every rival system within reach (chance with the squadron and without it, and how many exploited systems lose support if an anchor drops), runs a strategy search on the best few hundred for the BGS, and ranks them together. By default it plans with missions instead of combat and prints a mission plan for the top picks (`--plans N`); use `--combat allow` only when the user wants combat plans too. Its data is the local galaxy database, which is unverified, and station ownership is estimated: present the picks as scouting, then confirm the chosen system with `powerplay SYSTEM` and `simulate SYSTEM` after a jump in.
+
+When the user wants to act on a sweep, `plans apply` saves the picks as campaign plans (one active, the rest queued). `plans` gives today's missions. Offer to check in after each daily tick. If the user agrees, the simplest way is `plans auto on`: the plugin then reviews about 45 minutes after every tick while COVAS:NEXT, EDMC or the dashboard runs (the dashboard's Campaign tab has the same switch). Read the latest result with `plans` or `plans show SYSTEM`, summarise each plan's advice in a few lines, and ask before `plans switch` or `plans resume`.
 
 For Powerplay questions (can we fortify, hold, acquire or undermine a system, and how long will it take), run `powerplay SYSTEM` with `--goal` when the user names one. Say when the start comes from the live feed, because that is unverified. `pp-learning` shows whether the Powerplay model also learns from the live feed; only change it (`pp-learning feed` or `pp-learning squadron`) when the user asks, and when turning the feed on, tell them it trains faster but anyone can send fake reports to the feed. `rates` shows the squadron's measured work and merits per hour; use it when the user asks how fast they are going or when a what-if needs a realistic rate.
 
