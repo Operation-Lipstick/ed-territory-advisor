@@ -403,6 +403,6 @@ Each one ends with its tests passing and can be released alone.
 - **EDCoPilot route plotting:** direct plotting only if EDCoPilot has a supported interface for it.
 - **Colonised systems with no factions yet:** show them as neutral gray points.
 
-## Deferred: rest of the / command list
+## The / command list
 
-The dashboard's `/` list ships with the Dashboard commands only, because those are the ones tested. Still to do later: check and switch on the COVAS:NEXT, Claude skill and EDMC groups (already written in `_all_command_groups` in `ed_territory_dash.py`), then tidy the order and wording of the whole list.
+Typing `/` in comms lists every command, grouped by plugin: Dashboard (run here), COVAS:NEXT (only phrases from the plugin's cached phrase table, so each runs its action directly), Claude skill (matches the skill's subcommands) and EDMC. Tests check that each group matches its source.

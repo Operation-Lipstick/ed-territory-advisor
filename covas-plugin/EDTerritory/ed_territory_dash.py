@@ -115,38 +115,44 @@ class Comms:
 # dashboard shows this list when you type / in its command box. "insert" is what a
 # click puts in the box: dashboard commands run here, COVAS:NEXT lines go to the
 # assistant as plain text, and the other groups are for reading (they run elsewhere).
-DASH_COMMANDS = [
+DASH_COMMANDS = [   # in the order a session runs: where am I, the campaign, goals, the galaxy, the squadron
     ("/brief [system]", "System brief: factions, conflicts and the quiet moves", "/brief "),
-    ("/sim [system]", "Run the BGS simulator for a system", "/sim "),
-    ("/pp [system] [goal]", "Powerplay weeks (goal: hold, fortify, stronghold, acquire, undermine)", "/pp "),
-    ("/changes", "What moved since the last check", "/changes"),
-    ("/live", "Galaxy feed status and alerts", "/live"),
-    ("/live faction NAME", "Where a faction is present", "/live faction "),
-    ("/live power NAME", "A power's systems by pressure", "/live power "),
     ("/region [system] [radius]", "Who holds what nearby", "/region "),
+    ("/changes", "What moved since the last check", "/changes"),
+    ("/campaign", "Campaign summary", "/campaign"),
     ("/targets", "List the campaign targets", "/targets"),
-    ("/target add|remove NAME", "Edit the target list", "/target add "),
     ("/next", "The next target to fly to", "/next"),
+    ("/target add|remove NAME", "Edit the target list", "/target add "),
     ("/goal", "Goal status", "/goal"),
     ("/goal start COUNT ACTIVITY", "Start a personal goal (missions, trade, data, organic, bounties)", "/goal start "),
     ("/goal stop", "Stop the personal goal", "/goal stop"),
-    ("/campaign", "Campaign summary", "/campaign"),
+    ("/sim [system]", "Run the BGS simulator for a system", "/sim "),
+    ("/pp [system] [goal]", "Powerplay weeks (goal: hold, fortify, stronghold, acquire, undermine)", "/pp "),
+    ("/live", "Galaxy feed status and alerts", "/live"),
+    ("/live faction NAME", "Where a faction is present", "/live faction "),
+    ("/live power NAME", "A power's systems by pressure", "/live power "),
     ("/squadron", "Squadron status", "/squadron"),
     ("/learnings", "What the simulator has learned", "/learnings"),
     ("/playbook [topic]", "Tactics", "/playbook "),
     ("/help", "This list as text", "/help"),
 ]
-COVAS_COMMANDS = [   # the plugin's COVAS:NEXT actions, with a line that reaches each
-    ("territory_intel", "Briefs, region holdings, changes, the live feed and the playbook. Say: \"Brief me on this system.\"",
-     "Brief me on this system."),
-    ("territory_campaign", "Show or set the campaign, log manual work, review missions. Say: \"How is the campaign going?\"",
-     "How is the campaign going?"),
-    ("territory_targets", "The target list and the next one to fly to. Say: \"What is our next target?\"",
-     "What is our next target?"),
-    ("territory_station", "Docked: whose station it is and whose missions to take. Say: \"Should I work for this station?\"",
-     "Should I work for this station?"),
-    ("territory_goal", "Count missions, trade, data, organic or bounties. Say: \"Start a goal of 20 missions.\"",
-     "Start a goal of 20 missions."),
+# COVAS:NEXT lines: only phrases from the plugin's CACHE_PHRASES (EDTerritory.py), which run the
+# action straight away without the model choosing a tool. One per action, in the same order as above.
+COVAS_COMMANDS = [
+    ("brief me", "System brief for where you are", "brief me"),
+    ("what changed", "What moved since the last check", "what changed"),
+    ("campaign status", "Campaign summary", "campaign status"),
+    ("list targets", "The target list", "list targets"),
+    ("next target", "The next target to fly to", "next target"),
+    ("station advice", "Docked: whose station it is and whose missions to take", "station advice"),
+    ("check my missions", "Review your missions against the campaign", "check my missions"),
+    ("goal status", "How the goal is going", "goal status"),
+    ("run the simulator", "BGS simulator for this system", "run the simulator"),
+    ("powerplay outlook", "Powerplay weeks for this system", "powerplay outlook"),
+    ("any alerts", "Galaxy feed status and alerts", "any alerts"),
+    ("squadron status", "Squadron status", "squadron status"),
+    ("whats the invite code", "The squadron invite code", "whats the invite code"),
+    ("open the dashboard", "Open this dashboard", "open the dashboard"),
 ]
 CLAUDE_COMMANDS = [   # the elite-territory skill's commands (ed_territory.py), used by Claude
     ("brief [system]", "System brief"), ("region CENTER", "Who holds what nearby"),
@@ -164,23 +170,17 @@ CLAUDE_COMMANDS = [   # the elite-territory skill's commands (ed_territory.py), 
 
 
 def command_groups(covas: bool) -> list[dict]:
-    # Only the dashboard commands are tested end to end so far. The COVAS:NEXT, Claude and EDMC
-    # groups below are kept for later and switched on once each is checked (see HANDOFF).
-    return _all_command_groups(covas)[:1]
-
-
-def _all_command_groups(covas: bool) -> list[dict]:
     return [
         {"id": "dashboard", "title": "Dashboard", "note": "Runs here, in every plugin's dashboard.", "runnable": True,
          "items": [{"usage": u, "desc": d, "insert": i} for u, d, i in DASH_COMMANDS]},
         {"id": "covas", "title": "COVAS:NEXT",
-         "note": ("Say it, or type it here without the /." if covas else "Start COVAS:NEXT to use these. Say them, or type them here without the /."),
+         "note": ("Say it, or type it here without the /. Other wording works too." if covas else "Start COVAS:NEXT to use these. Say them, or type them here without the /."),
          "runnable": covas, "items": [{"usage": u, "desc": d, "insert": i} for u, d, i in COVAS_COMMANDS]},
         {"id": "claude", "title": "Claude skill", "note": "Ask Claude (with the elite-territory skill) in plain words; it runs these.",
          "runnable": False, "items": [{"usage": u, "desc": d, "insert": ""} for u, d in CLAUDE_COMMANDS]},
         {"id": "edmc", "title": "EDMC", "note": "No typed commands: it logs your work from the journal.", "runnable": False,
          "items": [{"usage": "Dashboard button", "desc": "In the EDMC window, opens this dashboard", "insert": ""},
-                   {"usage": "Settings, ED Territory", "desc": "Choose the data folder it shares with COVAS:NEXT", "insert": ""}]},
+                   {"usage": "File, Settings, EDTerritory tab", "desc": "Choose the data folder it shares with COVAS:NEXT", "insert": ""}]},
     ]
 
 

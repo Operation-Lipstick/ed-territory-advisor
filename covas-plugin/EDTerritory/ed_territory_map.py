@@ -184,6 +184,9 @@ def ingest_squadron(conn, data_dir: str | None = None) -> int:
         name, ts = core_clean(r.get("system"), 64), r.get("pp_time")
         if not name or not isinstance(ts, str) or not TS.match(ts[:20]):
             continue
+        t = live._epoch(ts[:20])
+        if t is None or t > time.time() + 600:
+            continue   # a future time would outrank every newer report, so it is refused
         if not conn.execute("SELECT 1 FROM systems WHERE name_lc = ? AND x IS NOT NULL", (name.lower(),)).fetchone():
             continue
         pp = {"controlling_power": canonical_power(r.get("power")), "state": core_clean(r.get("state"), 20) or None}
