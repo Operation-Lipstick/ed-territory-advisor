@@ -1,0 +1,2405 @@
+// Territory map: the page on its own (map.html) and the dashboard's Map section.
+// Talks only to the local advisor server. Every name from the game, the feed,
+// a dump or teammates is shown with textContent, never as HTML.
+//
+// Elite coordinates (x, y, z) become world (x, y, -z), so the galactic centre (+z) is up on screen.
+import * as THREE from './vendor/three.module.js';
+import { OrbitControls } from './vendor/OrbitControls.js';
+
+const SAFE = /^[A-Za-z0-9 '\-.+()]{1,64}$/;
+const GALAXY_AT = 2600;            // camera distance shown as GALAXY in the corner readout
+const SYSTEM_DIST = 120;           // ly framing distance for one system
+const FLY_MS = 800;
+const MIN_DIST = 20;               // ly: the camera never gets closer than this
+const FAR_PX = 2.5;                // a chunk swaps to its coarse mesh once a fine 4 ly cell would be smaller than this on screen
+// Quality levels, cheapest change first. The frame cap stays at 60; on a device that cannot
+// hold it (a weak GPU, or none, where the browser renders on the CPU) Auto steps down a
+// level at a time until frames keep up, and back up when there is room again.
+//   dpr: pixel ratio cap when still, dprMove: while the camera moves (sharpens once it stops)
+//   farPx: coarse mesh threshold (Infinity: coarse everywhere), names: most ordinary labels,
+//   fx: animated effects (wisps, pulses), still: draw regions only once the camera rests
+const QUALITY = [
+  { name: 'Full', dpr: 2, dprMove: 2, farPx: FAR_PX, names: 45, fx: 1, still: false },
+  { name: 'Balanced', dpr: 1.25, dprMove: 1, farPx: 6, names: 32, fx: 1, still: false },
+  { name: 'Light', dpr: 1, dprMove: 0.75, farPx: Infinity, names: 20, fx: 0, still: false },
+  { name: 'Lite', dpr: 0.85, dprMove: 0.6, farPx: Infinity, names: 12, fx: 0, still: true },
+];
+const SOFTWARE_GL = /swiftshader|basic render|llvmpipe|softpipe|software|warp/i;
+const NO_POWER_RGB = [0.78, 0.74, 0.68];
+const UNKNOWN_RGB = [0.30, 0.30, 0.30];
+const NO_OWNER_RGB = [0.42, 0.42, 0.42];
+const FAR_PICK = 600;              // ly: beyond this a click over a shell picks the shell, not a star
+const SHELL = 15;                  // ly radius of a system's territory, for "inside its shells"
+const LEVEL = { galaxy: 0, power: 1, faction: 1, sector: 1, system: 2 };   // Back steps out one level at a time
+const PP_CODES = [...Array(12).keys(), -1, -2];   // every power, then no power and not known yet
+// Powerplay state ring colors for the overlay, by kind.
+function ppKind(state) {
+  const s = String(state || '').toLowerCase();
+  if (s.includes('stronghold')) return 3;
+  if (s.includes('fortified')) return 2;
+  if (s.includes('exploited')) return 1;
+  if (s.includes('contested')) return 4;
+  return 0;
+}
+
+const TEMPLATE = `
+<canvas class="m-canvas" aria-label="Territory map"></canvas>
+<div class="m-labels" aria-hidden="true"></div>
+<div class="m-tip" hidden></div>
+<div class="m-level">SECTOR</div>
+<aside class="m-menu" aria-label="Map controls">
+  <input class="m-search" type="search" placeholder="Find a system or faction, or paste a map link" autocomplete="off" spellcheck="false" maxlength="2000">
+  <div class="m-row"><span class="m-lbl">View</span><span class="m-seg"><button type="button" data-view="3d" class="on">3D</button><button type="button" data-view="flat">Flat</button></span></div>
+  <div class="m-row"><span class="m-lbl">Color</span><span class="m-seg"><button type="button" data-color="power">Power</button><button type="button" data-color="faction">Faction</button></span></div>
+  <div class="m-row"><span class="m-lbl">Opacity</span><span class="m-seg"><button type="button" data-op="inf" class="on">Influence</button><button type="button" data-op="lead">Lead</button></span></div>
+  <div class="m-row"><span class="m-lbl">Height</span><select class="m-height" aria-label="Height filter">
+    <option value="0">All heights</option><option value="25">25 ly up and down</option><option value="50">50 ly up and down</option>
+    <option value="100">100 ly up and down</option><option value="250">250 ly up and down</option></select></div>
+  <div class="m-row"><span class="m-lbl">Quality</span><select class="m-quality" aria-label="Map quality">
+    <option value="auto">Auto</option><option value="0">Full</option><option value="1">Balanced</option>
+    <option value="2">Light</option><option value="3">Lite</option></select><span class="m-qnow"></span></div>
+  <div class="m-row m-route" hidden><span class="m-lbl">Route</span><span class="m-route-text"></span><button type="button" class="m-link m-route-show">Show</button></div>
+  <div class="m-row m-hist"><span class="m-lbl">History</span><input type="range" class="m-hist-range" min="-90" max="0" step="0.25" value="0" aria-label="Time slider, days back"><span class="m-hist-text">now</span></div>
+  <div class="m-row m-focus" hidden><span class="m-lbl">Focus</span><span class="m-focus-name"></span><button type="button" class="m-link m-focus-clear">Clear</button></div>
+  <ul class="m-checks">
+    <li><label><input type="checkbox" data-ov="targets" checked> Campaign targets</label></li>
+    <li><label><input type="checkbox" data-ov="recs" checked> Recommended for your goals</label></li>
+    <li><label><input type="checkbox" data-ov="conflicts" checked> Wars and elections</label></li>
+    <li><label><input type="checkbox" data-ov="states"> Boom and trouble states</label></li>
+    <li><label><input type="checkbox" data-ov="pp"> Powerplay state</label></li>
+    <li><label><input type="checkbox" data-ov="changes" checked> Control changes, last 24 h</label></li>
+    <li><label><input type="checkbox" data-ov="you" checked> Your position</label></li>
+    <li><label><input type="checkbox" data-ov="team" checked> Teammates</label></li>
+    <li><label><input type="checkbox" data-ov="route" checked> Plotted route</label></li>
+    <li><label><input type="checkbox" data-ov="grid" checked> 100 ly grid</label></li>
+    <li class="m-sys"><label><input type="checkbox" data-ov="systems" checked> Systems</label><button type="button" class="m-sub" aria-expanded="false" title="Systems by power">by power</button></li>
+  </ul>
+  <div class="m-powers" hidden>
+    <div class="m-powers-links"><button type="button" class="m-link" data-pw="all">All</button><button type="button" class="m-link" data-pw="none">None</button></div>
+    <ul class="m-powers-rows"></ul>
+  </div>
+  <div class="m-row m-rchead"><button type="button" class="m-sub m-rctoggle" aria-expanded="false">Recommended <span class="m-rccount"></span></button></div>
+  <div class="m-recs" hidden><p class="m-rcbasis"></p><ul class="m-rcrows"></ul>
+    <div class="m-rcsec" hidden><div class="m-squadhead">Busiest sectors</div><ul class="m-rcsrows"></ul></div></div>
+  <div class="m-row m-bmhead"><button type="button" class="m-sub m-bmtoggle" aria-expanded="false">Bookmarks <span class="m-bmcount"></span></button></div>
+  <div class="m-bms" hidden><ul class="m-bmrows"></ul><p class="m-bmempty">No bookmarks yet. Select something and press Bookmark.</p>
+    <div class="m-squadbm" hidden><div class="m-squadhead">Shared by squadron</div><ul class="m-sqrows"></ul><p class="m-sqempty">Nothing shared yet.</p></div></div>
+  <div class="m-row m-data"><button type="button" class="m-link" data-act="galaxy">Galaxy</button><button type="button" class="m-link" data-act="seed">Map data</button><span class="m-seedline"></span></div>
+</aside>
+<aside class="m-panel" hidden aria-live="polite">
+  <div class="m-panel-top"><button type="button" class="m-back">Back to previous view</button><button type="button" class="m-close">Close</button></div>
+  <div class="m-locked"></div>
+  <h2 class="m-title"></h2>
+  <div class="m-body"></div>
+  <div class="m-actions"></div>
+  <div class="m-note"></div>
+</aside>
+<section class="m-legend" aria-label="Legend">
+  <button type="button" class="m-legend-toggle">Legend</button>
+  <div class="m-legend-list">
+    <div class="m-legend-head"></div>
+    <ul class="m-legend-rows"></ul>
+    <div class="m-legend-foot"></div>
+  </div>
+</section>
+<footer class="m-status"><span class="m-status-text">Loading map data</span><span class="m-live"></span><span class="m-credit"></span><span class="m-fps" hidden></span><button type="button" class="m-fpsbtn" aria-pressed="false" title="Show the frame rate">fps</button></footer>
+<div class="m-seed" hidden role="dialog" aria-label="Fill the map">
+  <h2>Fill the map</h2>
+  <p>The map fills from the live feed, your journals and your squadron as you play. A one-time download gives it the whole populated galaxy now. Nothing downloads until you pick it and press Start.</p>
+  <ul class="m-choices"></ul>
+  <label class="m-keep"><input type="checkbox"> Keep the downloaded file (off saves disk space)</label>
+  <div class="m-seed-buttons"><button type="button" class="m-go">Start</button><button type="button" class="m-stop" hidden>Cancel import</button><button type="button" class="m-later">Close</button></div>
+  <div class="m-progress" hidden><i></i></div>
+  <div class="m-seed-note"></div>
+  <div class="m-seed-current" hidden>
+    <h3>Current seed</h3>
+    <div class="m-seed-info"></div>
+    <div class="m-seed-buttons"><button type="button" class="m-refresh">Refresh from the same source</button><button type="button" class="m-remove">Remove seed data</button></div>
+  </div>
+</div>`;
+
+const instances = new WeakMap();
+
+export function mount(root, opts = {}) {
+  if (instances.has(root)) { instances.get(root).wake(); return instances.get(root); }
+  const inst = createMap(root, opts);
+  instances.set(root, inst);
+  return inst;
+}
+
+let linkView = null;
+function readKey() {
+  const v = /[#&/]view=([A-Za-z0-9_-]{8,2000})/.exec(location.hash);
+  if (v) linkView = v[1];
+  const m = /[#&]k=([A-Za-z0-9_-]{32,})/.exec(location.hash);
+  if (m) {
+    try { sessionStorage.setItem('edt-key', m[1]); } catch (e) { /* private window */ }
+    history.replaceState(null, '', location.pathname);
+    return m[1];
+  }
+  if (v) history.replaceState(null, '', location.pathname);
+  try { return sessionStorage.getItem('edt-key') || ''; } catch (e) { return ''; }
+}
+
+// Map links carry a view as base64url JSON: '#map/view=<code>'.
+function encodeView(v) {
+  const bytes = new TextEncoder().encode(JSON.stringify(v));
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function decodeView(code) {
+  try {
+    const b = atob(code.replace(/-/g, '+').replace(/_/g, '/'));
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(b, (c) => c.charCodeAt(0))));
+  } catch (e) { return null; }
+}
+
+function store(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } }
+function recall(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+const hex = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+const fmt = (n) => Number(n || 0).toLocaleString('en-US');
+const ease = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
+
+function createMap(root, opts) {
+  const KEY = opts.key || readKey();
+  const embedded = !!opts.embedded;
+  root.classList.add('edmap');
+  root.innerHTML = TEMPLATE;   // constant markup; data is added with textContent only
+  const q = (s) => root.querySelector(s);
+  const qa = (s) => Array.from(root.querySelectorAll(s));
+  const canvas = q('.m-canvas');
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  async function api(path, body) {
+    const o = { headers: { 'X-ED-Key': KEY } };
+    if (body !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
+    const r = await fetch(path, o);
+    if (r.status === 401) throw new Error('This window has no access key. Open the map from the dashboard, COVAS:NEXT or the command line again.');
+    const j = await r.json();
+    if (j && j.error && body !== undefined) throw new Error(j.error);
+    return j;
+  }
+
+  // ---------------------------------------------------------------- state ---
+  const st = {
+    view: '3d', flat: 0, color: recall('edmap-color') === 'faction' ? 'faction' : 'power', op: 'inf',
+    sel: null, hover: -1, saved: null, stack: [], terr: -1, focus: null, height: 0, hy: 0,
+    ov: { targets: true, recs: true, conflicts: true, states: false, pp: false, changes: true, you: true, team: true, route: true, grid: true, systems: true },
+    hidden: new Set((() => { try { return JSON.parse(recall('edmap-hidden-powers') || '[]'); } catch (e) { return []; } })()
+      .filter((v) => PP_CODES.includes(v))),
+  };
+  let vis = new Uint8Array(0), inTerr = null, visRev = 0, here = -1, team = [], recent = 0, loadT = performance.now();
+  // The plotted route from the game's NavRoute.json: hops with their own positions (a hop
+  // may be an unpopulated system that is not in the map data), and where you are along it.
+  let route = { hops: [], at: -1, stamp: null, key: '' }, hereName = '', covas = null;
+  // Live updates and history: pulseAt holds, per system, the clock second a live update
+  // changed it (0 never); hist is the control change log, liveCols the present-day power
+  // and controller columns while the time slider shows the past.
+  let pulseAt = new Float32Array(0), pulseEnd = 0, facIdx = new Map(), hist = null, liveCols = null, histTimer = 0, lastLive = '';
+  const clock = () => performance.now() / 1000;
+  let snap = null, N = 0, dirty = true, flight = null, alive = true;
+  let facRGB = [], powRGB = [], ageDays = new Float32Array(0), targetIdx = [], tset = new Set();
+  let nameIdx = new Map();
+
+  // ------------------------------------------------------------- renderer ---
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  // Which GPU draws the map. A software renderer starts Auto at the lightest level.
+  const glName = (() => {
+    try {
+      const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
+      return String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    } catch (e) { return ''; }
+  })();
+  const software = SOFTWARE_GL.test(glName);
+  const qs = {
+    setting: ['auto', '0', '1', '2', '3'].includes(recall('edmap-quality')) ? recall('edmap-quality') : 'auto',
+    level: 0, floor: 0, moving: false, lastMove: 0, dprNow: 0,
+    samples: [], lastDraw: 0, busyPrev: false, hold: 0, good: 0, upAt: 0, changes: 0, warm: 0, log: [],
+    camKey: '',
+  };
+  qs.level = qs.setting === 'auto' ? (software ? 3 : 0) : Number(qs.setting);
+  const Q = () => QUALITY[qs.level];
+  function applyDpr() {
+    const d = Math.min(window.devicePixelRatio || 1, qs.moving ? Q().dprMove : Q().dpr);
+    if (Math.abs(d - qs.dprNow) < 0.01) return;
+    qs.dprNow = d;
+    renderer.setPixelRatio(d);
+    if (canvas.clientWidth && canvas.clientHeight) renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+  }
+  applyDpr();
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 400000);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.12;
+  controls.minDistance = MIN_DIST;
+  controls.zoomToCursor = true;    // with nothing selected, the wheel zooms toward the point under the cursor
+  controls.maxDistance = 120000;
+  controls.zoomSpeed = 1.4;
+  controls.addEventListener('change', () => { dirty = true; });
+  controls.addEventListener('start', () => { flight = null; });   // the user takes over mid-flight
+  camera.position.set(0, 420, 420);
+  controls.target.set(0, 0, 0);
+
+  // ------------------------------------------------------------ the grid ---
+  const planeGeo = new THREE.PlaneGeometry(1, 1);
+  planeGeo.rotateX(-Math.PI / 2);
+  const planeMat = new THREE.ShaderMaterial({
+    uniforms: { uGrid: { value: 1 }, uFill: { value: 1 } },
+    // The galactic plane: a translucent disc around the view centre carrying the 100 ly grid,
+    // fading out toward its rim like the in-game map's plane.
+    vertexShader: /* glsl */`
+      varying vec2 vW; varying vec2 vL;
+      void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = vec2(w.x, -w.z); vL = position.xz * 2.0; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */`
+      uniform float uGrid; uniform float uFill;
+      varying vec2 vW; varying vec2 vL;
+      void main() {
+        float r = length(vL);
+        if (r > 1.0) discard;
+        float edge = 1.0 - smoothstep(0.55, 1.0, r);
+        vec2 q = vW / 100.0;
+        vec2 g = abs(fract(q - 0.5) - 0.5) / fwidth(q);
+        float line = (1.0 - min(min(g.x, g.y), 1.0)) * 0.12 * uGrid;
+        float fill = 0.035 * uFill * (1.0 - smoothstep(0.2, 1.0, r));
+        gl_FragColor = vec4(1.0, 0.48, 0.07, (line + fill) * edge);
+      }`,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const plane = new THREE.Mesh(planeGeo, planeMat);
+  plane.renderOrder = 0;
+  scene.add(plane);
+
+  // ------------------------------------------------- territory surfaces ---
+  // One smooth surface per power (or per campaign faction), built by the worker.
+  // Rim glow by view angle, a thin fill and faint wisps; colors stay pure.
+  const surfVert = /* glsl */`
+    attribute float aInf; attribute float aRun; attribute float aAge;
+    uniform float uFlat; uniform float uMode;
+    varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vA; varying float vAge;
+    void main() {
+      vec3 p = position; p.y *= (1.0 - uFlat);
+      vN = normalize(normal);   // unsquashed on purpose: seen from above, the rim then traces where each region is widest
+      vec4 w = modelMatrix * vec4(p, 1.0);
+      vV = cameraPosition - w.xyz; vP = position;
+      float v = uMode < 0.5 ? smoothstep(0.15, 0.70, aInf) : smoothstep(0.0, 0.40, aInf - aRun);
+      vA = mix(0.25, 1.0, v); vAge = aAge;
+      gl_Position = projectionMatrix * viewMatrix * w;
+    }`;
+  const surfFrag = /* glsl */`
+    uniform vec3 uColor; uniform float uDim; uniform float uFlat; uniform float uHeight; uniform float uHy; uniform float uFx;
+    varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vA; varying float vAge;
+    void main() {
+      if (uHeight > 0.0 && abs(vP.y - uHy) > uHeight) discard;      // height filter
+      vec3 n = normalize(vN); vec3 v = normalize(vV);
+      float f = 1.0 - abs(dot(n, v));
+      float rim = f * f * (3.0 - 2.0 * f);           // smooth fade by view angle, no hard silhouette line
+      rim = pow(rim, 1.8);
+      float wisp = 0.0;
+      if (uFx > 0.5) {
+        float w = sin(dot(vP, vec3(0.110, 0.071, 0.093)) + 2.2 * sin(dot(vP, vec3(-0.047, 0.131, 0.038))));
+        wisp = smoothstep(0.86, 1.0, w) * (0.30 + rim);
+      }
+      float l = dot(uColor, vec3(0.299, 0.587, 0.114));
+      vec3 col = clamp(mix(vec3(l), uColor, 1.8), 0.0, 1.0);          // vivid, like the Powerplay map
+      col = mix(col, vec3(l * 0.55), smoothstep(2.0, 45.0, vAge) * 0.8);   // older data fades toward gray
+      col *= mix(0.8, 1.15, rim);                                     // brighter rim in the same hue
+      float a = (mix(0.10, 0.04, uFlat) + 0.55 * rim + 0.15 * wisp) * vA * uDim;   // thinner fill flat, where layers stack
+      a *= smoothstep(12.0, 70.0, length(vV));                         // fade surfaces right around the camera so close views stay clear
+      gl_FragColor = vec4(col, min(a, 0.85));
+    }`;
+  const surfaces = new Map();      // key -> mesh
+  let worker = null, buildId = 0, building = 0;
+
+  function surfaceMesh(m, mat) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(m.nrm, 3));
+    g.setAttribute('aInf', new THREE.BufferAttribute(m.inf, 1));
+    g.setAttribute('aRun', new THREE.BufferAttribute(m.run, 1));
+    g.setAttribute('aAge', new THREE.BufferAttribute(m.age, 1));
+    g.setIndex(new THREE.BufferAttribute(m.idx, 1));
+    g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.renderOrder = 0.5;
+    mesh.matrixAutoUpdate = false;
+    return mesh;
+  }
+
+  function surfaceMaterial(rgb) {
+    return new THREE.ShaderMaterial({
+      vertexShader: surfVert, fragmentShader: surfFrag,
+      uniforms: { uColor: { value: new THREE.Vector3(...rgb) }, uFlat: { value: 0 }, uMode: { value: 0 }, uDim: { value: 1 }, uHeight: { value: 0 }, uHy: { value: 0 }, uFx: { value: 1 } },
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    });
+  }
+
+  // surfaces: key -> { mat, chunks: [{ center, fine, coarse }] }
+  function removeSurface(key) {
+    const s = surfaces.get(key);
+    if (!s) return;
+    for (const c of s.chunks) for (const m of [c.fine, c.coarse]) if (m) { scene.remove(m); m.geometry.dispose(); }
+    s.mat.dispose();
+    surfaces.delete(key);
+  }
+  function clearSurfaces() { for (const k of [...surfaces.keys()]) removeSurface(k); }
+
+  // Which surfaces show: the focus faction alone while focus is on; otherwise the powers
+  // the Systems filter keeps, narrowed to the selected power's territory.
+  function surfaceOn(key) {
+    if (key === 'focus') return !!st.focus;
+    if (st.focus || !st.ov.systems) return false;
+    if (key[0] === 'p') { const k = Number(key.slice(1)); return !st.hidden.has(k) && (st.terr < 0 || st.terr === k); }
+    return st.terr < 0;
+  }
+
+  // Per frame: far chunks draw their coarse mesh, near ones the fine mesh. Chunks off
+  // screen are culled by three.js; in flat view the shader moves every vertex onto the
+  // plane, so the 3D bounds no longer hold and culling waits until the switch is done.
+  const tmpV = new THREE.Vector3();
+  function updateChunks() {
+    const fy = 1 - st.flat, cull = st.flat < 0.001;
+    const px = canvas.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));   // pixels per ly at 1 ly away
+    const far = 4 * px / Q().farPx, rest = Q().still && qs.moving;   // Lite: regions only once the camera rests
+    let tris = 0;
+    for (const [key, s] of surfaces) {
+      const on = surfaceOn(key) && !rest;
+      for (const c of s.chunks) {
+        if (!on) { c.fine.visible = false; if (c.coarse) c.coarse.visible = false; continue; }
+        tmpV.set(c.center.x, c.center.y * fy, c.center.z);
+        const useCoarse = c.coarse && tmpV.distanceTo(camera.position) - 87 > far;   // 87 ly: half a chunk's diagonal
+        c.fine.visible = !useCoarse;
+        if (c.coarse) c.coarse.visible = useCoarse;
+        c.fine.frustumCulled = cull;
+        if (c.coarse) c.coarse.frustumCulled = cull;
+        tris += useCoarse ? c.coarseTris : c.fineTris;
+      }
+    }
+    lastTris = tris;
+  }
+  let lastTris = 0;
+
+  function surfaceGroups() {
+    const S = snap.sys, groups = [];
+    const make = (key, pick, rgb) => {
+      const list = [];
+      for (let i = 0; i < N; i++) if (pick(i)) list.push(i);
+      if (!list.length) return;
+      const pos = new Float32Array(list.length * 3), inf = new Float32Array(list.length),
+        run = new Float32Array(list.length), age = new Float32Array(list.length);
+      list.forEach((i, j) => {
+        pos[j * 3] = S.x[i]; pos[j * 3 + 1] = S.y[i]; pos[j * 3 + 2] = S.z[i];
+        inf[j] = S.inf[i]; run[j] = S.run[i]; age[j] = ageDays[i];
+      });
+      groups.push({ key, rgb, count: list.length, pos, inf, run, age });
+    };
+    if (st.color === 'power') {
+      for (let p = 0; p < powRGB.length; p++) make(`p${p}`, (i) => S.pp[i] === p, powRGB[p]);
+    } else {
+      const c = snap.campaign || {};
+      for (const [key, name, rgb] of [['our', c.our_faction, [0.227, 0.843, 1]], ['target', c.target_faction, [1, 0.165, 0.165]]]) {
+        if (!name) continue;
+        const fi = snap.factions.name.findIndex((n) => n.toLowerCase() === name.toLowerCase());
+        if (fi >= 0) make(key, (i) => S.c[i] === fi, rgb);
+      }
+    }
+    return groups;
+  }
+
+  // Each group is built under the id of the request that asked for it, so a newer request
+  // for the same key (a rebuild, or a new focus faction) wins over an older one.
+  function ensureWorker() {
+    if (worker) return;
+    worker = new Worker('/map/surface-worker.js');
+    worker.onmessage = (ev) => {
+      const m = ev.data;
+      if (m.done) return;
+      const want = pending.get(m.key);
+      if (!want || want.id !== m.id) return;
+      pending.delete(m.key);
+      building = pending.size;
+      const g = want.g;
+      removeSurface(m.key);
+      {
+        const mat = surfaceMaterial(g.rgb), chunks = [];
+        let fineTris = 0, coarseTris = 0;
+        for (const ch of m.chunks) {
+          const c = {
+            center: new THREE.Vector3((ch.c[0] + 0.5) * 100, (ch.c[1] + 0.5) * 100, -(ch.c[2] + 0.5) * 100),
+            fine: surfaceMesh(ch.fine, mat), coarse: ch.coarse ? surfaceMesh(ch.coarse, mat) : null,
+            fineTris: ch.fine.idx.length / 3, coarseTris: ch.coarse ? ch.coarse.idx.length / 3 : 0,
+          };
+          scene.add(c.fine);
+          if (c.coarse) { c.coarse.visible = false; scene.add(c.coarse); }
+          fineTris += c.fineTris; coarseTris += c.coarseTris;
+          chunks.push(c);
+        }
+        buildStats.groups[m.key] = { ms: m.ms, chunks: chunks.length, fineTris, coarseTris };
+        surfaces.set(m.key, { mat, chunks });
+      }
+      if (!pending.size) { buildStats.total = Math.round(performance.now() - buildStats.t0); updateStatus(); }
+      dirty = true;
+    };
+  }
+
+  function postGroups(groups) {
+    if (!groups.length) return;
+    ensureWorker();
+    buildId += 1;
+    for (const g of groups) pending.set(g.key, { id: buildId, g });
+    building = pending.size;
+    buildStats = { t0: performance.now(), total: 0, groups: buildStats.groups };
+    updateStatus();
+    worker.postMessage({ id: buildId, groups: groups.map(({ key, pos, inf, run, age }) => ({ key, pos, inf, run, age })) });
+  }
+
+  function buildSurfaces() {
+    clearSurfaces();
+    pending.clear();
+    building = 0;
+    buildStats.groups = {};
+    if (!snap || !N) return;
+    const groups = surfaceGroups();
+    if (st.focus) groups.push(focusGroup());
+    postGroups(groups);
+  }
+
+  // Focus mode: one surface over every system the faction is in, controlled or not,
+  // with its own influence there setting the opacity.
+  function focusGroup() {
+    const f = st.focus, list = [...f.inf.keys()], S = snap.sys;
+    const pos = new Float32Array(list.length * 3), inf = new Float32Array(list.length),
+      run = new Float32Array(list.length), age = new Float32Array(list.length);
+    list.forEach((i, j) => {
+      pos[j * 3] = S.x[i]; pos[j * 3 + 1] = S.y[i]; pos[j * 3 + 2] = S.z[i];
+      inf[j] = f.inf.get(i); run[j] = 0; age[j] = ageDays[i];
+    });
+    return { key: 'focus', rgb: f.rgb, count: list.length, pos, inf, run, age };
+  }
+  let pending = new Map();
+  let buildStats = { t0: 0, total: 0, groups: {} };
+
+  // ---------------------------------------------------------------- stars ---
+  const starMat = new THREE.ShaderMaterial({
+    uniforms: { uFlat: { value: 0 }, uScale: { value: 1 }, uConf: { value: 1 }, uStates: { value: 0 }, uTgt: { value: 1 }, uFar: { value: 0 }, uNear: { value: 1 },
+      uPP: { value: 0 }, uChg: { value: 1 }, uNow: { value: 0 }, uTime: { value: 0 }, uHeight: { value: 0 }, uHy: { value: 0 }, uClock: { value: 0 } },
+    vertexShader: /* glsl */`
+      attribute vec3 aCol; attribute float aSrc; attribute float aFl; attribute float aTgt; attribute float aOn;
+      attribute float aPs; attribute float aCc; attribute float aPu;
+      uniform float uFlat; uniform float uScale; uniform float uTgt; uniform float uFar;
+      uniform float uChg; uniform float uNow; uniform float uTime; uniform float uHeight; uniform float uHy; uniform float uClock;
+      varying vec3 vCol; varying float vSrc; varying float vFl; varying float vTgt; varying float vPs; varying float vChg;
+      void main() {
+        vec3 p = position; p.y *= (1.0 - uFlat);
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float big = (aTgt > 0.5 && uTgt > 0.5) ? 2.2 : 1.0;
+        gl_PointSize = clamp(900.0 * uScale / -mv.z, mix(2.2, 1.6, uFar), 13.0) * big;
+        vChg = (uChg > 0.5 && aCc + uNow < 24.0) ? 1.0 : 0.0;           // control changed in the last day: pulse
+        if (aPu > 0.0 && uClock - aPu < 8.0) vChg = 1.0;                  // changed by a live update just now
+        if (vChg > 0.5) gl_PointSize = max(gl_PointSize, 7.0) * (1.25 + 0.5 * sin(uTime * 4.0));
+        if (aOn < 0.5 || (uHeight > 0.0 && abs(position.y - uHy) > uHeight)) gl_PointSize = 0.0;
+        vCol = aCol; vSrc = aSrc; vFl = aFl; vTgt = aTgt * uTgt; vPs = aPs;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform float uConf; uniform float uStates; uniform float uFar; uniform float uNear; uniform float uPP;
+      varying vec3 vCol; varying float vSrc; varying float vFl; varying float vTgt; varying float vPs; varying float vChg;
+      void main() {
+        vec2 q = gl_PointCoord * 2.0 - 1.0;
+        float r = length(q);
+        if (r > 1.0) discard;
+        float core = smoothstep(0.45, 0.0, r);
+        float ring = smoothstep(0.16, 0.0, abs(r - 0.78));
+        if (vSrc < 2.5 && sin(atan(q.y, q.x) * 6.0) < 0.0) ring *= 0.25;   // dashed ring: unverified source
+        float l = dot(vCol, vec3(0.299, 0.587, 0.114));
+        vec3 c = mix(clamp(mix(vec3(l), vCol, 1.6), 0.0, 1.0), vec3(1.0), core * 0.15);
+        float a = max(core * 0.75, ring * uNear * 0.9) * mix(1.0, 0.45, uFar);
+        bool conf = uConf > 0.5 && mod(vFl, 2.0) > 0.5;
+        bool boom = uStates > 0.5 && mod(floor(vFl / 2.0), 2.0) > 0.5;
+        bool trouble = uStates > 0.5 && floor(vFl / 4.0) > 0.5;
+        if (conf || boom || trouble) {
+          vec3 rc = conf ? vec3(1.0, 0.28, 0.12) : (boom ? vec3(0.55, 0.9, 0.4) : vec3(1.0, 0.75, 0.2));
+          c = mix(c, rc, ring); a = max(a, ring);
+        }
+        if (uPP > 0.5 && vPs > 0.5) {
+          vec3 pc = vPs > 3.5 ? vec3(1.0, 0.35, 0.9) : (vPs > 2.5 ? vec3(1.0, 0.85, 0.3) : (vPs > 1.5 ? vec3(0.55, 0.85, 1.0) : vec3(0.7)));
+          c = mix(c, pc, ring); a = max(a, ring);
+        }
+        if (vChg > 0.5) { c = mix(c, vec3(1.0), ring); a = max(a, ring); }
+        if (vTgt > 0.5) { c = mix(c, vec3(1.0), ring * 0.6); a = max(a, ring); }
+        gl_FragColor = vec4(c, a);
+      }`,
+    transparent: true, depthWrite: false,
+  });
+  let stars = null;
+  const sectorGeo = new THREE.BufferGeometry();
+  sectorGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3));
+  const sectorLine = new THREE.LineLoop(sectorGeo, new THREE.LineBasicMaterial({ color: 0xff7a12, transparent: true, opacity: 0.9 }));
+  sectorLine.visible = false;
+  sectorLine.renderOrder = 2;
+  scene.add(sectorLine);
+  // Route line and jump dots. Drawn over the regions (no depth test) so a route through
+  // a power's territory stays readable; the flat view squashes heights like the stars.
+  const routeMat = new THREE.ShaderMaterial({
+    transparent: true, depthTest: false, depthWrite: false,
+    uniforms: { uFlat: { value: 0 }, uSize: { value: 6 } },
+    vertexShader: /* glsl */`
+      attribute float aDone; uniform float uFlat; uniform float uSize; varying float vDone;
+      void main() {
+        vec3 p = position; p.y *= 1.0 - uFlat;
+        vDone = aDone;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = uSize;
+      }`,
+    fragmentShader: /* glsl */`
+      varying float vDone;
+      void main() { gl_FragColor = vec4(mix(vec3(0.49, 0.95, 1.0), vec3(0.45), vDone), mix(0.95, 0.45, vDone)); }`,
+  });
+  const routeDotMat = routeMat.clone();
+  routeDotMat.fragmentShader = /* glsl */`
+    varying float vDone;
+    void main() {
+      vec2 c = gl_PointCoord - 0.5; float r = length(c);
+      if (r > 0.5) discard;
+      gl_FragColor = vec4(mix(vec3(0.49, 0.95, 1.0), vec3(0.45), vDone), (1.0 - smoothstep(0.3, 0.5, r)) * mix(1.0, 0.5, vDone));
+    }`;
+  const routeGeo = new THREE.BufferGeometry();
+  const routeLine = new THREE.Line(routeGeo, routeMat);
+  const routeDots = new THREE.Points(routeGeo, routeDotMat);
+  for (const o of [routeLine, routeDots]) { o.visible = false; o.frustumCulled = false; o.renderOrder = 3; scene.add(o); }
+  const dropGeo = new THREE.BufferGeometry();
+  const drops = new THREE.LineSegments(dropGeo, new THREE.LineBasicMaterial({ color: 0xff7a12, transparent: true, opacity: 0.55 }));
+  drops.renderOrder = 2;
+  scene.add(drops);
+  const recSecGeo = new THREE.BufferGeometry();
+  const recSecLines = new THREE.LineSegments(recSecGeo, new THREE.LineBasicMaterial({ color: 0xffb020, transparent: true, opacity: 0.8, depthTest: false }));
+  recSecLines.renderOrder = 2; recSecLines.frustumCulled = false; recSecLines.visible = false;
+  scene.add(recSecLines);
+
+  function buildStars() {
+    if (stars) { scene.remove(stars); stars.geometry.dispose(); stars = null; }
+    if (!N) return;
+    const S = snap.sys;
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array(N * 3), src = new Float32Array(N), fl = new Float32Array(N), tg = new Float32Array(N), on = new Float32Array(N);
+    const ps = new Float32Array(N), cc = new Float32Array(N);
+    const kinds = (snap.pp_states || []).map(ppKind), now = Date.parse(snap.t) / 1000 || Date.now() / 1000;
+    recent = 0;
+    for (let i = 0; i < N; i++) {
+      pos[i * 3] = S.x[i]; pos[i * 3 + 1] = S.y[i]; pos[i * 3 + 2] = -S.z[i];
+      src[i] = S.src[i]; fl[i] = S.fl[i]; tg[i] = tset.has(S.n[i].toLowerCase()) ? 1 : 0; on[i] = vis[i] === undefined ? 1 : vis[i];
+      ps[i] = S.ps[i] >= 0 ? kinds[S.ps[i]] : 0;
+      cc[i] = S.cc && S.cc[i] ? Math.max(0, (now - S.cc[i]) / 3600) : 1e6;   // hours since the last control change
+      if (cc[i] < 24) recent += 1;
+    }
+    loadT = performance.now();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('aCol', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+    g.setAttribute('aSrc', new THREE.BufferAttribute(src, 1));
+    g.setAttribute('aFl', new THREE.BufferAttribute(fl, 1));
+    g.setAttribute('aTgt', new THREE.BufferAttribute(tg, 1));
+    g.setAttribute('aOn', new THREE.BufferAttribute(on, 1));
+    g.setAttribute('aPs', new THREE.BufferAttribute(ps, 1));
+    g.setAttribute('aCc', new THREE.BufferAttribute(cc, 1));
+    if (pulseAt.length !== N) { const a = new Float32Array(N); a.set(pulseAt.subarray(0, Math.min(N, pulseAt.length))); pulseAt = a; }
+    g.setAttribute('aPu', new THREE.BufferAttribute(pulseAt.slice(), 1));
+    stars = new THREE.Points(g, starMat);
+    stars.frustumCulled = false;
+    stars.renderOrder = 1;
+    scene.add(stars);
+    colorStars();
+  }
+
+  function colorStars() {
+    if (!stars) return;
+    const S = snap.sys, a = stars.geometry.attributes.aCol;
+    for (let i = 0; i < N; i++) {
+      let c;
+      if (st.focus && st.focus.inf.has(i)) c = st.focus.rgb;
+      else if (st.color === 'power') c = S.pp[i] >= 0 ? powRGB[S.pp[i]] : (S.pp[i] === -1 ? NO_POWER_RGB : UNKNOWN_RGB);
+      else c = S.c[i] >= 0 ? facRGB[S.c[i]] : NO_OWNER_RGB;
+      a.array[i * 3] = c[0]; a.array[i * 3 + 1] = c[1]; a.array[i * 3 + 2] = c[2];
+    }
+    a.needsUpdate = true;
+    dirty = true;
+  }
+
+  // ---------------------------------------------------------- visibility ---
+  // One mask says which systems are shown: the Systems toggle, the Systems-by-power
+  // filter, a selected power's territory and focus mode all narrow it. The height filter
+  // runs in the shaders and in heightOk.
+  function computeVis() {
+    if (!snap) return;
+    const S = snap.sys;
+    vis = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      vis[i] = st.ov.systems && !st.hidden.has(S.pp[i]) && (!inTerr || inTerr[i]) && (!st.focus || st.focus.inf.has(i)) ? 1 : 0;
+    }
+    if (stars) { const a = stars.geometry.attributes.aOn; a.array.set(vis); a.needsUpdate = true; }
+    visRev += 1;
+    dirty = true;
+  }
+  const heightOk = (i) => st.height <= 0 || Math.abs(snap.sys.y[i] - st.hy) <= st.height;
+  const shown = (i) => vis[i] === 1 && heightOk(i);
+
+  // A power's territory: the systems it controls and every system inside its shells.
+  function territory(p) {
+    const S = snap.sys, grid = new Map(), t = new Uint8Array(N);
+    const key = (a, b, c) => `${a},${b},${c}`;
+    for (let i = 0; i < N; i++) {
+      if (S.pp[i] !== p) continue;
+      t[i] = 1;
+      const k = key(Math.floor(S.x[i] / SHELL), Math.floor(S.y[i] / SHELL), Math.floor(S.z[i] / SHELL));
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k).push(i);
+    }
+    for (let i = 0; i < N; i++) {
+      if (t[i]) continue;
+      const cx = Math.floor(S.x[i] / SHELL), cy = Math.floor(S.y[i] / SHELL), cz = Math.floor(S.z[i] / SHELL);
+      search: for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+        const list = grid.get(key(cx + dx, cy + dy, cz + dz));
+        if (!list) continue;
+        for (const j of list) {
+          const ex = S.x[i] - S.x[j], ey = S.y[i] - S.y[j], ez = S.z[i] - S.z[j];
+          if (ex * ex + ey * ey + ez * ez <= SHELL * SHELL) { t[i] = 1; break search; }
+        }
+      }
+    }
+    return t;
+  }
+
+  function saveHidden() { store('edmap-hidden-powers', JSON.stringify([...st.hidden])); }
+
+  // The power list shows the powers that are on. Ones turned off fold away behind a
+  // "Show all" line under the list, so unused powers don't fill the menu. A power's name
+  // selects it (its territory only); the box turns it on or off.
+  let showOff = false;
+  function renderPowerFilter() {
+    const ul = q('.m-powers-rows');
+    ul.textContent = '';
+    if (!snap) return;
+    const c = counts();
+    const off = PP_CODES.filter((code) => st.hidden.has(code));
+    if (!off.length) showOff = false;
+    PP_CODES.forEach((code) => {
+      const hidden = st.hidden.has(code);
+      if (hidden && !showOff) return;
+      const li = document.createElement('li');
+      if (hidden) li.className = 'off';
+      if (st.sel && st.sel.kind === 'power' && st.sel.p === code) li.classList.add('on');
+      const lab = document.createElement('label');
+      const box = document.createElement('input'); box.type = 'checkbox'; box.checked = !hidden;
+      const name = code >= 0 ? snap.powers.name[code] : (code === -1 ? 'No power' : 'Powerplay not known yet');
+      box.setAttribute('aria-label', `Show ${name}`);
+      box.addEventListener('change', () => { if (box.checked) st.hidden.delete(code); else st.hidden.add(code); filterChanged(); });
+      lab.append(box);
+      const rgb = code >= 0 ? powRGB[code] : (code === -1 ? NO_POWER_RGB : UNKNOWN_RGB);
+      let nm;
+      if (code >= 0) {
+        nm = document.createElement('button'); nm.type = 'button'; nm.title = 'Show only this power\'s territory';
+        nm.addEventListener('click', () => selectPower(code));
+      } else nm = document.createElement('span');
+      nm.className = 'nm'; nm.textContent = name;
+      const ct = document.createElement('span'); ct.className = 'ct'; ct.textContent = fmt(code >= 0 ? c.per[code] : (code === -1 ? c.none : c.unknown));
+      li.append(lab, swatch(rgb, code >= 0 ? 'sw' : 'sw dot'), nm, ct);
+      ul.append(li);
+    });
+    if (off.length) {
+      const li = document.createElement('li'); li.className = 'm-pmore';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'm-link';
+      b.textContent = showOff ? 'Fold away the ones turned off' : `Show all (${off.length} turned off)`;
+      b.setAttribute('aria-expanded', String(showOff));
+      b.addEventListener('click', () => { showOff = !showOff; renderPowerFilter(); });
+      li.append(b);
+      ul.append(li);
+    }
+  }
+
+  function filterChanged() {
+    saveHidden();
+    computeVis();
+    renderPowerFilter();
+    renderLegend();
+  }
+
+  // ------------------------------------------------------------ data load ---
+  async function loadSnapshot() { useSnapshot(await api('/api/map/snapshot')); }
+
+  const CELL = 25;   // light years per grid cell
+  let cells = new Map(), emptyCells = new Map(), popOrder = new Int32Array(0);
+  // Recommendations from the advisor (where to work for the campaign, goals and power), by system index.
+  let recs = { recs: [], sectors: [], basis: [], hint: null }, recIdx = new Map();
+  const cellKey = (cx, cz) => (cx + 8192) * 16384 + (cz + 8192);
+  function indexSnap() {
+    const S = snap.sys;
+    N = S.n.length;
+    facRGB = snap.factions.color.map(hex);
+    powRGB = snap.powers.color.map(hex);
+    facIdx = new Map(snap.factions.name.map((n, k) => [n.toLowerCase(), k]));
+    const now = Date.parse(snap.t) / 1000 || Date.now() / 1000;
+    ageDays = new Float32Array(N);
+    for (let i = 0; i < N; i++) ageDays[i] = S.upd[i] ? Math.max(0, (now - S.upd[i]) / 86400) : 999;
+    tset = new Set(((snap.campaign || {}).targets || []).map((t) => String(t).toLowerCase()));
+    nameIdx = new Map();
+    targetIdx = [];
+    for (let i = 0; i < N; i++) {
+      const lc = S.n[i].toLowerCase();
+      if (!nameIdx.has(lc)) nameIdx.set(lc, i);
+      if (tset.has(lc)) targetIdx.push(i);
+    }
+    // A flat grid over the galaxy plane, so finding the systems near the view never walks all of them.
+    // Populated and empty systems sit in separate cells: most seed systems are empty and are only
+    // looked at when there are too few populated ones nearby.
+    cells = new Map(); emptyCells = new Map();
+    for (let i = 0; i < N; i++) {
+      const k = cellKey(Math.floor(S.x[i] / CELL), Math.floor(-S.z[i] / CELL)), m = S.pop[i] > 0 ? cells : emptyCells;
+      const c = m.get(k);
+      if (c) c.push(i); else m.set(k, [i]);
+    }
+    const pops = [];
+    for (let i = 0; i < N; i++) if (S.pop[i] > 0) pops.push(i);
+    popOrder = Int32Array.from(pops.sort((a, b) => S.pop[b] - S.pop[a]));
+    indexRecs();
+  }
+
+  function useSnapshot(s) {
+    snap = s;
+    liveCols = null; hist = null;
+    q('.m-hist-range').value = '0'; q('.m-hist-text').textContent = 'now';
+    pulseAt = new Float32Array(0);
+    indexSnap();
+    if (st.terr >= 0) inTerr = territory(st.terr);
+    vis = new Uint8Array(N).fill(1);
+    buildStars();
+    computeVis();
+    buildSurfaces();
+    renderLegend();
+    renderPowerFilter();
+    updateStatus();
+    loadExtras();
+    dirty = true;
+  }
+
+  // Your position and teammates' last known systems, refreshed every minute.
+  async function loadExtras() {
+    await loadRoute();
+    loadRecs();
+    try {
+      const t = await api('/api/map/team');
+      team = ((t && t.team) || []).map((m) => ({ i: nameIdx.get(String(m.system).toLowerCase()), who: String(m.commander || '') }))
+        .filter((m) => m.i !== undefined && m.who);
+    } catch (e) { team = []; }
+    dirty = true;
+  }
+
+  async function loadRoute() {
+    let r;
+    try { r = await api('/api/map/route'); } catch (e) { return; }
+    if (!r) return;
+    if (covas !== !!r.covas) { covas = !!r.covas; if (st.sel && st.sel.kind === 'system') renderPanel(st.sel); }
+    hereName = r.here && r.here.name ? String(r.here.name) : '';
+    const h = hereName ? nameIdx.get(hereName.toLowerCase()) : undefined;
+    here = h === undefined ? -1 : h;
+    const hops = (r.route || []).filter((p) => p && typeof p.name === 'string' && [p.x, p.y, p.z].every(Number.isFinite));
+    const at = hops.findIndex((p) => p.name.toLowerCase() === hereName.toLowerCase());
+    const key = `${r.timestamp}|${hops.length}|${at}`;
+    if (key === route.key) return;
+    route = { hops, at, stamp: r.timestamp, key };
+    drawRoute();
+  }
+
+  function drawRoute() {
+    const n = route.hops.length;
+    const pos = new Float32Array(n * 3), done = new Float32Array(n);
+    route.hops.forEach((p, k) => { pos[k * 3] = p.x; pos[k * 3 + 1] = p.y; pos[k * 3 + 2] = -p.z; done[k] = route.at >= 0 && k < route.at ? 1 : 0; });
+    routeGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    routeGeo.setAttribute('aDone', new THREE.BufferAttribute(done, 1));
+    routeGeo.setDrawRange(0, n);
+    routeGeo.computeBoundingSphere();
+    routeLine.visible = routeDots.visible = st.ov.route && n > 1;
+    const row = q('.m-route');
+    row.hidden = n < 2;
+    if (n >= 2) {
+      const left = route.at >= 0 ? n - 1 - route.at : n - 1, dest = route.hops[n - 1].name;
+      q('.m-route-text').textContent = left > 0 ? `${left} ${left === 1 ? 'jump' : 'jumps'} to ${dest}` : `arrived at ${dest}`;
+    }
+    dirty = true;
+  }
+
+  function showRoute() {
+    if (route.hops.length < 2) return;
+    const box = new THREE.Box3();
+    for (const p of route.hops) box.expandByPoint(new THREE.Vector3(p.x, p.y * (1 - st.flat), -p.z));
+    const sph = box.getBoundingSphere(new THREE.Sphere());
+    flyTo(sph.center, Math.max(SYSTEM_DIST, (sph.radius + 25) / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2))), finishView);
+  }
+
+  // ------------------------------------------------------ live updates ---
+  // Every 30 seconds while the map shows (and the time slider is at now): fetch what
+  // changed since the last snapshot, merge it, pulse the systems that changed and rebuild
+  // only the regions they touch.
+  async function pollLive() {
+    if (!snap || liveCols) return;
+    let dl;
+    try { dl = await api(`/api/map/snapshot?since=${encodeURIComponent(snap.t)}&epoch=${encodeURIComponent(snap.epoch)}`); }
+    catch (e) { return; }
+    if (!dl || !dl.sys || liveCols) return;
+    if (dl.full) { useSnapshot(dl); return; }
+    const r = mergeDelta(dl);
+    if (!r.changed.length) return;
+    const was = N;
+    indexSnap();
+    const now = clock();
+    if (pulseAt.length !== N) { const a = new Float32Array(N); a.set(pulseAt.subarray(0, Math.min(N, pulseAt.length))); pulseAt = a; }
+    for (const i of r.changed) pulseAt[i] = now;
+    pulseEnd = now + 8;
+    if (st.terr >= 0) inTerr = territory(st.terr);
+    if (vis.length !== N) { const v = new Uint8Array(N).fill(1); v.set(vis.subarray(0, Math.min(N, vis.length))); vis = v; }
+    buildStars();
+    computeVis();
+    const groups = surfaceGroups(), keys = new Set(groups.map((g) => g.key));
+    for (const k of r.affected) if (!keys.has(k)) removeSurface(k);
+    postGroups(groups.filter((g) => r.affected.has(g.key)));
+    renderLegend(); renderPowerFilter(); updateStatus();
+    lastLive = `Live update ${new Date().toTimeString().slice(0, 5)}: ${fmt(r.changed.length)} ${r.changed.length === 1 ? 'system' : 'systems'} changed${N > was ? `, ${fmt(N - was)} new` : ''}.`;
+    q('.m-live').textContent = lastLive;
+    dirty = true;
+  }
+
+  // Merge a delta snapshot (its own faction and Powerplay state tables) into snap.
+  function mergeDelta(dl) {
+    const S = snap.sys, D = dl.sys, keys = Object.keys(S), changed = [], affected = new Set(['our', 'target']);
+    const fmap = (dl.factions.name || []).map((name, k) => {
+      const lc = name.toLowerCase();
+      let fi = facIdx.get(lc);
+      if (fi === undefined) {
+        fi = snap.factions.name.length;
+        for (const f of ['name', 'color', 'allegiance', 'government']) snap.factions[f].push((dl.factions[f] || [])[k] ?? null);
+        facIdx.set(lc, fi);
+      } else snap.factions.color[fi] = dl.factions.color[k];
+      return fi;
+    });
+    snap.pp_states = snap.pp_states || [];
+    const smap = (dl.pp_states || []).map((name) => {
+      let k = snap.pp_states.indexOf(name);
+      if (k < 0) { k = snap.pp_states.length; snap.pp_states.push(name); }
+      return k;
+    });
+    for (let k = 0; k < D.n.length; k++) {
+      let i = nameIdx.get(String(D.n[k]).toLowerCase());
+      if (i === undefined) {
+        i = S.n.length;
+        for (const key of keys) S[key].push(0);
+        nameIdx.set(String(D.n[k]).toLowerCase(), i);
+      } else if (S.pp[i] >= 0) affected.add(`p${S.pp[i]}`);
+      for (const key of keys) {
+        if (!(key in D)) continue;
+        let v = D[key][k];
+        if (key === 'c') v = v >= 0 ? fmap[v] : -1;
+        else if (key === 'ps') v = v >= 0 ? smap[v] : -1;
+        S[key][i] = v;
+      }
+      if (S.pp[i] >= 0) affected.add(`p${S.pp[i]}`);
+      changed.push(i);
+    }
+    snap.t = dl.t;
+    return { changed, affected };
+  }
+
+  // ------------------------------------------------------------ history ---
+  // The time slider puts the power and controller columns back to what they were
+  // `days` ago, from the change log: every system that changed after that moment takes
+  // its value from before its first such change. Live updates pause while it is not at now.
+  async function setHistory(days) {
+    const S = snap.sys, text = q('.m-hist-text');
+    if (days < 0 && !hist) {
+      text.textContent = 'loading...';
+      try { hist = await api('/api/map/history?days=90'); } catch (e) { text.textContent = e.message; return; }
+      const fi = (hist.fac.name || []).map((name, k) => {
+        const lc = name.toLowerCase();
+        let f = facIdx.get(lc);
+        if (f === undefined) {
+          f = snap.factions.name.length;
+          snap.factions.name.push(name); snap.factions.color.push(hist.fac.color[k]);
+          snap.factions.allegiance.push(null); snap.factions.government.push(null);
+          facIdx.set(lc, f); facRGB.push(hex(hist.fac.color[k]));
+        }
+        return f;
+      });
+      hist.ci = hist.pc.map((c) => (c >= 0 ? fi[c] : c));
+      hist.ii = hist.n.map((n) => { const i = nameIdx.get(String(n).toLowerCase()); return i === undefined ? -1 : i; });
+    }
+    if (days >= 0) {
+      if (liveCols) { S.pp = liveCols.pp; S.c = liveCols.c; liveCols = null; }
+      text.textContent = 'now';
+      q('.m-live').textContent = lastLive;
+    } else {
+      if (!liveCols) liveCols = { pp: S.pp.slice(), c: S.c.slice() };
+      const pp = liveCols.pp.slice(), c = liveCols.c.slice(), T = Date.parse(snap.t) / 1000 + days * 86400, seen = new Set();
+      for (let j = 0; j < hist.at.length; j++) {
+        const i = hist.ii[j];
+        if (hist.at[j] <= T || i < 0 || seen.has(i)) continue;
+        seen.add(i);
+        if (hist.pp[j] !== -9) pp[i] = hist.pp[j];
+        if (hist.ci[j] !== -9) c[i] = hist.ci[j];
+      }
+      S.pp = pp; S.c = c;
+      const when = new Date(T * 1000).toISOString().slice(0, 10);
+      text.textContent = `${when}, ${fmt(seen.size)} changed since`;
+      q('.m-live').textContent = !hist.at.length ? 'No control changes recorded yet: the slider fills in as the live feed reports them.'
+        : `Showing ${when}. Changes recorded since ${String(hist.from).slice(0, 10)}. Live updates pause until the slider is back at now.`;
+    }
+    colorStars();
+    if (st.terr >= 0) inTerr = territory(st.terr);
+    computeVis(); renderLegend(); renderPowerFilter();
+    if (st.sel && st.sel.kind !== 'system') renderPanel(st.sel);
+    clearTimeout(histTimer);
+    histTimer = setTimeout(buildSurfaces, 350);   // regions rebuild once the slider rests
+    dirty = true;
+    if (days >= 0) pollLive();
+  }
+
+  function startView() {
+    const c = snap.campaign || {};
+    for (const name of [c.home_system, ...(c.targets || [])]) {
+      const i = name ? nameIdx.get(String(name).toLowerCase()) : undefined;
+      if (i !== undefined) { placeCamera(sysPoint(i), 420); return; }
+    }
+    placeCamera(new THREE.Vector3(0, 0, 0), 700);
+  }
+
+  // -------------------------------------------------------------- legend ---
+  function counts() {
+    const S = snap.sys, per = new Array(powRGB.length).fill(0);
+    let none = 0, unknown = 0;
+    for (let i = 0; i < N; i++) {
+      const p = S.pp[i];
+      if (p >= 0) per[p] += 1; else if (p === -1) none += 1; else unknown += 1;
+    }
+    return { per, none, unknown };
+  }
+
+  function swatch(rgb, cls) {
+    const i = document.createElement('i');
+    i.className = cls || 'sw';
+    i.style.background = `rgb(${rgb.map((v) => Math.round(v * 255)).join(',')})`;
+    return i;
+  }
+
+  function legendRow(sw, name, count) {
+    const li = document.createElement('li');
+    const n = document.createElement('span'); n.className = 'nm'; n.textContent = name;
+    const c = document.createElement('span'); c.className = 'ct'; c.textContent = count === null ? '' : fmt(count);
+    li.append(sw, n, c);
+    return li;
+  }
+
+  function renderLegend() {
+    const ul = q('.m-legend-rows'), head = q('.m-legend-head'), foot = q('.m-legend-foot');
+    ul.textContent = ''; foot.textContent = '';
+    if (!snap) return;
+    if (st.focus) {
+      head.textContent = 'Focus';
+      ul.append(legendRow(swatch(st.focus.rgb), st.focus.name, st.focus.inf.size));
+      foot.textContent = 'Every system it is in, controlled or not. Opacity is its influence there.';
+    } else if (st.color === 'power') {
+      // The powers themselves are listed in the menu with their colors and counts.
+      head.textContent = 'Data';
+      const c = counts();
+      const seed = snap.seed;
+      if (seed && seed.powerplay && seed.at) foot.textContent = `Seed from ${String(seed.at).slice(0, 10)}. Powerplay changes every week; live data replaces it as it arrives.`;
+      else if (c.unknown) foot.textContent = 'Powerplay fills in as the live feed, your journals and your squadron report systems.';
+    } else {
+      head.textContent = 'Factions';
+      const camp = snap.campaign || {};
+      ul.append(legendRow(swatch([0.227, 0.843, 1]), camp.our_faction || 'Our faction (not set)', null));
+      ul.append(legendRow(swatch([1, 0.165, 0.165]), camp.target_faction || 'Target (not set)', null));
+      ul.append(legendRow(swatch(NO_OWNER_RGB, 'sw dot'), 'Other factions: stars in their own color', null));
+    }
+    const keys = document.createElement('div'); keys.className = 'm-keys';
+    for (const [cls, txt] of [['k solid', 'Verified (own or squadron)'], ['k dash', 'Unverified (feed or dump)'], ['k fade', 'Older data fades to gray']]) {
+      const s = document.createElement('span'); const i = document.createElement('i'); i.className = cls;
+      s.append(i, txt); keys.append(s);
+    }
+    foot.append(keys);
+  }
+
+  function updateStatus() {
+    const t = q('.m-status-text'), credit = q('.m-credit');
+    if (!snap) return;
+    const S = snap.sys;
+    const by = [0, 0, 0, 0, 0];
+    for (let i = 0; i < N; i++) if (S.src[i] >= 0) by[S.src[i]] += 1;
+    t.textContent = `${fmt(N)} systems. Seed ${fmt(by[0])}, live feed ${fmt(by[1] + by[2])} (${fmt(by[2])} confirmed), `
+      + `squadron ${fmt(by[3])}, your journal ${fmt(by[4])}.${building ? ' Building territory...' : ''}`;
+    credit.textContent = snap.seed && snap.seed.credit ? snap.seed.credit : '';
+    const line = q('.m-seedline');
+    line.textContent = snap.seed ? `seeded from ${snap.seed.source === 'spansh' ? 'Spansh' : 'EDSM'}` : 'no seed, live data only';
+  }
+
+  // ------------------------------------------------------------- camera ---
+  const sysPoint = (i) => new THREE.Vector3(snap.sys.x[i], snap.sys.y[i] * (1 - st.flat), -snap.sys.z[i]);
+
+  function viewDir() {
+    if (st.view === 'flat') return new THREE.Vector3(0, 1, 0.0001).normalize();
+    const d = camera.position.clone().sub(controls.target);
+    return d.lengthSq() > 1e-6 ? d.normalize() : new THREE.Vector3(0, 0.7, 0.7).normalize();
+  }
+
+  function placeCamera(center, dist) {
+    const dir = st.view === 'flat' ? new THREE.Vector3(0, 1, 0.0001).normalize() : new THREE.Vector3(0.25, 0.78, 0.58).normalize();
+    controls.target.copy(center);
+    camera.position.copy(center).addScaledVector(dir, dist);
+    camera.lookAt(center);
+    dirty = true;
+  }
+
+  function saveView() {
+    return { pos: camera.position.clone(), tgt: controls.target.clone(), view: st.view, flat: st.flat };
+  }
+
+  function flyTo(center, dist, then) {
+    const to = { tgt: center.clone(), pos: center.clone().addScaledVector(viewDir(), dist), flat: st.flat };
+    startFlight(to, FLY_MS, then);
+  }
+
+  function startFlight(to, ms, then) {
+    const from = { pos: camera.position.clone(), tgt: controls.target.clone(), flat: st.flat };
+    if (reduced.matches || !ms) {
+      camera.position.copy(to.pos); controls.target.copy(to.tgt); st.flat = to.flat;
+      flight = null; dirty = true;
+      if (then) then();
+      return;
+    }
+    flight = { t0: performance.now(), ms, from, to, then };
+  }
+
+  function stepFlight(now) {
+    if (!flight) return;
+    const k = Math.min(1, (now - flight.t0) / flight.ms), e = ease(k);
+    // Position and target move together on the same curve.
+    camera.position.lerpVectors(flight.from.pos, flight.to.pos, e);
+    controls.target.lerpVectors(flight.from.tgt, flight.to.tgt, e);
+    st.flat = flight.from.flat + (flight.to.flat - flight.from.flat) * e;
+    camera.lookAt(controls.target);
+    dirty = true;
+    if (k >= 1) { const then = flight.then; flight = null; finishView(); if (then) then(); }
+  }
+
+  function setView(v) {
+    if (v === st.view) return;
+    st.view = v;
+    qa('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+    const dist = camera.position.distanceTo(controls.target);
+    const dir = v === 'flat' ? new THREE.Vector3(0, 1, 0.0001).normalize() : new THREE.Vector3(0.25, 0.78, 0.58).normalize();
+    unlockControls();
+    startFlight({ tgt: controls.target.clone(), pos: controls.target.clone().addScaledVector(dir, dist), flat: v === 'flat' ? 1 : 0 }, 650);
+  }
+
+  function unlockControls() {
+    controls.minPolarAngle = 0; controls.maxPolarAngle = Math.PI;
+  }
+
+  // While something is selected the camera is locked on it: orbit and zoom pivot on it,
+  // zoom-to-cursor is off and dragging orbits instead of panning. In flat view a locked
+  // drag spins the map around the selection without tilting it.
+  function finishView() {
+    const locked = !!st.sel;
+    controls.zoomToCursor = !locked;
+    controls.enablePan = !locked;
+    if (st.view === 'flat') {
+      controls.screenSpacePanning = true;
+      controls.minPolarAngle = 0; controls.maxPolarAngle = locked ? 0.0002 : Math.PI;
+      controls.enableRotate = locked;
+      controls.mouseButtons = locked
+        ? { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }
+        : { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    } else {
+      controls.enableRotate = true;
+      controls.minPolarAngle = 0.05; controls.maxPolarAngle = 1.5;
+      controls.screenSpacePanning = false;
+      controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: locked ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN };
+    }
+  }
+
+  // ---------------------------------------------------------- selection ---
+  // Anything that opens the panel flies the camera to it first. The view is
+  // saved only when the panel opens from closed, so Back always returns to
+  // where the commander was before they started looking.
+  // Going deeper (galaxy, then a power, faction or sector, then a system) remembers the
+  // level above, so Back steps out one level at a time and finally to the view before.
+  function select(sel, center, dist) {
+    const panel = q('.m-panel');
+    if (panel.hidden) { st.saved = saveView(); st.stack = []; }
+    else if (st.sel) {
+      while (st.stack.length && LEVEL[st.stack[st.stack.length - 1].sel.kind] >= LEVEL[sel.kind]) st.stack.pop();
+      if (LEVEL[sel.kind] > LEVEL[st.sel.kind]) st.stack.push({ sel: st.sel, view: saveView() });
+    }
+    setSel(sel);
+    panel.hidden = false; root.classList.add('panel-open');
+    unlockControls();
+    flyTo(center, dist, finishView);
+    renderPanel(sel);
+  }
+
+  // Selection side effects: the territory filter follows a selected power, also while
+  // drilling into one of its systems; the sector square shows for a sector.
+  function setSel(sel) {
+    st.sel = sel;
+    let terr = -1;
+    if (sel && sel.kind === 'power') terr = sel.p;
+    else if (sel && st.stack.some((x) => x.sel.kind === 'power')) terr = st.stack.find((x) => x.sel.kind === 'power').sel.p;
+    if (terr !== st.terr) { st.terr = terr; inTerr = terr >= 0 ? territory(terr) : null; computeVis(); }
+    sectorLine.visible = !!sel && sel.kind === 'sector';
+    if (sectorLine.visible) {
+      const x0 = sel.ix * 100, z0 = sel.iz * 100, a = sectorLine.geometry.attributes.position;
+      a.setXYZ(0, x0, 0, -z0); a.setXYZ(1, x0 + 100, 0, -z0); a.setXYZ(2, x0 + 100, 0, -(z0 + 100)); a.setXYZ(3, x0, 0, -(z0 + 100));
+      a.needsUpdate = true; sectorLine.geometry.computeBoundingSphere();
+    }
+    q('.m-locked').textContent = sel ? `Locked on: ${sel.name}` : '';
+    if (snap) { renderLegend(); renderPowerFilter(); }
+    dirty = true;
+  }
+
+  function closePanel() {
+    q('.m-panel').hidden = true; root.classList.remove('panel-open');
+    st.saved = null; st.stack = [];
+    setSel(null);
+    if (!flight) finishView();
+  }
+
+  function back() {
+    if (st.stack.length) {
+      const prev = st.stack.pop();
+      setSel(prev.sel);
+      renderPanel(prev.sel);
+      st.view = prev.view.view;
+      qa('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === st.view));
+      unlockControls();
+      startFlight({ pos: prev.view.pos, tgt: prev.view.tgt, flat: prev.view.flat }, FLY_MS, finishView);
+      return;
+    }
+    const saved = st.saved;
+    if (!saved) { closePanel(); return; }
+    st.view = saved.view;
+    qa('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === saved.view));
+    unlockControls();
+    startFlight({ pos: saved.pos, tgt: saved.tgt, flat: saved.flat }, FLY_MS, () => { finishView(); });
+    closePanel();
+  }
+
+  function selectSystem(i) {
+    if (!Number.isInteger(i) || i < 0 || i >= N) return;
+    select({ kind: 'system', i, name: snap.sys.n[i] }, sysPoint(i), SYSTEM_DIST);
+  }
+
+  function selectFaction(fname) {
+    const S = snap.sys;
+    const fi = snap.factions.name.findIndex((n) => n.toLowerCase() === fname.toLowerCase());
+    const pts = [];
+    for (let i = 0; i < N; i++) if (S.c[i] === fi) pts.push(sysPoint(i));
+    if (!pts.length) return false;
+    const box = new THREE.Box3().setFromPoints(pts);
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const dist = Math.max(SYSTEM_DIST, (sphere.radius + 20) / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)));
+    select({ kind: 'faction', fi, name: snap.factions.name[fi], count: pts.length }, sphere.center, dist);
+    return true;
+  }
+
+  // Frame a set of points: centre and a distance that fits them on screen.
+  function frameOf(idx) {
+    if (!idx.length) return null;
+    const box = new THREE.Box3();
+    for (const i of idx) box.expandByPoint(sysPoint(i));
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const dist = Math.max(SYSTEM_DIST, (sphere.radius + 20) / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)));
+    return { center: sphere.center, dist: Math.min(dist, 60000) };
+  }
+
+  function selectPower(p) {
+    if (!snap) return;
+    if (st.sel && st.sel.kind === 'power' && st.sel.p === p) { back(); return; }
+    const S = snap.sys, idx = [];
+    for (let i = 0; i < N; i++) if (S.pp[i] === p) idx.push(i);
+    const f = frameOf(idx);
+    if (!f) { note(`No systems for ${snap.powers.name[p]} in the map data yet.`); return; }
+    select({ kind: 'power', p, name: snap.powers.name[p], count: idx.length }, f.center, f.dist);
+  }
+
+  function selectGalaxy() {
+    if (!snap || !N) return;
+    const idx = [];
+    for (let i = 0; i < N; i++) if (vis[i]) idx.push(i);
+    const f = frameOf(idx.length ? idx : [...Array(N).keys()]);
+    select({ kind: 'galaxy', name: 'Whole galaxy' }, f.center, f.dist);
+  }
+
+  function selectSector(ix, iz) {
+    const x0 = ix * 100, z0 = iz * 100;
+    select({ kind: 'sector', ix, iz, name: `Sector x ${x0} to ${x0 + 100}, z ${z0} to ${z0 + 100}` },
+      new THREE.Vector3(x0 + 50, 0, -(z0 + 50)), 190);
+  }
+
+  // The point on the galactic plane under the cursor, in Elite x and z.
+  const ray = new THREE.Raycaster();
+  const planeY0 = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  function planeHit(px, py) {
+    ray.setFromCamera(new THREE.Vector2(px / canvas.clientWidth * 2 - 1, 1 - py / canvas.clientHeight * 2), camera);
+    const hit = ray.ray.intersectPlane(planeY0, new THREE.Vector3());
+    return hit ? { x: hit.x, z: -hit.z } : null;
+  }
+
+  // The shown controlled system whose shell the cursor is over, nearest the camera.
+  function shellHit(px, py) {
+    ray.setFromCamera(new THREE.Vector2(px / canvas.clientWidth * 2 - 1, 1 - py / canvas.clientHeight * 2), camera);
+    const o = ray.ray.origin, d = ray.ray.direction, S = snap.sys, fy = 1 - st.flat, c = snap.campaign || {};
+    const ours = new Set([c.our_faction, c.target_faction].filter(Boolean).map((n) => n.toLowerCase()));
+    let best = -1, bt = Infinity;
+    for (let i = 0; i < N; i++) {
+      if (!shown(i)) continue;
+      if (st.focus ? !st.focus.inf.has(i) : (st.color === 'power' ? S.pp[i] < 0 : !(S.c[i] >= 0 && ours.has(snap.factions.name[S.c[i]].toLowerCase())))) continue;
+      const ex = S.x[i] - o.x, ey = S.y[i] * fy - o.y, ez = -S.z[i] - o.z;
+      const t = ex * d.x + ey * d.y + ez * d.z;
+      if (t <= 0 || t >= bt) continue;
+      if (ex * ex + ey * ey + ez * ez - t * t <= SHELL * SHELL) { bt = t; best = i; }
+    }
+    return best;
+  }
+
+  async function setFocus(name) {
+    if (!name) {
+      st.focus = null;
+      removeSurface('focus'); pending.delete('focus');
+    } else {
+      let d;
+      try { d = await api(`/api/map/faction?name=${encodeURIComponent(name)}`); } catch (e) { note(e.message); return; }
+      const inf = new Map();
+      (d.n || []).forEach((n, k) => { const i = nameIdx.get(String(n).toLowerCase()); if (i !== undefined) inf.set(i, Number(d.inf[k]) || 0); });
+      if (!inf.size) { note(`No presence data for ${name} yet.`); return; }
+      st.focus = { name: d.faction || name, rgb: hex(d.color || '#ffffff'), inf };
+      postGroups([focusGroup()]);
+    }
+    q('.m-focus').hidden = !st.focus;
+    q('.m-focus-name').textContent = st.focus ? st.focus.name : '';
+    computeVis(); colorStars(); renderLegend();
+    if (st.sel) renderPanel(st.sel);
+  }
+
+  async function setFactionColor(name, color) {
+    try {
+      const r = await api('/api/map/color', { faction: name, color });
+      const fi = snap.factions.name.findIndex((n) => n.toLowerCase() === name.toLowerCase());
+      if (fi >= 0 && r.color) { snap.factions.color[fi] = r.color; facRGB[fi] = hex(r.color); colorStars(); }
+      note(color ? `${name} is now drawn in ${r.color}.` : `${name} is back to its own color.`);
+    } catch (e) { note(e.message); }
+  }
+
+  function colorControl(name, current) {
+    const wrap = document.createElement('span'); wrap.className = 'm-colorctl';
+    const inp = document.createElement('input'); inp.type = 'color'; inp.value = /^#[0-9a-f]{6}$/i.test(current || '') ? current : '#888888';
+    inp.title = `Color for ${name}`;
+    inp.addEventListener('change', () => setFactionColor(name, inp.value));
+    const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'm-link'; reset.textContent = 'Reset';
+    reset.addEventListener('click', () => setFactionColor(name, null));
+    wrap.append(inp, reset);
+    return wrap;
+  }
+
+  function focusButton(name) {
+    const on = st.focus && st.focus.name.toLowerCase() === name.toLowerCase();
+    return button(on ? 'Stop focus' : 'Focus', () => setFocus(on ? null : name));
+  }
+
+  // ---------------------------------------------------- bookmarks, sharing ---
+  let bookmarks = [], squad = { linked: false, bookmarks: [] };
+
+  // What a bookmark or a map link remembers: the selection, the camera and the filters.
+  function currentView() {
+    const sel = st.sel;
+    let s = null;
+    if (sel) {
+      if (sel.kind === 'system' || sel.kind === 'faction') s = { kind: sel.kind, name: sel.name };
+      else if (sel.kind === 'power') s = { kind: 'power', name: sel.name };
+      else if (sel.kind === 'sector') s = { kind: 'sector', ix: sel.ix, iz: sel.iz };
+      else if (sel.kind === 'galaxy') s = { kind: 'galaxy' };
+    }
+    const r = (v) => [v.x, v.y, v.z].map((n) => Math.round(n * 100) / 100);
+    return { v: 1, sel: s, cam: { pos: r(camera.position), tgt: r(controls.target) }, view: st.view, color: st.color, op: st.op,
+      hidden: [...st.hidden], height: st.height, ov: { ...st.ov } };
+  }
+
+  function applyView(v) {
+    if (!v || !v.cam || !Array.isArray(v.cam.pos) || !Array.isArray(v.cam.tgt)) { note('That map link is not valid.'); return false; }
+    const num = (a) => a.length === 3 && a.every((n) => Number.isFinite(n) && Math.abs(n) <= 100000);
+    if (!num(v.cam.pos) || !num(v.cam.tgt)) { note('That map link is not valid.'); return false; }
+    if (v.color === 'power' || v.color === 'faction') setColor(v.color);
+    if (v.op === 'inf' || v.op === 'lead') { st.op = v.op; qa('[data-op]').forEach((b) => b.classList.toggle('on', b.dataset.op === st.op)); }
+    if (v.ov && typeof v.ov === 'object') {
+      for (const k of Object.keys(st.ov)) if (k in v.ov) st.ov[k] = !!v.ov[k];
+      qa('[data-ov]').forEach((c) => { c.checked = !!st.ov[c.dataset.ov]; });
+      routeLine.visible = routeDots.visible = st.ov.route && route.hops.length > 1;
+    }
+    if (Array.isArray(v.hidden)) { st.hidden = new Set(v.hidden.filter((h) => PP_CODES.includes(h))); filterChanged(); }
+    if ([0, 25, 50, 100, 250].includes(v.height)) setHeight(v.height);
+    const s = v.sel;
+    let ok = true;
+    if (s && s.kind === 'system') { const i = nameIdx.get(String(s.name || '').toLowerCase()); if (i !== undefined) selectSystem(i); else ok = false; }
+    else if (s && s.kind === 'faction') ok = !!selectFaction(String(s.name || ''));
+    else if (s && s.kind === 'power') { const p = snap.powers.name.findIndex((n) => n === s.name); if (p >= 0) selectPower(p); else ok = false; }
+    else if (s && s.kind === 'sector' && Number.isInteger(s.ix) && Number.isInteger(s.iz)) selectSector(s.ix, s.iz);
+    else if (s && s.kind === 'galaxy') selectGalaxy();
+    else if (!q('.m-panel').hidden) closePanel();
+    if (!ok) note(`${s.name || 'That selection'} is not in your map data; showing the same place instead.`);
+    const view = v.view === 'flat' ? 'flat' : '3d';
+    st.view = view;
+    qa('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+    startFlight({ pos: new THREE.Vector3(...v.cam.pos), tgt: new THREE.Vector3(...v.cam.tgt), flat: view === 'flat' ? 1 : 0 }, FLY_MS, finishView);
+    return true;
+  }
+
+  function mapLink() { return `#map/view=${encodeView(currentView())}`; }
+
+  // A short text for Discord or in-game chat. Names are the data's own.
+  function shareText(sel) {
+    const S = snap.sys, at = (i) => `(x ${Math.round(S.x[i])}, y ${Math.round(S.y[i])}, z ${Math.round(S.z[i])})`;
+    const pw = (i) => (S.pp[i] >= 0 ? snap.powers.name[S.pp[i]] : (S.pp[i] === -1 ? 'none' : 'not known'));
+    if (sel.kind === 'system') {
+      const i = sel.i, c = S.c[i] >= 0 ? snap.factions.name[S.c[i]] : 'no controlling faction';
+      return `${S.n[i]} ${at(i)}, controlled by ${c}, Power: ${pw(i)}`;
+    }
+    if (sel.kind === 'sector') {
+      const a = sectorAnchor(sel);
+      if (a < 0) return `Sector x ${sel.ix * 100} to ${sel.ix * 100 + 100}, z ${sel.iz * 100} to ${sel.iz * 100 + 100}, 100 ly, no systems`;
+      const per = new Map();
+      for (let i = 0; i < N; i++) if (inSector(sel, i) && S.pp[i] >= 0) per.set(S.pp[i], (per.get(S.pp[i]) || 0) + 1);
+      const top = [...per].sort((x, y) => y[1] - x[1])[0];
+      return `Sector around ${S.n[a]} ${at(a)}, 100 ly, Power: ${top ? snap.powers.name[top[0]] : 'none'}`;
+    }
+    if (sel.kind === 'power') return `${sel.name}: ${fmt(sel.count)} systems controlled`;
+    if (sel.kind === 'faction') return `${sel.name}: controls ${fmt(sel.count)} systems`;
+    return `Whole galaxy: ${fmt(N)} systems in the map data`;
+  }
+  const inSector = (sel, i) => { const S = snap.sys; return S.x[i] >= sel.ix * 100 && S.x[i] < sel.ix * 100 + 100 && S.z[i] >= sel.iz * 100 && S.z[i] < sel.iz * 100 + 100; };
+  function sectorAnchor(sel) {
+    let best = -1;
+    for (let i = 0; i < N; i++) if (inSector(sel, i) && (best < 0 || snap.sys.pop[i] > snap.sys.pop[best])) best = i;
+    return best;
+  }
+
+  async function copy(text, what) {
+    try { await navigator.clipboard.writeText(text); note(`${what} copied.`); }
+    catch (e) { note(`Could not use the clipboard. ${what}: ${text}`); }
+  }
+
+  function shareActions(sel) {
+    const acts = q('.m-actions');
+    acts.append(button('Bookmark', () => addBookmark(sel)));
+    if (squad.linked) acts.append(button('Share to squadron', async () => {
+      const r = await bookmarkAction({ action: 'add', name: sel.name, view: currentView() });
+      if (r) { setBms(true); await squadAction({ action: 'share', id: r.bookmark.id }); }
+    }));
+    acts.append(button('Copy share text', () => copy(shareText(sel), 'Share text')));
+    acts.append(button('Copy map link', () => copy(mapLink(), 'Map link (paste it into the map search to open it)')));
+    const anchor = sel.kind === 'system' ? snap.sys.n[sel.i] : (sel.kind === 'sector' ? (sectorAnchor(sel) >= 0 ? snap.sys.n[sectorAnchor(sel)] : null) : null);
+    if (anchor) acts.append(button('Ask the advisor', () => ask(anchor)));
+  }
+
+  async function ask(name) {
+    if (!SAFE.test(name)) { note('Refused: not a plain system name.'); return; }
+    try {
+      const d = await api('/api/map/ask', { system: name });
+      if (!d.ok) { note(d.error || 'Refused.'); return; }
+      if (d.mode === 'covas') { note(`Sent to COVAS:NEXT: "Brief me on the sector around ${d.system}."`); return; }
+      note(d.reply || 'No brief.');
+    } catch (e) { note(e.message); }
+  }
+
+  async function loadBookmarks(refresh) {
+    try {
+      const r = (await api(`/api/map/bookmarks${refresh ? '?refresh=1' : ''}`)) || {};
+      bookmarks = r.bookmarks || [];
+      if (r.squad) squad = r.squad;
+      if (r.squad && r.squad.note) note(r.squad.note);
+    } catch (e) { bookmarks = []; }
+    renderBookmarks();
+  }
+
+  async function squadAction(body) {
+    try {
+      const r = await api('/api/map/bookmarks', body);
+      if (!r.ok) { note(r.error || 'Not done.'); return; }
+      squad = { linked: r.linked, bookmarks: r.bookmarks || [], can_remove_any: r.can_remove_any };
+      note(r.note || '');
+      renderBookmarks();
+    } catch (e) { note(e.message); }
+  }
+
+  async function bookmarkAction(body) {
+    try {
+      const r = await api('/api/map/bookmarks', body);
+      if (!r.ok) { note(r.error || 'Not saved.'); return null; }
+      bookmarks = r.bookmarks || [];
+      renderBookmarks();
+      return r;
+    } catch (e) { note(e.message); return null; }
+  }
+
+  async function addBookmark(sel) {
+    const r = await bookmarkAction({ action: 'add', name: sel.name, view: currentView() });
+    if (!r) return;
+    setBms(true);
+    note(`Bookmarked as "${r.bookmark.name}". Rename it in the Bookmarks list.`);
+  }
+
+  const KIND_TEXT = { system: 'system', faction: 'faction', power: 'power', sector: 'sector', galaxy: 'galaxy' };
+  function renderBookmarks() {
+    const ul = q('.m-bmrows');
+    ul.textContent = '';
+    q('.m-bmcount').textContent = bookmarks.length ? `(${bookmarks.length})` : '';
+    q('.m-bmempty').hidden = bookmarks.length > 0;
+    for (const b of bookmarks) {
+      const li = document.createElement('li');
+      const go = document.createElement('button'); go.type = 'button'; go.className = 'm-link nm'; go.textContent = b.name;
+      go.title = 'Fly there';
+      go.addEventListener('click', () => applyView(b.view));
+      const meta = document.createElement('span'); meta.className = 'meta';
+      meta.textContent = `${b.view.sel ? KIND_TEXT[b.view.sel.kind] : 'view'}, ${b.saved ? b.saved.slice(0, 10) : ''}`;
+      const ren = document.createElement('button'); ren.type = 'button'; ren.className = 'm-link'; ren.textContent = 'Rename';
+      ren.addEventListener('click', () => {
+        const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 60; inp.value = b.name; inp.className = 'm-bmname';
+        go.replaceWith(inp); inp.focus(); inp.select();
+        const done = (save) => { if (save && inp.value.trim() && inp.value.trim() !== b.name) bookmarkAction({ action: 'rename', id: b.id, name: inp.value.trim() }); else renderBookmarks(); };
+        inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') done(true); else if (ev.key === 'Escape') done(false); ev.stopPropagation(); });
+        inp.addEventListener('blur', () => done(true));
+      });
+      const del = document.createElement('button'); del.type = 'button'; del.className = 'm-link'; del.textContent = 'Delete';
+      del.addEventListener('click', () => bookmarkAction({ action: 'delete', id: b.id }));
+      const tools = document.createElement('span'); tools.className = 'tools'; tools.append(ren, del);
+      if (squad.linked) {
+        const shared = squad.bookmarks.find((x) => x.mine && x.id === b.id);
+        const sh = document.createElement('button'); sh.type = 'button'; sh.className = 'm-link';
+        sh.textContent = shared ? 'Unshare' : 'Share';
+        sh.title = shared ? 'Take it back from the squadron' : 'Share to squadron';
+        sh.addEventListener('click', () => squadAction(shared ? { action: 'unshare', seq: shared.seq } : { action: 'share', id: b.id }));
+        tools.prepend(sh);
+      }
+      li.append(go, meta, tools);
+      ul.append(li);
+    }
+    // Shared by squadron: other people's names, rendered as text; their views were checked by the plugin.
+    const box = q('.m-squadbm'), sq = q('.m-sqrows');
+    box.hidden = !squad.linked;
+    sq.textContent = '';
+    const theirs = (squad.bookmarks || []).filter((x) => !x.mine);
+    q('.m-sqempty').hidden = theirs.length > 0;
+    for (const b of theirs) {
+      const li = document.createElement('li');
+      const go = document.createElement('button'); go.type = 'button'; go.className = 'm-link nm'; go.textContent = b.name;
+      go.title = 'Fly there';
+      go.addEventListener('click', () => applyView(b.view));
+      const meta = document.createElement('span'); meta.className = 'meta';
+      meta.textContent = `${b.view.sel ? KIND_TEXT[b.view.sel.kind] : 'view'}, shared by ${b.commander}${b.shared ? `, ${b.shared.slice(0, 10)}` : ''}`;
+      const tools = document.createElement('span'); tools.className = 'tools';
+      const keep = document.createElement('button'); keep.type = 'button'; keep.className = 'm-link'; keep.textContent = 'Keep';
+      keep.title = 'Copy into your own bookmarks';
+      keep.addEventListener('click', () => bookmarkAction({ action: 'add', name: b.name, view: b.view }).then((r) => { if (r) note(`Kept "${b.name}" in your bookmarks.`); }));
+      tools.append(keep);
+      if (squad.can_remove_any) {
+        const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'm-link'; rm.textContent = 'Remove';
+        rm.title = 'Remove it from the squadron (owner and officers)';
+        rm.addEventListener('click', () => squadAction({ action: 'unshare', seq: b.seq }));
+        tools.append(rm);
+      }
+      li.append(go, meta, tools);
+      sq.append(li);
+    }
+  }
+  // ------------------------------------------------------ recommendations ---
+  const REC_LABELS = 12;   // the best few get a name on the map; the menu lists the rest
+  function indexRecs() {
+    recIdx = new Map();
+    if (!snap) return;
+    for (const r of recs.recs || []) {
+      const i = nameIdx.get(String(r.name || '').toLowerCase());
+      if (i !== undefined && !recIdx.has(i)) recIdx.set(i, r);
+    }
+  }
+  async function loadRecs() {
+    let d;
+    try { d = await api('/api/map/recs'); } catch (e) { return; }
+    if (!d || !Array.isArray(d.recs)) return;
+    recs = { recs: d.recs, sectors: Array.isArray(d.sectors) ? d.sectors : [], basis: Array.isArray(d.basis) ? d.basis : [], hint: d.hint || null };
+    indexRecs();
+    renderRecs();
+    const a = [];
+    for (const sc of recs.sectors) {
+      if (!Number.isInteger(sc.ix) || !Number.isInteger(sc.iz)) continue;
+      const x0 = sc.ix * 100, x1 = x0 + 100, z0 = -sc.iz * 100, z1 = z0 - 100;   // the map's z runs the other way
+      a.push(x0, 0, z0, x1, 0, z0, x1, 0, z0, x1, 0, z1, x1, 0, z1, x0, 0, z1, x0, 0, z1, x0, 0, z0);
+    }
+    recSecGeo.setAttribute('position', new THREE.Float32BufferAttribute(a, 3));
+    dirty = true;
+  }
+  function renderRecs() {
+    q('.m-rccount').textContent = recs.recs.length ? `(${recs.recs.length})` : '';
+    q('.m-rcbasis').textContent = recs.hint || (recs.basis.length ? `For ${recs.basis.join('; ')}.` : '');
+    const ul = q('.m-rcrows');
+    ul.textContent = '';
+    for (const r of recs.recs.slice(0, 30)) {
+      const li = document.createElement('li');
+      const go = document.createElement('button'); go.type = 'button'; go.className = 'm-link nm';
+      const tag = document.createElement('span'); tag.className = 'm-rctag'; tag.textContent = r.verb;
+      go.append(tag, ` ${r.name}`);
+      go.title = (r.missions || []).join('\n');
+      go.addEventListener('click', () => {
+        const i = nameIdx.get(String(r.name).toLowerCase());
+        if (i !== undefined) selectSystem(i); else note(`${r.name} is not in the map data yet.`);
+      });
+      const why = document.createElement('div'); why.className = 'meta'; why.textContent = (r.reasons || [])[0] || '';
+      li.append(go, why);
+      ul.append(li);
+    }
+    const sec = q('.m-rcsec'), su = q('.m-rcsrows');
+    su.textContent = '';
+    sec.hidden = !recs.sectors.length;
+    for (const sc of recs.sectors) {
+      const li = document.createElement('li');
+      const go = document.createElement('button'); go.type = 'button'; go.className = 'm-link nm';
+      go.textContent = `Around ${sc.top}`;
+      go.addEventListener('click', () => selectSector(sc.ix, sc.iz));
+      const ct = document.createElement('span'); ct.className = 'ct'; ct.textContent = `${sc.n} picks`;
+      li.append(go, ct);
+      su.append(li);
+    }
+  }
+  function recSection(list) {
+    // Why and what to do, as a heading and plain lists (no box), for the panel.
+    const wrap = document.createElement('div'); wrap.className = 'm-rec';
+    for (const r of list) {
+      const h = document.createElement('div'); h.className = 'm-rechead';
+      const tag = document.createElement('span'); tag.className = 'm-rctag'; tag.textContent = r.verb;
+      h.append(tag, list.length > 1 ? ` ${r.name}` : ' What to do here');
+      const why = document.createElement('p'); why.textContent = (r.reasons || []).join(' ');
+      const ul = document.createElement('ul');
+      for (const m of r.missions || []) { const li = document.createElement('li'); li.textContent = m; ul.append(li); }
+      wrap.append(h, why, ul);
+    }
+    return wrap;
+  }
+  function setRecsOpen(open) {
+    q('.m-recs').hidden = !open;
+    const t = q('.m-rctoggle'); t.setAttribute('aria-expanded', String(open)); t.classList.toggle('open', open);
+    store('edmap-recs-open', open ? '1' : '0');
+  }
+
+  function setBms(open) {
+    q('.m-bms').hidden = !open;
+    const t = q('.m-bmtoggle'); t.setAttribute('aria-expanded', String(open)); t.classList.toggle('open', open);
+    store('edmap-bms-open', open ? '1' : '0');
+  }
+
+  function row(label, value) {
+    const d = document.createElement('div'); d.className = 'kv';
+    const k = document.createElement('span'); k.className = 'k'; k.textContent = label;
+    const v = document.createElement('span'); v.className = 'v'; v.textContent = value;
+    d.append(k, v);
+    return d;
+  }
+
+  function button(text, fn, primary) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = text; if (primary) b.className = 'primary';
+    b.addEventListener('click', fn);
+    return b;
+  }
+
+  const note = (t) => { q('.m-note').textContent = t || ''; };
+
+  async function renderPanel(sel) {
+    await renderPanelBody(sel);
+    if (st.sel === sel) shareActions(sel);
+  }
+
+  async function renderPanelBody(sel) {
+    const title = q('.m-title'), body = q('.m-body'), acts = q('.m-actions');
+    title.textContent = sel.name; body.textContent = ''; acts.textContent = ''; note('');
+    const S = snap.sys;
+    if (sel.kind === 'faction') {
+      body.append(row('Controls', `${fmt(sel.count)} systems in the map data`));
+      acts.append(focusButton(sel.name));
+      if (st.color === 'faction') {
+        const fi = snap.factions.name.findIndex((n) => n.toLowerCase() === sel.name.toLowerCase());
+        const r = row('Color', ''); r.querySelector('.v').append(colorControl(sel.name, fi >= 0 ? snap.factions.color[fi] : null)); body.append(r);
+      }
+      try {
+        const d = await api(`/api/map/faction?name=${encodeURIComponent(sel.name)}`);
+        if (st.sel !== sel) return;
+        body.append(row('Present in', `${fmt(d.n.length)} systems`));
+      } catch (e) { note(e.message); }
+      return;
+    }
+    if (sel.kind === 'power') {
+      body.append(row('Controls', `${fmt(sel.count)} systems in the map data`));
+      body.append(row('Shown', 'only systems inside its territory. Back steps out.'));
+      try {
+        const d = await api(`/api/map/power?name=${encodeURIComponent(sel.name)}`);
+        if (st.sel !== sel || !d || d.error) return;
+        body.append(row('Population', fmt(d.population)));
+        for (const [state, n] of Object.entries(d.states || {})) body.append(row(state, `${fmt(n)} systems`));
+        body.append(row('This cycle', d.cycle_systems
+          ? `reinforcement ${fmt(d.reinforcement)}, undermining ${fmt(d.undermining)} (live feed, ${fmt(d.cycle_systems)} systems)`
+          : 'not reported yet: the dumps don\'t carry it, the live feed fills it in'));
+      } catch (e) { note(e.message); }
+      return;
+    }
+    if (sel.kind === 'galaxy') {
+      const c = counts();
+      let pop = 0, shownN = 0;
+      for (let i = 0; i < N; i++) if (vis[i]) { pop += S.pop[i]; shownN += 1; }
+      body.append(row('Systems', `${fmt(N)} in the map data, ${fmt(shownN)} shown`));
+      body.append(row('Population', fmt(pop)));
+      body.append(row('No power', `${fmt(c.none)} systems`));
+      if (c.unknown) body.append(row('Powerplay not known', `${fmt(c.unknown)} systems`));
+      const order = [...Array(12).keys()].sort((a, b) => c.per[b] - c.per[a]);
+      const ol = document.createElement('ol'); ol.className = 'm-list';
+      for (const k of order) {
+        const li = document.createElement('li');
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'm-link';
+        b.append(swatch(powRGB[k]), ` ${snap.powers.name[k]}`);
+        b.addEventListener('click', () => selectPower(k));
+        const ct = document.createElement('span'); ct.className = 'ct'; ct.textContent = `${fmt(c.per[k])} systems`;
+        li.append(b, ct); ol.append(li);
+      }
+      body.append(ol);
+      return;
+    }
+    if (sel.kind === 'sector') {
+      const x0 = sel.ix * 100, z0 = sel.iz * 100, idx = [], per = new Map();
+      let pop = 0, conf = 0;
+      for (let i = 0; i < N; i++) {
+        if (S.x[i] < x0 || S.x[i] >= x0 + 100 || S.z[i] < z0 || S.z[i] >= z0 + 100 || !shown(i)) continue;
+        idx.push(i); pop += S.pop[i];
+        if (S.fl[i] & 1) conf += 1;
+        if (S.pp[i] >= 0) per.set(S.pp[i], (per.get(S.pp[i]) || 0) + 1);
+      }
+      body.append(row('Systems', `${fmt(idx.length)}${st.height > 0 ? `, within ${st.height} ly up and down` : ', every height'}`));
+      body.append(row('Population', fmt(pop)));
+      body.append(row('Wars and elections', fmt(conf)));
+      const inRecs = st.ov.recs ? idx.filter((i) => recIdx.has(i)).map((i) => recIdx.get(i)) : [];
+      if (inRecs.length) body.append(recSection(inRecs.sort((a, b) => b.score - a.score).slice(0, 6)));
+      for (const [k, n] of [...per].sort((a, b) => b[1] - a[1])) body.append(row(snap.powers.name[k], `${fmt(n)} systems`));
+      idx.sort((a, b) => S.pop[b] - S.pop[a]);
+      if (idx.length) {
+        const ol = document.createElement('ol'); ol.className = 'm-list';
+        for (const i of idx.slice(0, 8)) {
+          const li = document.createElement('li');
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'm-link'; b.textContent = S.n[i];
+          b.addEventListener('click', () => selectSystem(i));
+          const ct = document.createElement('span'); ct.className = 'ct'; ct.textContent = fmt(S.pop[i]);
+          li.append(b, ct); ol.append(li);
+        }
+        body.append(row('Biggest', ''), ol);
+      }
+      return;
+    }
+    let d;
+    try { d = await api(`/api/map/system?name=${encodeURIComponent(sel.name)}`); } catch (e) { note(e.message); return; }
+    if (st.sel !== sel) return;
+    if (!d || d.error) { note('No details for this system.'); return; }
+    const pp = d.powerplay || {};
+    const rec = st.ov.recs && recIdx.get(sel.i);
+    if (rec) body.append(recSection([rec]));
+    body.append(row('Controlled by', d.controller || 'nobody yet'));
+    body.append(row('Population', fmt(d.population)));
+    body.append(row('Powerplay', !pp.known ? 'not known yet' : (pp.power ? `${pp.power}${pp.state ? `, ${pp.state}` : ''}` : `no power${pp.state ? `, ${pp.state}` : ''}`)));
+    if (pp.known) body.append(row('Powerplay data', `${pp.source}, ${pp.age}`));
+    if (pp.control_progress !== undefined && pp.control_progress !== null) body.append(row('Control progress', `${Math.round(pp.control_progress * 100)}%`));
+    if (pp.reinforcement || pp.undermining) body.append(row('This cycle', `reinforcement ${fmt(pp.reinforcement)}, undermining ${fmt(pp.undermining)}`));
+    body.append(row('Faction data', `${d.source}, ${d.age}`));
+    body.append(row('Position', `${d.x.toFixed(1)}, ${d.y.toFixed(1)}, ${d.z.toFixed(1)} ly from Sol`));
+    const ol = document.createElement('ol'); ol.className = 'm-facs';
+    for (const f of d.factions || []) {
+      const li = document.createElement('li');
+      const top = document.createElement('div'); top.className = 'n';
+      const nm = document.createElement('span'); nm.textContent = f.name;
+      if (d.controller && f.name.toLowerCase() === d.controller.toLowerCase()) {
+        const c = document.createElement('span'); c.className = 'c'; c.textContent = 'CONTROLS'; nm.append(c);
+      }
+      const pc = document.createElement('span'); pc.textContent = `${Number(f.influence || 0).toFixed(1)}%`;
+      top.append(nm, pc);
+      const tools = document.createElement('div'); tools.className = 'tools';
+      const fb = focusButton(f.name); fb.className = 'm-link'; tools.append(fb);
+      if (st.color === 'faction') tools.append(colorControl(f.name, f.color));
+      const bar = document.createElement('div'); bar.className = 'bar';
+      const fill = document.createElement('i');
+      fill.style.width = `${Math.max(Number(f.influence || 0), 0.5)}%`;
+      fill.style.background = f.color;
+      bar.append(fill);
+      li.append(top, bar, tools);
+      if (f.states && f.states.length) { const s = document.createElement('div'); s.className = 'st'; s.textContent = f.states.join(', '); li.append(s); }
+      ol.append(li);
+    }
+    body.append(ol);
+    for (const c of d.conflicts || []) {
+      if (!c || !c.a) continue;
+      body.append(row(String(c.type || 'Conflict'), `${c.a} ${c.a_days ?? 0} against ${c.b} ${c.b_days ?? 0} days won`));
+    }
+    acts.append(button(covas === false ? 'Copy name' : 'Plot route', () => plot(d.name), true));
+    acts.append(button(d.is_target ? 'Already a target' : 'Add to targets', () => addTarget(d.name)));
+    if (embedded) {
+      acts.append(button('Brief', () => root.dispatchEvent(new CustomEvent('edmap:action', { bubbles: true, detail: { action: 'brief', system: d.name } }))));
+      acts.append(button('Simulate', () => root.dispatchEvent(new CustomEvent('edmap:action', { bubbles: true, detail: { action: 'simulate', system: d.name } }))));
+    }
+  }
+
+  async function plot(name) {
+    if (!SAFE.test(name)) { note('Refused: not a plain system name.'); return; }
+    try {
+      const d = await api('/api/map/plot', { system: name });
+      if (d.mode === 'covas') {
+        note(`Sent to COVAS:NEXT: "Plot a route to ${d.system}." The route shows here once the game has plotted it.`);
+        for (const ms of [4000, 10000, 20000]) setTimeout(loadRoute, ms);   // the game writes NavRoute.json a few seconds later
+        return;
+      }
+      try { await navigator.clipboard.writeText(d.system); note(`COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
+      catch (e) { note(`COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
+    } catch (e) { note(e.message); }
+  }
+
+  async function addTarget(name) {
+    try {
+      const o = await api('/api/overview');
+      const list = (o.targets || []).slice();
+      if (list.some((t) => String(t).toLowerCase() === name.toLowerCase())) { note(`${name} is already a target.`); return; }
+      list.push(name);
+      const r = await api('/api/targets', { targets: list });
+      note(r.note || 'Added.');
+      tset.add(name.toLowerCase());
+      const i = nameIdx.get(name.toLowerCase());
+      if (i !== undefined && stars) { targetIdx.push(i); stars.geometry.attributes.aTgt.array[i] = 1; stars.geometry.attributes.aTgt.needsUpdate = true; dirty = true; }
+    } catch (e) { note(e.message); }
+  }
+
+  // ------------------------------------------------------ labels, drops ---
+  const labelPool = [];
+  const labelsEl = q('.m-labels');
+  // Labels are reused and only touched when something about them changed; they move by
+  // transform, which needs no layout.
+  function label(i, n, cls, x, y, text) {
+    let el = labelPool[n];
+    if (!el) { el = document.createElement('span'); labelsEl.appendChild(el); labelPool[n] = el; }
+    const t = text || snap.sys.n[i];
+    if (el._t !== t) { el.textContent = t; el._t = t; }
+    if (el.className !== cls) el.className = cls;
+    if (el.hidden) el.hidden = false;
+    el.style.transform = `translate(${(x + 10).toFixed(1)}px, ${y.toFixed(1)}px) translateY(-50%)`;
+    return el;
+  }
+  // Screen position of system i, written into out; false when behind the camera.
+  const VP = new THREE.Matrix4();
+  function screenInto(i, out, w, h) {
+    const S = snap.sys, e = VP.elements;
+    const x = S.x[i], y = S.y[i] * (1 - st.flat), z = -S.z[i];
+    const cw = e[3] * x + e[7] * y + e[11] * z + e[15];
+    if (cw <= 0) return false;
+    out[0] = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / cw + 1) / 2 * w;
+    out[1] = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / cw) / 2 * h;
+    return true;
+  }
+  function screenXYZ(x, y, z, out, w, h) {
+    const e = VP.elements;
+    y *= 1 - st.flat; z = -z;
+    const cw = e[3] * x + e[7] * y + e[11] * z + e[15];
+    if (cw <= 0) return false;
+    out[0] = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / cw + 1) / 2 * w;
+    out[1] = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / cw) / 2 * h;
+    return true;
+  }
+  function screenOf(i) {
+    VP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const p = [0, 0];
+    return screenInto(i, p, canvas.clientWidth, canvas.clientHeight) ? p : null;
+  }
+  const MAX_TRIES = 400;           // ordinary names tried per frame, biggest population first
+  const NEAR_MAX = 2000;           // candidates kept for those tries
+  let nearCache = { key: '', list: [], at: 0 };
+  const maxNames = () => Q().names;
+  function updateLabels() {
+    const S = snap.sys;
+    const dist = camera.position.distanceTo(controls.target);
+    const show = [];
+    const recShown = [];
+    // Campaign targets keep their own TARGET label; the other recommendations get one each.
+    const tgtOn = st.ov.targets ? new Set(targetIdx) : null;
+    if (st.ov.recs) for (const i of recIdx.keys()) { if (recShown.length >= REC_LABELS) break; if (!tgtOn || !tgtOn.has(i)) recShown.push(i); }
+    if (st.ov.targets) for (const i of targetIdx) show.push([i, 't']);
+    if (st.sel && st.sel.kind === 'system') show.push([st.sel.i, 'sel']);
+    if (st.ov.you && here >= 0) show.push([here, 'me', `YOU  ${S.n[here]}`]);
+    if (st.ov.route && route.hops.length > 1) {
+      const n = route.hops.length, end = route.hops[n - 1], next = route.at >= 0 && route.at < n - 2 ? route.hops[route.at + 1] : null;
+      if (st.ov.you && here < 0 && route.at >= 0) { const p = route.hops[route.at]; show.push([-1, 'me', `YOU  ${p.name}`, p]); }
+      if (next) show.push([-1, 'rt', `NEXT  ${next.name}`, next]);
+      show.push([-1, 'rt', `ROUTE END  ${end.name}`, end]);
+    }
+    if (st.ov.team) for (const m of team) show.push([m.i, 'tm', `${m.who}  ${S.n[m.i]}`]);
+    if (st.hover >= 0) show.push([st.hover, 'hv']);
+    // Recommendation names come after the fixed labels and step aside when they would overlap one.
+    for (const i of recShown) show.push([i, 'rc', `${recIdx.get(i).verb}  ${S.n[i]}`]);
+    if (st.ov.systems && dist < 300) {
+      // The grid scan reruns only when the view moved a real step (a quarter of the view's
+      // size) and, mid-flight, at most five times a second. Close to Sol a seed can hold over
+      // 100,000 systems in range, so only populated ones are sorted and the list stops at NEAR_MAX.
+      const step = Math.max(4, dist * 0.25), now = performance.now();
+      const key = `${Math.round(controls.target.x / step)}:${Math.round(controls.target.z / step)}:${Math.round(Math.log2(dist) * 4)}:${st.flat}:${visRev}:${st.height}:${Math.round(st.hy)}`;
+      if (key !== nearCache.key && (!flight || now - nearCache.at > 200 || !nearCache.key)) {
+        const r = dist * 1.2 + step, r2 = r * r, tx = controls.target.x, tz = controls.target.z, list = [], empty = [];
+        const x0 = Math.floor((tx - r) / CELL), x1 = Math.floor((tx + r) / CELL);
+        const z0 = Math.floor((tz - r) / CELL), z1 = Math.floor((tz + r) / CELL);
+        const gather = (m, out, cap) => {
+          for (let cx = x0; cx <= x1; cx++) {
+            for (let cz = z0; cz <= z1; cz++) {
+              const c = m.get(cellKey(cx, cz));
+              if (c) for (const i of c) {
+                if (!shown(i)) continue;
+                const dx = S.x[i] - tx, dz = -S.z[i] - tz;
+                if (dx * dx + dz * dz < r2) { out.push(i); if (out.length >= cap) return; }
+              }
+            }
+          }
+        };
+        if ((x1 - x0 + 1) * (z1 - z0 + 1) > 150) {
+          // A wide view over the bubble: walk systems from the biggest population down and stop
+          // once enough are in range, instead of gathering tens of thousands and sorting them.
+          for (const i of popOrder) {
+            if (!shown(i)) continue;
+            const dx = S.x[i] - tx, dz = -S.z[i] - tz;
+            if (dx * dx + dz * dz < r2 && list.push(i) >= NEAR_MAX) break;
+          }
+        } else {
+          gather(cells, list, Infinity);
+          list.sort((a, b) => S.pop[b] - S.pop[a]);
+          if (list.length > NEAR_MAX) list.length = NEAR_MAX;
+        }
+        if (list.length < NEAR_MAX) { gather(emptyCells, empty, NEAR_MAX - list.length); list.push(...empty); }
+        nearCache = { key, list, at: now };
+        fps.nearMs = performance.now() - now; fps.nearN = list.length;
+      }
+    }
+    // Systems in view get their name unless it would overlap one already placed, biggest
+    // population first, up to the level's most names; special labels (targets, selection, hover) always show.
+    let n = 0, plain = 0, tries = 0;
+    const seen = new Set(), boxes = [], w = canvas.clientWidth, h = canvas.clientHeight, p = [0, 0];
+    VP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const most = maxNames();
+    function place(i, cls, text, pt) {
+      if (!text && seen.has(i)) return;
+      if (!text) seen.add(i);
+      if (!(pt ? screenXYZ(pt.x, pt.y, pt.z, p, w, h) : screenInto(i, p, w, h)) || p[0] < 0 || p[1] < 0 || p[0] > w || p[1] > h) return;
+      if (!cls) tries++;
+      // Ordinary names keep a margin around them and stop at the level's most, so the view stays readable.
+      const b = [p[0] - 18, p[1] - 22, p[0] + 30 + (text || S.n[i]).length * 6.6, p[1] + 22];
+      if ((!cls || cls === 'rc') && boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) return;
+      if (!cls) plain++;
+      boxes.push(b);
+      label(i, n++, cls, p[0], p[1], text);
+    }
+    for (const [i, cls, text, pt] of show) place(i, cls, text, pt);
+    if (st.ov.systems && dist < 300) {
+      for (const i of nearCache.list) {
+        if (plain >= most || tries >= MAX_TRIES) break;
+        place(i, '');
+      }
+    }
+    for (let k = n; k < labelPool.length; k++) if (!labelPool[k].hidden) labelPool[k].hidden = true;
+    const ids = new Set();
+    if (st.ov.targets) targetIdx.forEach((i) => ids.add(i));
+    recShown.forEach((i) => ids.add(i));
+    if (st.sel && st.sel.kind === 'system') ids.add(st.sel.i);
+    if (st.hover >= 0) ids.add(st.hover);
+    if (st.ov.you && here >= 0) ids.add(here);
+    if (st.ov.team) team.forEach((m) => ids.add(m.i));
+    const arr = [], ring = Math.max(1.2, dist * 0.012);
+    for (const i of ids) {
+      const x = S.x[i], z = -S.z[i], y = S.y[i] * (1 - st.flat);
+      arr.push(x, y, z, x, 0, z);
+      for (let k = 0; k < 16; k++) {
+        const a0 = (k / 16) * Math.PI * 2, a1 = ((k + 1) / 16) * Math.PI * 2;
+        arr.push(x + Math.cos(a0) * ring, 0, z + Math.sin(a0) * ring, x + Math.cos(a1) * ring, 0, z + Math.sin(a1) * ring);
+      }
+    }
+    dropGeo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+  }
+
+  // -------------------------------------------------------------- picking ---
+  let pointer = null, pickQueued = false;
+  const tip = q('.m-tip');
+  const SRC = ['seed dump', 'live feed', 'live feed, confirmed', 'squadron', 'your journal'];
+  function pick() {
+    pickQueued = false;
+    if (!pointer || !snap || !N || !st.ov.systems || down) return;   // no picking while dragging
+    const S = snap.sys, m = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const e = m.elements, w = canvas.clientWidth, h = canvas.clientHeight, fy = 1 - st.flat;
+    let best = -1, bd = 100;
+    for (let i = 0; i < N; i++) {
+      if (!shown(i)) continue;
+      const x = S.x[i], y = S.y[i] * fy, z = -S.z[i];
+      const cw = e[3] * x + e[7] * y + e[11] * z + e[15];
+      if (cw <= 0) continue;
+      const sx = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / cw + 1) / 2 * w - pointer[0];
+      const sy = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / cw) / 2 * h - pointer[1];
+      const d = sx * sx + sy * sy;
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best !== st.hover) { st.hover = best; dirty = true; }
+    if (best < 0) { tip.hidden = true; return; }
+    const owner = S.c[best] >= 0 ? snap.factions.name[S.c[best]] : 'no controlling faction';
+    const pw = S.pp[best] >= 0 ? snap.powers.name[S.pp[best]] : (S.pp[best] === -1 ? 'no power' : 'Powerplay not known');
+    tip.textContent = '';
+    const d = document.createElement('span'); d.className = 'd';
+    const age = ageDays[best] >= 999 ? 'age unknown' : `${ageDays[best] < 1 ? 'today' : `${Math.round(ageDays[best])} days old`}`;
+    d.textContent = `${owner}, ${Math.round(S.inf[best] * 100)}%. ${pw}. ${SRC[S.src[best]] || 'unknown source'}, ${age}`;
+    tip.append(S.n[best], document.createElement('br'), d);
+    tip.style.left = `${pointer[0] + 14}px`; tip.style.top = `${pointer[1] + 12}px`;
+    tip.hidden = false;
+  }
+  canvas.addEventListener('pointermove', (ev) => {
+    pointer = [ev.offsetX, ev.offsetY];
+    if (!pickQueued) { pickQueued = true; requestAnimationFrame(pick); }
+  });
+  canvas.addEventListener('pointerleave', () => { pointer = null; st.hover = -1; tip.hidden = true; dirty = true; });
+  let down = null;
+  canvas.addEventListener('pointerdown', (ev) => { down = [ev.offsetX, ev.offsetY]; });
+  // A click on a star selects the system; on a shell, its power (or our or the target
+  // faction in Faction mode); on empty space twice, lets go. Zoomed out past FAR_PICK ly
+  // a star is under every pixel, so there a click over a shell picks the shell. Clicks
+  // that are not on a star wait a moment, so a double click (select the 100 ly sector
+  // under the cursor) can win.
+  let emptyClicks = 0, clickTimer = 0;
+  canvas.addEventListener('pointerup', (ev) => {
+    const click = down && Math.hypot(ev.offsetX - down[0], ev.offsetY - down[1]) < 4;
+    down = null;
+    if (!click || !snap) return;
+    const far = camera.position.distanceTo(controls.target) > FAR_PICK && !(st.sel && st.sel.kind === 'power');
+    if (st.hover >= 0 && !far) { emptyClicks = 0; selectSystem(st.hover); return; }
+    const px = ev.offsetX, py = ev.offsetY, star = st.hover;
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => {
+      const i = shellHit(px, py);
+      if (i < 0 && star >= 0) { emptyClicks = 0; selectSystem(star); return; }
+      if (i >= 0) {
+        emptyClicks = 0;
+        if (st.focus) selectSystem(i);
+        else if (st.color === 'power') { if (!(st.sel && st.sel.kind === 'power' && st.sel.p === snap.sys.pp[i])) selectPower(snap.sys.pp[i]); }
+        else selectFaction(snap.factions.name[snap.sys.c[i]]);
+        return;
+      }
+      if (st.sel && ++emptyClicks >= 2) { emptyClicks = 0; back(); }
+    }, 260);
+  });
+  canvas.addEventListener('dblclick', (ev) => {
+    clearTimeout(clickTimer);
+    if (!snap || (st.hover >= 0 && camera.position.distanceTo(controls.target) <= FAR_PICK)) return;
+    const h = planeHit(ev.offsetX, ev.offsetY);
+    if (h) selectSector(Math.floor(h.x / 100), Math.floor(h.z / 100));
+  });
+
+  // ------------------------------------------------------------- controls ---
+  qa('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+  function setColor(c) {
+    st.color = c;
+    store('edmap-color', c);
+    qa('[data-color]').forEach((b) => b.classList.toggle('on', b.dataset.color === c));
+    if (!snap) return;
+    colorStars();
+    buildSurfaces();
+    renderLegend();
+  }
+  qa('[data-color]').forEach((b) => b.addEventListener('click', () => setColor(b.dataset.color)));
+  qa('[data-color]').forEach((b) => b.classList.toggle('on', b.dataset.color === st.color));
+  qa('[data-op]').forEach((b) => b.addEventListener('click', () => {
+    st.op = b.dataset.op;
+    qa('[data-op]').forEach((x) => x.classList.toggle('on', x === b));
+    dirty = true;
+  }));
+  qa('[data-ov]').forEach((c) => {
+    c.checked = !!st.ov[c.dataset.ov];
+    c.addEventListener('change', () => {
+      st.ov[c.dataset.ov] = c.checked;
+      if (c.dataset.ov === 'systems') computeVis();
+      if (c.dataset.ov === 'route') routeLine.visible = routeDots.visible = c.checked && route.hops.length > 1;
+      dirty = true;
+    });
+  });
+  const sub = q('.m-sub');
+  const setSub = (open) => { q('.m-powers').hidden = !open; sub.setAttribute('aria-expanded', String(open)); sub.classList.toggle('open', open); };
+  setSub(recall('edmap-powers-open') !== '0');   // open unless closed before: the legend no longer lists powers
+  sub.addEventListener('click', () => { const open = q('.m-powers').hidden; setSub(open); store('edmap-powers-open', open ? '1' : '0'); });
+  qa('[data-pw]').forEach((b) => b.addEventListener('click', () => {
+    st.hidden = b.dataset.pw === 'all' ? new Set() : new Set(PP_CODES);
+    filterChanged();
+  }));
+  q('.m-height').addEventListener('change', (ev) => setHeight(Number(ev.target.value) || 0));
+  function setHeight(h) {
+    st.height = h;
+    q('.m-height').value = String(h);
+    st.hy = centreY();
+    nearCache.key = '';
+    dirty = true;
+    if (st.sel && st.sel.kind === 'sector') renderPanel(st.sel);
+  }
+  // The height filter's centre: the selected system, else the view centre in 3D (kept
+  // while flat, where every height is squashed onto the plane).
+  function centreY() {
+    if (st.sel && st.sel.kind === 'system') return snap.sys.y[st.sel.i];
+    if (st.flat < 0.5) return controls.target.y / Math.max(1 - st.flat, 0.05);
+    return st.hy;
+  }
+  q('.m-focus-clear').addEventListener('click', () => setFocus(null));
+  q('.m-route-show').addEventListener('click', showRoute);
+  setRecsOpen(recall('edmap-recs-open') === '1');
+  q('.m-rctoggle').addEventListener('click', () => setRecsOpen(q('.m-recs').hidden));
+  q('.m-bmtoggle').addEventListener('click', () => { const open = q('.m-bms').hidden; setBms(open); if (open) loadBookmarks(true); });
+  if (recall('edmap-bms-open') === '1') setBms(true);
+  q('.m-hist-range').addEventListener('input', (ev) => setHistory(Number(ev.target.value) || 0));
+  q('[data-act="galaxy"]').addEventListener('click', selectGalaxy);
+  q('.m-back').addEventListener('click', back);
+  q('.m-close').addEventListener('click', closePanel);
+  q('.m-legend-toggle').addEventListener('click', () => q('.m-legend').classList.toggle('open'));
+  q('.m-search').addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || !snap) return;
+    const raw = ev.target.value.trim();
+    const link = /view=([A-Za-z0-9_-]{8,2000})/.exec(raw);
+    if (link) { if (applyView(decodeView(link[1]))) ev.target.value = ''; return; }
+    const s = raw.toLowerCase();
+    if (!s) return;
+    let i = nameIdx.get(s);
+    if (i === undefined) i = snap.sys.n.findIndex((n) => n.toLowerCase().startsWith(s));
+    if (i !== undefined && i >= 0) { selectSystem(i); return; }
+    const f = snap.factions.name.find((n) => n.toLowerCase() === s) || snap.factions.name.find((n) => n.toLowerCase().startsWith(s));
+    if (f && selectFaction(f)) return;
+    note('');
+    ev.target.setCustomValidity('Not found in the map data');
+    ev.target.reportValidity();
+    setTimeout(() => ev.target.setCustomValidity(''), 1500);
+  });
+  const onKey = (ev) => {
+    if (!root.offsetParent && !opts.standalone) return;
+    if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
+    flight = null;   // any key takes over from a flight
+    if (ev.key === 'Escape' && !q('.m-panel').hidden) back();
+    else if (ev.key === 'f') setView(st.view === 'flat' ? '3d' : 'flat');
+    else if (ev.key === 'p') setColor('power');
+    else if (ev.key === 'c') setColor('faction');
+    else if (ev.key === 'g') selectGalaxy();
+    else if (ev.key === 'r') showRoute();
+    else if (ev.key === 'b' && st.sel) addBookmark(st.sel);
+    else if (ev.key === 'h') { const steps = [0, 25, 50, 100, 250]; setHeight(steps[(steps.indexOf(st.height) + 1) % steps.length]); }
+    else if (ev.key === 'x' && st.focus) setFocus(null);
+  };
+  window.addEventListener('keydown', onKey);
+  canvas.addEventListener('wheel', () => { flight = null; }, { passive: true });
+
+  // ------------------------------------------------------------- seeding ---
+  const seedEl = q('.m-seed');
+  let seedPoll = 0, removeArmed = false;
+  async function openSeed() {
+    seedEl.hidden = false;
+    let s;
+    try { s = await api('/api/map/seed'); } catch (e) { q('.m-seed-note').textContent = e.message; return; }
+    const ul = q('.m-choices');
+    ul.textContent = '';
+    const current = s.seed && s.seed.source;
+    for (const c of s.choices || []) {
+      const li = document.createElement('li');
+      const lab = document.createElement('label');
+      const r = document.createElement('input'); r.type = 'radio'; r.name = 'edmap-seed'; r.value = c.id;
+      r.checked = current ? c.id === current : !!c.recommended;
+      const t = document.createElement('span'); t.className = 'nm'; t.textContent = c.label + (c.recommended ? ' (recommended for Power mode)' : '');
+      const z = document.createElement('span'); z.className = 'ct'; z.textContent = c.size;
+      lab.append(r, t, z); li.append(lab); ul.append(li);
+    }
+    const cur = q('.m-seed-current');
+    cur.hidden = !s.seed;
+    if (s.seed) {
+      const info = q('.m-seed-info');
+      info.textContent = '';
+      info.append(row('Source', s.seed.source === 'spansh' ? 'Spansh, full' : (s.seed.source === 'edsm' ? 'EDSM' : 'unknown')));
+      if (s.seed.at) info.append(row('Imported', String(s.seed.at).replace('T', ' ').slice(0, 16) + ' UTC'));
+      info.append(row('Seed rows still in use', fmt(s.seed.seed_rows)));
+    }
+    showJob(s.job);
+    if (s.job && s.job.state === 'running') pollSeed();
+  }
+  function showJob(j) {
+    const bar = q('.m-progress'), txt = q('.m-seed-note');
+    const running = j && j.state === 'running';
+    q('.m-go').disabled = !!running;
+    q('.m-stop').hidden = !running;
+    bar.hidden = !running;
+    if (!j) { txt.textContent = ''; return; }
+    if (running) {
+      bar.firstChild.style.width = `${Math.round((j.progress || 0) * 100)}%`;
+      const phase = { starting: 'Starting', downloading: 'Downloading and reading', reading: 'Reading', saving: 'Saving' }[j.phase] || j.phase;
+      txt.textContent = `${phase}: ${fmt(j.systems)} systems so far.${j.phase === 'saving' ? ' Almost done; this step cannot be cancelled.' : ''}`;
+    } else {
+      txt.textContent = j.note || j.error || '';
+    }
+  }
+  function pollSeed() {
+    clearTimeout(seedPoll);
+    seedPoll = setTimeout(async () => {
+      let s;
+      try { s = await api('/api/map/seed'); } catch (e) { return; }
+      showJob(s.job);
+      if (s.job && s.job.state === 'running') pollSeed();
+      else if (s.job && s.job.state === 'done') { await loadSnapshot(); openSeed(); }
+    }, 1000);
+  }
+  q('.m-go').addEventListener('click', async () => {
+    const pick = root.querySelector('input[name="edmap-seed"]:checked');
+    if (!pick) return;
+    if (pick.value === 'live') { store('edmap-seed-choice', 'live'); seedEl.hidden = true; return; }
+    try {
+      const r = await api('/api/map/seed', { action: 'start', source: pick.value, keep: q('.m-keep input').checked });
+      store('edmap-seed-choice', pick.value);
+      showJob(r.job); pollSeed();
+    } catch (e) { q('.m-seed-note').textContent = e.message; }
+  });
+  q('.m-stop').addEventListener('click', async () => {
+    try { await api('/api/map/seed', { action: 'cancel' }); } catch (e) { q('.m-seed-note').textContent = e.message; }
+  });
+  q('.m-later').addEventListener('click', () => { seedEl.hidden = true; if (!recall('edmap-seed-choice')) store('edmap-seed-choice', 'later'); });
+  q('.m-refresh').addEventListener('click', async () => {
+    try {
+      const s = await api('/api/map/seed');
+      if (!s.seed || !s.seed.source) return;
+      const r = await api('/api/map/seed', { action: 'start', source: s.seed.source });
+      showJob(r.job); pollSeed();
+    } catch (e) { q('.m-seed-note').textContent = e.message; }
+  });
+  q('.m-remove').addEventListener('click', async () => {
+    const b = q('.m-remove');
+    if (!removeArmed) {
+      removeArmed = true;
+      b.textContent = 'Press again to remove seed data (live, journal and squadron data stay)';
+      setTimeout(() => { removeArmed = false; b.textContent = 'Remove seed data'; }, 6000);
+      return;
+    }
+    removeArmed = false; b.textContent = 'Remove seed data';
+    try { const r = await api('/api/map/seed', { action: 'remove' }); q('.m-seed-note').textContent = r.note; await loadSnapshot(); openSeed(); }
+    catch (e) { q('.m-seed-note').textContent = e.message; }
+  });
+  q('[data-act="seed"]').addEventListener('click', openSeed);
+
+  // ----------------------------------------------------------------- loop ---
+  function resize() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+    starMat.uniforms.uScale.value = h / 900;
+    dirty = true;
+  }
+  new ResizeObserver(resize).observe(root);
+  resize();
+
+  // Frames are drawn at most FPS_CAP times a second (60, or more if asked), and only when
+  // something changed. The next slot advances by whole frame times, so a 120 or 144 Hz
+  // screen still gets an even 60 and a 60 Hz screen never drops to 30 from timer jitter.
+  const FPS_CAP = Math.max(60, Number(opts.fps) || 60);
+  const FRAME_MS = 1000 / FPS_CAP;
+  let nextDraw = 0;
+  const fps = { frames: 0, since: performance.now(), value: 0, drawMs: 0 };
+  function frame(now) {
+    if (!alive) return;
+    requestAnimationFrame(frame);
+    if (!snap || !root.offsetParent && !opts.standalone) return;   // the Map section is hidden
+    if (now < nextDraw - 2) return;
+    nextDraw = Math.max(nextDraw + FRAME_MS, now - FRAME_MS);
+    stepFlight(now);
+    if (controls.update() || flight) { dirty = true; qs.lastMove = now; }
+    // Any camera change counts as motion, whatever moved it (controls, flights, links, scripts).
+    const ck = `${camera.position.x},${camera.position.y},${camera.position.z},${controls.target.x},${controls.target.z}`;
+    if (ck !== qs.camKey) { qs.camKey = ck; qs.lastMove = now; dirty = true; }
+    const moving = now - qs.lastMove < 180;
+    if (moving !== qs.moving) { qs.moving = moving; applyDpr(); dirty = true; }   // sharpen (and Lite: draw regions) once it rests
+    if (!dirty) return;
+    dirty = false;
+    const dist = camera.position.distanceTo(controls.target);
+    // Close in, the camera sits inside the bubble and looks through every region to the
+    // horizon, so the surfaces step back to let the stars and names read.
+    const near = THREE.MathUtils.smoothstep(dist, 60, 320);
+    if (st.height > 0) st.hy = centreY();
+    for (const s of surfaces.values()) {
+      s.mat.uniforms.uHeight.value = st.height;
+      s.mat.uniforms.uHy.value = st.hy;
+      s.mat.uniforms.uDim.value = 0.35 + 0.65 * near;
+      s.mat.uniforms.uFlat.value = st.flat;
+      s.mat.uniforms.uMode.value = st.op === 'lead' ? 1 : 0;
+      s.mat.uniforms.uFx.value = Q().fx;
+    }
+    starMat.uniforms.uFlat.value = st.flat;
+    routeMat.uniforms.uFlat.value = routeDotMat.uniforms.uFlat.value = st.flat;
+    routeDotMat.uniforms.uSize.value = 7 * renderer.getPixelRatio();
+    starMat.uniforms.uPP.value = st.ov.pp ? 1 : 0;
+    starMat.uniforms.uChg.value = st.ov.changes ? 1 : 0;
+    starMat.uniforms.uNow.value = (performance.now() - loadT) / 3600000;
+    if (Q().fx) starMat.uniforms.uTime.value = now / 1000;   // pulses hold still on the light levels
+    starMat.uniforms.uHeight.value = st.height;
+    starMat.uniforms.uHy.value = st.hy;
+    starMat.uniforms.uClock.value = clock();
+    if (Q().fx && pulseEnd > clock()) dirty = true;   // live update pulses
+    if (Q().fx && st.ov.changes && recent) dirty = true;   // keep the pulses moving (still capped at FPS_CAP)
+    starMat.uniforms.uConf.value = st.ov.conflicts ? 1 : 0;
+    starMat.uniforms.uStates.value = st.ov.states ? 1 : 0;
+    starMat.uniforms.uTgt.value = st.ov.targets ? 1 : 0;
+    starMat.uniforms.uFar.value = THREE.MathUtils.clamp((dist - 500) / 2500, 0, 1);
+    starMat.uniforms.uNear.value = THREE.MathUtils.clamp((260 - dist) / 140, 0, 1);
+    if (stars) stars.visible = st.ov.systems;
+    plane.visible = st.ov.grid;
+    recSecLines.visible = st.ov.recs && recs.sectors.length > 0;
+    const size = Math.min(Math.max(dist * 8, 400), 200000);
+    plane.position.set(controls.target.x, 0, controls.target.z); plane.scale.set(size, 1, size);
+    plane.updateMatrixWorld();
+    planeMat.uniforms.uGrid.value = THREE.MathUtils.clamp(1.6 - dist / 900, 0, 1);
+    const lvl = dist > GALAXY_AT ? 'GALAXY' : (st.sel && st.sel.kind === 'system' && dist < 160 ? 'SYSTEM' : 'SECTOR');
+    if (levelEl.textContent !== lvl) levelEl.textContent = lvl;
+    planeMat.uniforms.uFill.value = 1 - st.flat;
+    camera.updateMatrixWorld();
+    const tc = performance.now();
+    updateChunks();
+    const tl = performance.now();
+    updateLabels();
+    const t0 = performance.now();
+    renderer.render(scene, camera);
+    fps.drawMs = performance.now() - t0; fps.labelMs = t0 - tl; fps.chunkMs = tl - tc;
+    fps.frames += 1;
+    if (now - fps.since >= 1000) { fps.value = Math.round(fps.frames * 1000 / (now - fps.since)); fps.frames = 0; fps.since = now; }
+    adapt(now, moving);
+  }
+
+  // Auto quality: time between frames while the camera keeps moving (the only time every
+  // frame is drawn). A median slower than 1.3 frame times steps down a level; ten seconds
+  // of frames on time steps back up, unless that level already failed this session.
+  function adapt(now, moving) {
+    if (!qs.warm) qs.warm = now + 3000;   // shaders compile and buffers upload over the first frames
+    if (building || now < qs.warm) { qs.busyPrev = false; qs.samples.length = 0; return; }   // one-off work, not the device's pace
+    if (qs.busyPrev) {
+      const dt = now - qs.lastDraw;
+      if (dt < 1000) { qs.samples.push(dt); if (qs.samples.length > 40) qs.samples.shift(); }
+    }
+    qs.busyPrev = moving;
+    qs.lastDraw = now;
+    if (qs.setting !== 'auto' || now < qs.hold || qs.samples.length < 30) return;
+    // The median, so a single hitch (garbage collection, a new region uploading) never costs a level.
+    const sorted = [...qs.samples].sort((a, b) => a - b);
+    const avg = sorted[sorted.length >> 1];
+    if (avg > FRAME_MS * 1.3 && qs.level < QUALITY.length - 1) {
+      if (now - qs.upAt < 5000) qs.floor = qs.level + 1;   // the step up did not hold: stay at or below the level it came from
+      qs.log.push({ t: Math.round(now), down: qs.level + 1, ms: Math.round(avg * 10) / 10, worst: Math.round(sorted[sorted.length - 1]) });
+      setLevel(qs.level + 1, now);
+    } else if (avg < FRAME_MS * 1.08 && qs.level > qs.floor) {
+      qs.good += avg * qs.samples.length;
+      qs.samples.length = 0;
+      if (qs.good > 10000) { qs.upAt = now; qs.log.push({ t: Math.round(now), up: qs.level - 1 }); setLevel(qs.level - 1, now); }
+    } else if (avg >= FRAME_MS * 1.08) qs.good = 0;
+  }
+
+  function setLevel(level, now = performance.now()) {
+    qs.level = Math.max(0, Math.min(QUALITY.length - 1, level));
+    qs.samples.length = 0; qs.good = 0; qs.hold = now + 1500; qs.changes += 1;
+    if (qs.log.length > 20) qs.log.shift();
+    applyDpr();
+    nearCache.key = '';
+    showQuality();
+    dirty = true;
+  }
+
+  function showQuality() {
+    q('.m-quality').value = qs.setting;
+    q('.m-qnow').textContent = qs.setting === 'auto' ? `now ${Q().name}${software ? ', no GPU' : ''}` : (software ? 'no GPU found' : '');
+  }
+
+  // The frame rate readout lives in the status bar, which the map never covers; the fps
+  // button next to it turns it on and off (remembered).
+  const fpsEl = q('.m-fps'), fpsBtn = q('.m-fpsbtn'), levelEl = q('.m-level');
+  function setFpsShown(on) {
+    fpsEl.hidden = !on;
+    fpsBtn.setAttribute('aria-pressed', String(on));
+    fpsBtn.classList.toggle('on', on);
+    store('edmap-fps', on ? '1' : '0');
+    updateFps();
+  }
+  function updateFps() {
+    if (fpsEl.hidden) return;
+    const idle = performance.now() - qs.lastDraw > 1100;
+    const avg = qs.samples.length ? qs.samples.reduce((a, b) => a + b, 0) / qs.samples.length : 0;
+    fpsEl.textContent = idle ? `idle, cap ${FPS_CAP}, ${Q().name}`
+      : `${fps.value} fps${avg ? `, ${avg.toFixed(1)} ms` : ''}, ${Q().name}`;
+  }
+  fpsBtn.addEventListener('click', () => setFpsShown(fpsEl.hidden));
+  setFpsShown(recall('edmap-fps') === '1');
+  const fpsTimer = setInterval(updateFps, 500);
+  q('.m-quality').addEventListener('change', (ev) => {
+    qs.setting = ev.target.value;
+    store('edmap-quality', qs.setting);
+    qs.floor = 0;
+    setLevel(qs.setting === 'auto' ? (software ? 3 : 0) : Number(qs.setting));
+  });
+  showQuality();
+
+  const inst = {
+    wake() { resize(); dirty = true; },
+    destroy() { alive = false; clearInterval(routeTimer); clearInterval(liveTimer); clearInterval(fpsTimer); clearInterval(recTimer); window.removeEventListener('keydown', onKey); if (worker) worker.terminate(); renderer.dispose(); },
+    // For tests and screenshots.
+    debug: {
+      state: st, camera, controls,
+      select: (name) => { const i = nameIdx.get(String(name).toLowerCase()); if (i !== undefined) selectSystem(i); return i !== undefined; },
+      selectFaction, back, setView, setColor, surfaces, saveView: () => saveView(),
+      frame: (name, dist) => { const i = nameIdx.get(String(name).toLowerCase()); if (i !== undefined) placeCamera(sysPoint(i), dist); },
+      building: () => building,
+      buildStats: () => buildStats,
+      fps: () => ({ cap: FPS_CAP, fps: fps.value, drawMs: +fps.drawMs.toFixed(2), labelMs: +(fps.labelMs || 0).toFixed(2), chunkMs: +(fps.chunkMs || 0).toFixed(2), tris: lastTris, calls: renderer.info.render.calls, nearMs: +(fps.nearMs || 0).toFixed(2), nearN: fps.nearN || 0 }),
+      redraw: () => { dirty = true; },
+      selectPower, selectGalaxy, selectSector, setFocus, setHeight, computeVis, selectSystem,
+      setHidden: (codes) => { st.hidden = new Set(codes); filterChanged(); },
+      shownCount: () => { let n = 0; for (let i = 0; i < N; i++) if (shown(i)) n++; return n; },
+      surfacesOn: () => [...surfaces.keys()].filter(surfaceOn),
+      stack: () => st.stack.map((x) => x.sel.kind),
+      route: () => ({ hops: route.hops.length, at: route.at, covas, visible: routeLine.visible }), loadRoute, showRoute,
+      pollLive, setHistory, mergeDelta, currentView, applyView, mapLink, shareText: () => st.sel && shareText(st.sel),
+      encodeView, decodeView, bookmarks: () => bookmarks, loadBookmarks, squad: () => squad, squadAction,
+      recs: () => recs, loadRecs,
+      quality: () => ({ setting: qs.setting, level: qs.level, name: Q().name, floor: qs.floor, dpr: qs.dprNow, software, gl: glName, changes: qs.changes, log: qs.log }),
+      setQuality: (v) => { qs.setting = String(v); qs.floor = 0; setLevel(qs.setting === 'auto' ? (software ? 3 : 0) : Number(v)); }, live: () => ({ t: snap.t, N, lastLive, pulsing: pulseEnd > clock(), history: !!liveCols }),
+      // Time n full frames including the GPU (render, then wait for it to finish).
+      gpuFrameMs: (n = 30) => {
+        const gl = renderer.getContext(); camera.updateMatrixWorld(); updateChunks();
+        renderer.render(scene, camera); gl.finish();
+        const t0 = performance.now();
+        for (let k = 0; k < n; k++) { renderer.render(scene, camera); gl.finish(); }
+        return +((performance.now() - t0) / n).toFixed(2);
+      },
+    },
+  };
+
+  // The route file changes when the game plots or you jump; poll it while the map shows.
+  const showing = () => alive && snap && (opts.standalone || root.offsetParent) && !document.hidden;
+  const routeTimer = setInterval(() => { if (showing()) loadRoute(); }, 10000);
+  const liveTimer = setInterval(() => { if (showing()) pollLive(); }, 30000);
+  const recTimer = setInterval(() => { if (showing()) loadRecs(); }, 120000);   // the plugin caches them two minutes
+
+  finishView();
+  loadSnapshot()
+    .then(() => {
+      startView();
+      loadBookmarks();
+      if (linkView) { const v = decodeView(linkView); linkView = null; if (v) setTimeout(() => applyView(v), 300); }
+      requestAnimationFrame(frame);
+      if (!N && !snap.seed && !recall('edmap-seed-choice')) openSeed();
+    })
+    .catch((e) => { q('.m-status-text').textContent = `Could not load the map: ${e.message}`; });
+  return inst;
+}

@@ -1,0 +1,2 @@
+html, body { margin: 0; height: 100%; background: #030405; }
+#map-root { position: fixed; inset: 0; }

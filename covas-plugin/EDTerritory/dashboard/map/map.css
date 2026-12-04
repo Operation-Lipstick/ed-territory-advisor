@@ -1,0 +1,199 @@
+/* Territory map. Everything is scoped under .edmap so it sits inside the
+   dashboard without touching its styles. Same orange HUD palette. Rows and
+   plain lists only. */
+
+.edmap {
+  --m-line: #ff7a12;
+  --m-line-dim: #7a3a08;
+  --m-line-faint: rgba(255, 122, 18, 0.16);
+  --m-glass: rgba(10, 6, 3, 0.80);
+  --m-text: #ff9a3c;
+  --m-hi: #ffd9b0;
+  --m-dim: #a4581a;
+  --m-ink: #120700;
+  --m-font: "Bahnschrift SemiCondensed", "Bahnschrift", "Arial Narrow", "Segoe UI", sans-serif;
+  --m-mono: "Cascadia Mono", "Consolas", monospace;
+  position: relative; width: 100%; height: 100%; min-height: 420px; overflow: hidden;
+  background: #030405; color: var(--m-text); font: 14px/1.4 var(--m-font);
+}
+.edmap * { box-sizing: border-box; }
+.edmap button, .edmap input { font: inherit; color: inherit; }
+.edmap [hidden] { display: none !important; }
+
+.edmap .m-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+.edmap .m-canvas:active { cursor: grabbing; }
+.edmap .m-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.edmap .m-labels span { position: absolute; left: 0; top: 0; will-change: transform; white-space: nowrap; font-size: 12px; color: var(--m-hi); text-shadow: 0 0 4px #000, 0 0 2px #000; }
+.edmap .m-labels span.t { color: #fff; font-weight: 600; }
+.edmap .m-labels span.t::before { content: "TARGET "; color: #ff4130; font-size: 10px; letter-spacing: 0.1em; }
+.edmap .m-labels span.sel { color: var(--m-line); font-weight: 600; }
+.edmap .m-tip { position: absolute; pointer-events: none; padding: 4px 8px; background: var(--m-glass); border-left: 2px solid var(--m-line); font-size: 13px; color: var(--m-hi); max-width: 420px; }
+.edmap .m-tip .d { color: var(--m-dim); }
+.edmap .m-level { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); font-family: var(--m-mono); font-size: 12px; letter-spacing: 0.2em; color: var(--m-line); pointer-events: none; }
+
+.edmap .m-menu { position: absolute; top: 12px; left: 12px; width: 250px; padding: 10px 12px; background: var(--m-glass); border-left: 1px solid var(--m-line-dim); max-height: calc(58% - 12px); overflow-y: auto; scrollbar-width: thin; }
+.edmap .m-search { width: 100%; margin-bottom: 8px; background: transparent; border: 0; border-bottom: 1px solid var(--m-line-dim); padding: 4px 2px; color: var(--m-hi); outline: none; }
+.edmap .m-search:focus { border-bottom-color: var(--m-line); }
+.edmap .m-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.edmap .m-lbl { width: 58px; color: var(--m-dim); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
+.edmap .m-seg { display: inline-flex; }
+.edmap .m-seg button { background: transparent; border: 1px solid var(--m-line-dim); padding: 2px 10px; cursor: pointer; color: var(--m-dim); }
+.edmap .m-seg button + button { border-left: 0; }
+.edmap .m-seg button.on { background: var(--m-line); color: var(--m-ink); border-color: var(--m-line); }
+.edmap .m-checks { list-style: none; margin: 4px 0 8px; padding: 6px 0 0; border-top: 1px solid var(--m-line-faint); font-size: 13px; }
+.edmap .m-checks li { padding: 2px 0; }
+.edmap .m-checks input { accent-color: var(--m-line); }
+.edmap .m-data { margin: 0; padding-top: 6px; border-top: 1px solid var(--m-line-faint); font-size: 12px; }
+.edmap .m-link { background: none; border: 0; padding: 0; color: var(--m-line); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.edmap .m-seedline { color: var(--m-dim); }
+
+.edmap .m-panel { position: absolute; top: 12px; right: 12px; bottom: 44px; width: 340px; padding: 10px 14px; background: var(--m-glass); border-left: 2px solid var(--m-line); overflow-y: auto; }
+.edmap .m-panel-top { display: flex; justify-content: space-between; gap: 8px; }
+.edmap .m-panel-top button { background: transparent; border: 1px solid var(--m-line-dim); padding: 2px 10px; cursor: pointer; color: var(--m-text); }
+.edmap .m-panel-top .m-back { border-color: var(--m-line); color: var(--m-hi); }
+.edmap .m-locked { margin-top: 8px; color: var(--m-dim); font-size: 12px; font-family: var(--m-mono); }
+.edmap .m-title { margin: 2px 0 6px; font-size: 20px; font-weight: 400; color: var(--m-hi); letter-spacing: 0.04em; }
+.edmap .kv { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 8px; padding: 2px 0; font-size: 13px; }
+.edmap .kv .k { color: var(--m-dim); }
+.edmap .kv .v { color: var(--m-text); }
+.edmap .m-facs { list-style: none; margin: 10px 0 0; padding: 0; }
+.edmap .m-facs li { padding: 5px 0; border-top: 1px solid var(--m-line-faint); font-size: 13px; }
+.edmap .m-facs .n { display: flex; justify-content: space-between; gap: 8px; color: var(--m-hi); }
+.edmap .m-facs .c { color: var(--m-line); font-size: 10px; letter-spacing: 0.1em; margin-left: 6px; }
+.edmap .m-facs .bar { height: 6px; margin-top: 4px; background: rgba(255, 255, 255, 0.05); }
+.edmap .m-facs .bar i { display: block; height: 100%; opacity: 0.85; }
+.edmap .m-facs .st { color: var(--m-dim); font-size: 12px; }
+.edmap .m-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--m-line-dim); }
+.edmap .m-actions button, .edmap .m-seed button { background: transparent; border: 1px solid var(--m-line-dim); padding: 4px 10px; cursor: pointer; }
+.edmap .m-actions button.primary, .edmap .m-seed .m-go { background: var(--m-line); color: var(--m-ink); border-color: var(--m-line); }
+.edmap .m-note { margin-top: 8px; font-size: 12px; color: var(--m-dim); min-height: 1.4em; }
+
+.edmap .m-legend { position: absolute; left: 12px; bottom: 44px; width: 250px; max-height: calc(42% - 66px); overflow-y: auto; scrollbar-width: thin; padding: 8px 12px; background: var(--m-glass); border-left: 1px solid var(--m-line-dim); font-size: 12px; }
+.edmap .m-legend-toggle { display: none; }
+.edmap .m-legend-head { color: var(--m-dim); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px; }
+.edmap .m-legend-rows { list-style: none; margin: 0; padding: 0; }
+.edmap .m-legend-rows li, .edmap .m-choices label { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 1px 0; }
+.edmap .m-legend-rows .nm { color: var(--m-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.edmap .m-legend-rows .ct, .edmap .m-choices .ct { color: var(--m-dim); font-variant-numeric: tabular-nums; }
+.edmap .sw { display: inline-block; width: 12px; height: 12px; }
+.edmap .sw.dot { width: 8px; height: 8px; margin-left: 2px; border-radius: 50%; }
+.edmap .m-legend-foot { margin-top: 6px; color: var(--m-dim); }
+.edmap .m-keys { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; color: var(--m-text); }
+.edmap .m-keys .k { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: -2px; }
+.edmap .m-keys .k.solid { border: 2px solid var(--m-hi); }
+.edmap .m-keys .k.dash { border: 2px dashed var(--m-hi); }
+.edmap .m-keys .k.fade { background: linear-gradient(90deg, #c46bff, #555); border-radius: 2px; }
+
+.edmap .m-status { position: absolute; left: 12px; right: 12px; bottom: 8px; display: flex; justify-content: space-between; gap: 16px; padding: 6px 10px; background: var(--m-glass); border-top: 1px solid var(--m-line-dim); font-family: var(--m-mono); font-size: 11px; color: var(--m-dim); }
+
+.edmap .m-seed { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow-y: auto; padding: 16px 20px; background: rgba(10, 6, 3, 0.94); border-left: 2px solid var(--m-line); }
+.edmap .m-seed h2 { margin: 0 0 6px; font-size: 20px; font-weight: 400; color: var(--m-hi); }
+.edmap .m-seed h3 { margin: 14px 0 4px; font-size: 14px; font-weight: 400; color: var(--m-dim); text-transform: uppercase; letter-spacing: 0.08em; }
+.edmap .m-seed p { margin: 0 0 10px; color: var(--m-text); }
+.edmap .m-choices { list-style: none; margin: 0 0 8px; padding: 0; border-top: 1px solid var(--m-line-faint); }
+.edmap .m-choices li { border-bottom: 1px solid var(--m-line-faint); padding: 6px 0; }
+.edmap .m-choices label { cursor: pointer; }
+.edmap .m-choices input, .edmap .m-keep input { accent-color: var(--m-line); }
+.edmap .m-choices .nm { color: var(--m-hi); }
+.edmap .m-keep { display: block; margin: 6px 0 10px; font-size: 13px; }
+.edmap .m-seed-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.edmap .m-progress { height: 6px; margin-top: 10px; background: rgba(255, 255, 255, 0.06); }
+.edmap .m-progress i { display: block; height: 100%; width: 0; background: var(--m-line); transition: width 0.4s; }
+.edmap .m-seed-note { margin-top: 8px; min-height: 1.4em; color: var(--m-dim); font-size: 13px; }
+
+@media (max-width: 760px) {
+  .edmap .m-menu { width: calc(100% - 24px); }
+  .edmap.panel-open .m-menu, .edmap.panel-open .m-legend { display: none; }
+  .edmap .m-panel { top: auto; left: 12px; right: 12px; width: auto; height: 48%; }
+  .edmap .m-legend { width: auto; max-height: none; padding: 0; background: none; border: 0; }
+  .edmap .m-legend-toggle { display: block; background: var(--m-glass); border: 1px solid var(--m-line-dim); padding: 3px 10px; cursor: pointer; }
+  .edmap .m-legend-list { display: none; }
+  .edmap .m-legend.open .m-legend-list { display: block; margin-top: 4px; padding: 8px 12px; background: var(--m-glass); max-height: 50vh; overflow-y: auto; }
+}
+
+/* Zoom levels and overlays */
+.edmap .m-labels span.me { color: #7cf3ff; font-weight: 600; }
+.edmap .m-labels span.tm { color: #9dff8a; }
+.edmap .m-height { background: transparent; color: var(--m-hi); border: 1px solid var(--m-line-dim); padding: 2px 4px; font: inherit; font-size: 12px; }
+.edmap .m-height option { background: #111; }
+.edmap .m-focus-name { color: var(--m-hi); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edmap .m-checks li.m-sys { display: flex; justify-content: space-between; align-items: center; }
+.edmap .m-sub { background: none; border: 0; padding: 0 2px; color: var(--m-dim); cursor: pointer; font: inherit; font-size: 12px; }
+.edmap .m-sub::after { content: " \25B8"; }
+.edmap .m-sub.open::after { content: " \25BE"; }
+.edmap .m-powers { margin: -4px 0 8px 18px; font-size: 12px; }
+.edmap .m-powers-links { display: flex; gap: 12px; margin-bottom: 4px; }
+.edmap .m-powers-rows { list-style: none; margin: 0; padding: 0; }
+.edmap .m-powers-rows li { display: grid; grid-template-columns: 16px 16px minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 1px 0; }
+.edmap .m-powers-rows label { display: flex; cursor: pointer; }
+.edmap .m-powers-rows .nm { color: var(--m-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; font: inherit; background: none; border: 0; padding: 0; }
+.edmap .m-powers-rows button.nm { cursor: pointer; }
+.edmap .m-powers-rows button.nm:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.edmap .m-powers-rows li.off { opacity: 0.45; }
+.edmap .m-powers-rows li.on .nm { color: var(--m-line); font-weight: 600; }
+.edmap .m-powers-rows li.m-pmore { display: block; padding-top: 3px; }
+.edmap .m-powers-rows .ct { color: var(--m-dim); font-variant-numeric: tabular-nums; }
+.edmap .m-powers-rows input { accent-color: var(--m-line); margin: 0; }
+.edmap .m-data { gap: 14px; }
+.edmap .m-legend-rows li.pick { cursor: pointer; }
+.edmap .m-legend-rows li.pick:hover .nm { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.edmap .m-legend-rows li.off { opacity: 0.4; }
+.edmap .m-legend-rows li.on .nm { color: var(--m-line); font-weight: 600; }
+.edmap .m-facs .tools { display: flex; align-items: center; gap: 12px; margin-top: 4px; font-size: 12px; }
+.edmap .m-colorctl { display: inline-flex; align-items: center; gap: 8px; }
+.edmap .m-colorctl input[type="color"] { width: 26px; height: 18px; padding: 0; border: 1px solid var(--m-line-dim); background: none; cursor: pointer; }
+.edmap .m-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; }
+.edmap .m-list li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.edmap .m-list .m-link { display: inline-flex; align-items: center; gap: 6px; text-align: left; }
+.edmap .m-list .ct { color: var(--m-dim); font-variant-numeric: tabular-nums; }
+.edmap .m-labels span.rt { color: #7cf3ff; }
+.edmap .m-route-text { color: var(--m-hi); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edmap .m-live { flex: 1; color: var(--m-line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edmap .m-hist-range { flex: 1; min-width: 60px; accent-color: var(--m-line); }
+.edmap .m-hist-text { color: var(--m-hi); font-size: 11px; white-space: nowrap; min-width: 64px; text-align: right; }
+.edmap .m-hist { flex-wrap: wrap; }
+.edmap .m-hist .m-hist-text { flex-basis: 100%; margin-top: -4px; }
+.edmap .m-bmhead { margin-bottom: 4px; }
+.edmap .m-bmtoggle { padding: 0; color: var(--m-dim); }
+.edmap .m-bms { margin: 0 0 8px; font-size: 12px; }
+.edmap .m-bmrows { list-style: none; margin: 0; padding: 0; }
+.edmap .m-bmrows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 3px 0; border-top: 1px solid var(--m-line-faint); }
+.edmap .m-bmrows .nm { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edmap .m-bmrows .meta { grid-column: 1; color: var(--m-dim); font-size: 11px; }
+.edmap .m-bmrows .tools { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 8px; align-items: center; }
+.edmap .m-bmname { width: 100%; background: transparent; color: var(--m-hi); border: 1px solid var(--m-line-dim); font: inherit; padding: 1px 4px; }
+.edmap .m-bmempty { margin: 2px 0 0; color: var(--m-dim); }
+.edmap .m-note { white-space: pre-wrap; }
+.edmap .m-quality { background: transparent; color: var(--m-hi); border: 1px solid var(--m-line-dim); padding: 2px 4px; font: inherit; font-size: 12px; }
+.edmap .m-quality option { background: #111; }
+.edmap .m-qnow { color: var(--m-dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.edmap .m-status { align-items: center; z-index: 2; }
+.edmap .m-fps { color: var(--m-hi); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.edmap .m-fpsbtn { background: none; border: 1px solid var(--m-line-dim); color: var(--m-dim); font: inherit; font-size: 10px; padding: 0 5px; cursor: pointer; letter-spacing: 0.08em; }
+.edmap .m-fpsbtn.on { color: var(--m-ink); background: var(--m-line); border-color: var(--m-line); }
+.edmap .m-squadbm { margin-top: 8px; }
+.edmap .m-squadhead { color: var(--m-dim); text-transform: uppercase; letter-spacing: 0.08em; font-size: 11px; margin-bottom: 2px; }
+.edmap .m-sqrows { list-style: none; margin: 0; padding: 0; }
+.edmap .m-sqrows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 3px 0; border-top: 1px solid var(--m-line-faint); }
+.edmap .m-sqrows .nm { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edmap .m-sqrows .meta { grid-column: 1; color: var(--m-dim); font-size: 11px; }
+.edmap .m-sqrows .tools { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 8px; align-items: center; }
+.edmap .m-sqempty { margin: 2px 0 0; color: var(--m-dim); }
+
+/* Recommendations: amber, like the sector outlines on the map. */
+.edmap .m-labels span.rc { color: #ffc24a; font-weight: 600; }
+.edmap .m-rchead { margin-bottom: 4px; }
+.edmap .m-recs { margin: 0 0 8px; font-size: 12px; }
+.edmap .m-rcbasis { margin: 0 0 4px; color: var(--m-dim); }
+.edmap .m-rcrows, .edmap .m-rcsrows { list-style: none; margin: 0; padding: 0; }
+.edmap .m-rcrows li { padding: 3px 0; border-top: 1px solid var(--m-line-faint); }
+.edmap .m-rcrows .nm, .edmap .m-rcsrows .nm { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.edmap .m-rcrows .meta { color: var(--m-dim); font-size: 11px; }
+.edmap .m-rcsec { margin-top: 6px; }
+.edmap .m-rcsrows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 1px 0; }
+.edmap .m-rcsrows .ct { color: var(--m-dim); }
+.edmap .m-rctag { color: #ffc24a; font-size: 10px; letter-spacing: 0.1em; font-weight: 600; }
+.edmap .m-rec { margin: 0 0 10px; }
+.edmap .m-rechead { margin-top: 4px; color: var(--m-hi); }
+.edmap .m-rec p { margin: 2px 0; color: var(--m-hi); }
+.edmap .m-rec ul { margin: 2px 0 6px; padding-left: 16px; color: var(--m-dim); }

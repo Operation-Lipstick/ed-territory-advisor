@@ -58,7 +58,34 @@ CREATE INDEX IF NOT EXISTS history_system ON history(system_lc, updated);
 CREATE TABLE IF NOT EXISTS alerts (
   id INTEGER PRIMARY KEY AUTOINCREMENT, utc TEXT, level TEXT, system TEXT, text TEXT);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS changes (system_lc TEXT, ts TEXT, prev_controller TEXT, prev_power TEXT,
+                                    controller TEXT, power TEXT);
+CREATE INDEX IF NOT EXISTS changes_ts ON changes(ts);
+CREATE TABLE IF NOT EXISTS factions (
+  name_lc TEXT PRIMARY KEY, name TEXT, allegiance TEXT, government TEXT, updated TEXT);
 """
+
+# Columns the territory map reads, added in 2.8.0. One row per system keeps
+# the strongest recent reading: source says where the faction picture came
+# from and pp_source where the Powerplay picture came from (they can differ,
+# because teammates share Powerplay readings but not faction tables).
+MAP_COLUMNS = (("source", "TEXT"), ("runner_up", "REAL"), ("controller_inf", "REAL"),
+               ("flags", "INTEGER DEFAULT 0"), ("pp_source", "TEXT"), ("pp_updated", "TEXT"), ("ctrl_changed", "TEXT"),
+               ("changed", "TEXT"))
+
+# Sources, weakest first. "eddn2" is an EDDN picture repeated by a second
+# uploader ID. A newer reading from a weaker source replaces a stronger one
+# only once the stronger one is a day older than it (about one BGS tick).
+SOURCE_RANK = {"seed": 0, "eddn": 1, "eddn2": 2, "squadron": 3, "own": 4}
+STRONG_HOLD_S = 24 * 3600
+
+# State flags kept per system for the map: any faction at war or election,
+# booming or expanding, or in a troubled state.
+FLAG_CONFLICT, FLAG_BOOM, FLAG_TROUBLE = 1, 2, 4
+_CONFLICT_N = {"war", "civilwar", "election"}
+_BOOM_N = {"boom", "expansion", "investment"}
+_TROUBLE_N = {"lockdown", "civilunrest", "famine", "outbreak", "bust", "drought", "blight",
+              "pirateattack", "terrorism", "naturaldisaster", "infrastructurefailure", "retreat"}
 
 
 # ------------------------------------------------------------------ files ---
@@ -86,9 +113,23 @@ def connect(data_dir: str | None = None) -> sqlite3.Connection:
     conn.executescript(SCHEMA)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(systems)")}
     for col, kind in (("uploaders", "TEXT"), ("confirms", "INTEGER DEFAULT 0"),
-                      ("confirmed", "TEXT"), ("confirmed_at", "TEXT")):
-        if col not in cols:  # live.db from 2.4.0
+                      ("confirmed", "TEXT"), ("confirmed_at", "TEXT")) + MAP_COLUMNS:
+        if col not in cols:  # live.db from 2.4.0, or from before the map
             conn.execute(f"ALTER TABLE systems ADD COLUMN {col} {kind}")
+    if "pp_source" not in cols:
+        # Every row written before 2.8.0 came from EDDN, and an EDDN arrival
+        # always says who holds the system in Powerplay.
+        conn.execute("UPDATE systems SET source = 'eddn' WHERE source IS NULL")
+        conn.execute("UPDATE systems SET pp_source = 'eddn', pp_updated = updated WHERE source = 'eddn'")
+        conn.execute("UPDATE systems SET changed = updated WHERE changed IS NULL")
+        conn.execute(
+            "UPDATE systems SET controller_inf = (SELECT p.influence FROM presence p WHERE p.system_lc = "
+            "systems.name_lc AND p.faction_lc = lower(systems.controller)), runner_up = (SELECT MAX(p.influence) "
+            "FROM presence p WHERE p.system_lc = systems.name_lc AND p.faction_lc != lower(coalesce(systems.controller, ''))) "
+            "WHERE controller_inf IS NULL")
+        conn.commit()
+    conn.execute("CREATE INDEX IF NOT EXISTS systems_xz ON systems(x, z)")
+    conn.execute("CREATE INDEX IF NOT EXISTS systems_changed ON systems(changed)")
     return conn
 
 
@@ -357,6 +398,147 @@ def _clean(v: Any) -> Any:
     return v
 
 
+def source_rank(source: str | None, confirms: int | None = 0) -> int:
+    """How much a reading is trusted, for the map's precedence rule."""
+    if source == "eddn" and (confirms or 0) >= 2:
+        source = "eddn2"
+    return SOURCE_RANK.get(source or "", -1)
+
+
+def may_replace(old_rank: int, old_ts: str | None, new_rank: int, new_ts: str | None,
+                hold_s: float = STRONG_HOLD_S) -> bool:
+    """Whether a new reading replaces the one kept. Never an older reading
+    over a newer one; a weaker reading only once the stronger one is old."""
+    if old_rank < 0 or not old_ts:
+        return True
+    if not new_ts or new_ts < old_ts:
+        return False
+    if new_rank >= old_rank:
+        return True
+    a, b = _epoch(old_ts), _epoch(new_ts)
+    return a is not None and b is not None and b - a >= hold_s
+
+
+def _norm_state(s: Any) -> str:
+    return "".join(str(s or "").split()).lower()
+
+
+def map_fields(sysd: dict) -> tuple[float | None, float | None, int]:
+    """(controller influence, runner-up influence, state flags) for one system."""
+    facs = sysd.get("factions") or []
+    ctrl = (sysd.get("controlling_faction") or "").lower()
+    cinf = next((f.get("influence") for f in facs if (f.get("name") or "").lower() == ctrl), None)
+    run = max((f.get("influence") or 0.0 for f in facs if (f.get("name") or "").lower() != ctrl), default=None)
+    flags = 0
+    for f in facs:
+        states = {_norm_state(x) for x in list(f.get("active") or []) + list(f.get("pending") or []) + [f.get("state")]}
+        if states & _CONFLICT_N:
+            flags |= FLAG_CONFLICT
+        if states & _BOOM_N:
+            flags |= FLAG_BOOM
+        if states & _TROUBLE_N:
+            flags |= FLAG_TROUBLE
+    return cinf, run, flags
+
+
+def _state_text(f: dict) -> str:
+    """Every state a faction is in, for the presence table."""
+    out: list[str] = []
+    for x in [f.get("state")] + list(f.get("active") or []) + list(f.get("pending") or []):
+        if x and x != "None" and x not in out:
+            out.append(str(x))
+    return ",".join(out[:8])
+
+
+def write_map(conn: sqlite3.Connection, name: str, sysd: dict, ts: str, source: str,
+              pos: Any = None, address: Any = None, population: Any = None,
+              confirms: int = 0, factions: bool = True, powerplay: bool = True) -> tuple[bool, bool]:
+    """Save one reading into the map columns if the precedence rule allows.
+    factions=False or powerplay=False leaves that half alone (a reading that
+    carries no faction table, or no Powerplay). Returns (factions taken,
+    Powerplay taken). The caller commits."""
+    key = name.lower()
+    conn.execute("INSERT OR IGNORE INTO systems (name_lc, name) VALUES (?, ?)", (key, name))
+    row = conn.execute("SELECT source, updated, confirms, pp_source, pp_updated, controller, power FROM systems "
+                       "WHERE name_lc = ?", (key,)).fetchone()
+    new_rank = source_rank(source, confirms)
+    take_f = factions and may_replace(source_rank(row[0], row[2]), row[1], new_rank, ts)
+    take_p = powerplay and may_replace(source_rank(row[3], row[2] if row[3] == "eddn" else 0), row[4], new_rank, ts)
+    pos = pos if isinstance(pos, (list, tuple)) and len(pos) == 3 else (None, None, None)
+    conn.execute("UPDATE systems SET name = ?, x = coalesce(?, x), y = coalesce(?, y), z = coalesce(?, z), "
+                 "address = coalesce(?, address) WHERE name_lc = ?", (name, pos[0], pos[1], pos[2], address, key))
+    if take_f:
+        cinf, run, flags = map_fields(sysd)
+        conn.execute("UPDATE systems SET population = coalesce(?, population), controller = ?, updated = ?, source = ?, "
+                     "controller_inf = ?, runner_up = ?, flags = ? WHERE name_lc = ?",
+                     (population, sysd.get("controlling_faction"), ts, source, cinf, run, flags, key))
+        conn.execute("DELETE FROM presence WHERE system_lc = ?", (key,))
+        conn.executemany("INSERT OR REPLACE INTO presence VALUES (?,?,?,?,?,?)",
+                         [(f["name"].lower(), key, f["name"], f.get("influence"), _state_text(f), ts)
+                          for f in sysd.get("factions") or [] if f.get("name")])
+        conn.executemany(
+            "INSERT INTO factions VALUES (?,?,?,?,?) ON CONFLICT(name_lc) DO UPDATE SET name = excluded.name, "
+            "allegiance = excluded.allegiance, government = excluded.government, updated = excluded.updated "
+            "WHERE factions.updated IS NULL OR factions.updated <= excluded.updated",
+            [(f["name"].lower(), f["name"], f.get("allegiance"), f.get("government"), ts)
+             for f in sysd.get("factions") or [] if f.get("name")])
+    if take_p:
+        pp = sysd.get("powerplay") or {}
+        conn.execute("UPDATE systems SET power = ?, pp_state = ?, pp_source = ?, pp_updated = ? WHERE name_lc = ?",
+                     (pp.get("controlling_power"), pp.get("state"), source, ts, key))
+    # A control change: the controlling faction or the power differs from what was
+    # known before (not from nothing). Stamped with the reading's time for the map's
+    # "recent control changes" overlay.
+    flipped = False
+    if take_f and row[0] is not None:
+        old, new = (row[5] or "").lower(), (sysd.get("controlling_faction") or "").lower()
+        flipped = bool(old and new and old != new)
+    if take_p and row[3] is not None:
+        old_p = (row[6] or "").lower()
+        new_p = ((sysd.get("powerplay") or {}).get("controlling_power") or "").lower()
+        flipped = flipped or old_p != new_p
+    if flipped:
+        conn.execute("UPDATE systems SET ctrl_changed = ? WHERE name_lc = ?", (ts, key))
+        # The map's time slider replays these: what controlled the system before ts.
+        new_c = sysd.get("controlling_faction") if take_f else row[5]
+        new_p = (sysd.get("powerplay") or {}).get("controlling_power") if take_p else row[6]
+        conn.execute("INSERT INTO changes VALUES (?,?,?,?,?,?)", (key, ts, row[5], row[6], new_c, new_p))
+    if take_f or take_p:
+        conn.execute("UPDATE systems SET changed = ? WHERE name_lc = ?", (_utc_now(), key))
+    return take_f, take_p
+
+
+def record_journal(ev: dict, data_dir: str | None = None) -> bool:
+    """Save the commander's own arrival (FSDJump, Location, CarrierJump) for
+    the map as a verified reading. Never used for BGS scenarios: those read the
+    journal directly. Returns True when anything was saved."""
+    if ev.get("event") not in LOCATION_EVENTS or not ev.get("StarSystem"):
+        return False
+    if not ev.get("Factions") and not ev.get("Population") and not ev.get("ControllingPower"):
+        return False  # an empty system on the way somewhere
+    t = _epoch(ev.get("timestamp")) if isinstance(ev.get("timestamp"), str) else None
+    if t is None:
+        return False
+    ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(min(t, time.time())))
+    sysd = _clean(core.system_from_journal(ev))
+    pos = ev.get("StarPos")
+    try:
+        pos = [float(v) for v in pos] if isinstance(pos, list) and len(pos) == 3 else None
+        if pos and not all(math.isfinite(v) for v in pos):
+            pos = None
+        pop = int(ev["Population"]) if ev.get("Population") is not None else None
+        addr = int(ev["SystemAddress"]) if ev.get("SystemAddress") is not None else None
+    except (TypeError, ValueError, OverflowError):
+        return False
+    conn = connect(data_dir)
+    try:
+        f, p = write_map(conn, sysd["system"], sysd, ts, "own", pos, addr, pop)
+        conn.commit()
+    finally:
+        conn.close()
+    return f or p
+
+
 def store(conn: sqlite3.Connection, msg: dict, watch: Watch) -> list[tuple[str, str]]:
     """Save one arrival. Returns the alerts it raised."""
     sysd = _clean(core.system_from_journal(msg))
@@ -372,6 +554,9 @@ def store(conn: sqlite3.Connection, msg: dict, watch: Watch) -> list[tuple[str, 
     latest = json.loads(row[1]) if row and row[1] else None
     confirmed = json.loads(row[4]) if row and row[4] else None
     confirmed_at = row[5] if row else None
+    # When the feed last spoke about this system. The updated column can hold
+    # a newer reading from the commander's own journal or a seed.
+    feed_ts = ((latest or {}).get("timestamp") or (row[0] if row else "")) or ""
     # Anyone can post to EDDN and the uploader ID is whatever the sender
     # claims, so no report can be verified. Requiring a second, different
     # uploader ID to repeat the same numbers filters out buggy clients and
@@ -384,10 +569,10 @@ def store(conn: sqlite3.Connection, msg: dict, watch: Watch) -> list[tuple[str, 
             return []  # the same uploader repeating itself proves nothing
         seen.add(uploader)
         confirms = int(row[3] or 1) + 1
-        updated = max(row[0] or "", ts)
-        data = sysd if ts >= (row[0] or "") else latest
+        updated = max(feed_ts, ts)
+        data = sysd if ts >= feed_ts else latest
     else:
-        if row and (row[0] or "") >= ts:
+        if row and feed_ts >= ts:
             return []  # an older report that disagrees with what we have
         seen = {uploader} if uploader else set()
         confirms = 1
@@ -409,18 +594,16 @@ def store(conn: sqlite3.Connection, msg: dict, watch: Watch) -> list[tuple[str, 
     elif confirms >= 2 and confirmed is not None:
         confirmed["timestamp"], confirmed_at = updated, updated  # same picture, seen again
 
-    pos = msg.get("StarPos") or [None, None, None]
-    conn.execute(
-        "INSERT OR REPLACE INTO systems (name_lc, name, address, x, y, z, population, controller, power, pp_state, "
-        "updated, data, uploaders, confirms, confirmed, confirmed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (key, name, msg.get("SystemAddress"), pos[0], pos[1], pos[2], msg.get("Population"),
-         data.get("controlling_faction"), pp.get("controlling_power"), pp.get("state"), updated,
-         json.dumps(data, separators=(",", ":")), json.dumps(sorted(seen)[-10:]), confirms,
-         json.dumps(confirmed, separators=(",", ":")) if confirmed else None, confirmed_at))
-    conn.execute("DELETE FROM presence WHERE system_lc = ?", (key,))
-    conn.executemany("INSERT OR REPLACE INTO presence VALUES (?,?,?,?,?,?)",
-                     [(f["name"].lower(), key, f["name"], f["influence"], f.get("state"), updated)
-                      for f in data.get("factions") or []])
+    # The map columns (controller, power, presence) follow the precedence
+    # rule, so a fresh reading from the commander's own journal is not
+    # overwritten by a feed report hours later. The feed's own columns always
+    # follow the feed.
+    write_map(conn, name, data, updated, "eddn", msg.get("StarPos"), msg.get("SystemAddress"),
+              msg.get("Population"), confirms=confirms)
+    conn.execute("UPDATE systems SET data = ?, uploaders = ?, confirms = ?, confirmed = ?, confirmed_at = ? "
+                 "WHERE name_lc = ?",
+                 (json.dumps(data, separators=(",", ":")), json.dumps(sorted(seen)[-10:]), confirms,
+                  json.dumps(confirmed, separators=(",", ":")) if confirmed else None, confirmed_at, key))
     for level, text in alerts:
         conn.execute("INSERT INTO alerts (utc, level, system, text) VALUES (?,?,?,?)",
                      (_utc_now(), level, name, text))
@@ -434,6 +617,7 @@ def _set_meta(conn: sqlite3.Connection, **kv) -> None:
 def prune(conn: sqlite3.Connection) -> None:
     cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - HISTORY_DAYS * 86400))
     conn.execute("DELETE FROM history WHERE updated < ?", (cutoff,))
+    conn.execute("DELETE FROM changes WHERE ts < ?", (cutoff,))
     conn.execute("DELETE FROM alerts WHERE id <= (SELECT MAX(id) FROM alerts) - ?", (MAX_ALERTS,))
     conn.commit()
 

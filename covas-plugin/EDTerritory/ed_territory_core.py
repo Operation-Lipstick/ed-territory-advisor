@@ -1281,6 +1281,13 @@ def record_game_event(ev: dict, system: str | None, station_faction: str | None,
                 _record_powerplay(ev, data_dir)
         except OSError:
             pass
+        if name != "Docked":
+            live = _live()
+            try:
+                if live:  # a verified reading for the territory map
+                    live.record_journal(ev, data_dir)
+            except Exception:
+                pass  # the map is extra; never let it break event handling
     if name in LOGGED_EVENTS and _already_seen(ev, data_dir):
         return None
     if name == "PowerplayMeritsGained":

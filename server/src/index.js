@@ -9,7 +9,11 @@ const MAX_BODY = 256 * 1024;
 const MAX_BATCH = 500;
 const MAX_ROW = 4000;
 const MAX_MEMBERS = 100;
-const MAX_ROWS_PER_DAY = 5000;   // per member, across work, observations and outcomes
+const MAX_ROWS_PER_DAY = 5000;   // per member, across work, observations, outcomes and bookmarks
+const MAX_BOOKMARKS = 300;        // shared map bookmarks per campaign
+const MAX_MY_BOOKMARKS = 50;      // of those, per member
+const VIEW_KINDS = ["system", "faction", "power", "sector", "galaxy"];
+const VIEW_OVERLAYS = ["targets", "recs", "conflicts", "states", "pp", "changes", "you", "team", "route", "grid", "systems"];
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
 const SHARED_FIELDS = [
   "our_faction", "target_faction", "our_power", "target_power", "goal",
@@ -97,6 +101,37 @@ function cleanRow(r) {
       out[key] = v.slice(0, 200);
     } else if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean" || v === null) {
       out[key] = v;
+    }
+  }
+  return out;
+}
+
+// A map view as the plugin's map sends it: selection, camera and filters, nothing else.
+function cleanView(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const vec = (a) => (Array.isArray(a) && a.length === 3 &&
+    a.every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 100000)
+    ? a.map((n) => Math.round(n * 100) / 100) : null);
+  const cam = v.cam && typeof v.cam === "object" ? v.cam : {};
+  const pos = vec(cam.pos), tgt = vec(cam.tgt);
+  if (!pos || !tgt) return null;
+  const out = {
+    v: 1, cam: { pos, tgt }, view: v.view === "flat" ? "flat" : "3d", color: v.color === "faction" ? "faction" : "power",
+    op: v.op === "lead" ? "lead" : "inf", height: [0, 25, 50, 100, 250].includes(v.height) ? v.height : 0,
+    hidden: Array.isArray(v.hidden) ? [...new Set(v.hidden.filter((h) => Number.isInteger(h) && h >= -2 && h < 12))].slice(0, 14) : [],
+    ov: {}, sel: null,
+  };
+  if (v.ov && typeof v.ov === "object") for (const k of VIEW_OVERLAYS) if (k in v.ov) out.ov[k] = !!v.ov[k];
+  const s = v.sel;
+  if (s && typeof s === "object" && VIEW_KINDS.includes(s.kind)) {
+    if (s.kind === "sector") {
+      if (Number.isInteger(s.ix) && Number.isInteger(s.iz) && Math.abs(s.ix) <= 1000 && Math.abs(s.iz) <= 1000) {
+        out.sel = { kind: "sector", ix: s.ix, iz: s.iz };
+      }
+    } else if (s.kind === "galaxy") out.sel = { kind: "galaxy" };
+    else {
+      const name = String(s.name || "").trim().slice(0, 80);
+      if (name) out.sel = { kind: s.kind, name };
     }
   }
   return out;
@@ -379,6 +414,71 @@ async function getRows(url, env, me, table) {
   return json({ rows, last, more: res.results.length === pageSize });
 }
 
+// ------------------------------------------------------------- bookmarks ---
+
+async function shareBookmark(request, env, me) {
+  const body = await readBody(request);
+  const id = String(body.id || "");
+  if (!/^[0-9a-f]{12}$/.test(id)) throw new HttpError(400, "Bookmark id must be 12 hex characters.");
+  const name = String(body.name || "").trim().replace(/\s+/g, " ").slice(0, 60) || "Bookmark";
+  const view = cleanView(body.view);
+  if (!view) throw new HttpError(400, "That map view is not valid.");
+  const data = JSON.stringify(view);
+  if (data.length > MAX_ROW) throw new HttpError(413, "That map view is too large.");
+  const existing = await env.DB.prepare(
+    "SELECT seq FROM bookmarks WHERE campaign_id = ? AND member_id = ? AND client_id = ?")
+    .bind(me.campaign_id, me.id, id).first();
+  if (!existing) {
+    const counts = await env.DB.prepare(
+      "SELECT COUNT(*) AS n, SUM(CASE WHEN member_id = ? THEN 1 ELSE 0 END) AS mine FROM bookmarks WHERE campaign_id = ?")
+      .bind(me.id, me.campaign_id).first();
+    if (counts.n >= MAX_BOOKMARKS) throw new HttpError(409, `This campaign already shares ${MAX_BOOKMARKS} bookmarks. Remove some first.`);
+    if ((counts.mine || 0) >= MAX_MY_BOOKMARKS) throw new HttpError(409, `You already share ${MAX_MY_BOOKMARKS} bookmarks. Remove some first.`);
+  }
+  // Counts toward the daily allowance like any other synced row.
+  const day = now().slice(0, 10);
+  const res = await env.DB.prepare(
+    "UPDATE members SET rows_today = (CASE WHEN rows_day = ?1 THEN rows_today ELSE 0 END) + 1, rows_day = ?1 " +
+    "WHERE id = ?2 AND (CASE WHEN rows_day = ?1 THEN rows_today ELSE 0 END) + 1 <= ?3")
+    .bind(day, me.id, MAX_ROWS_PER_DAY).run();
+  if (!res.meta?.changes) throw new HttpError(429, "Daily sync allowance used up for this commander. Try again tomorrow.");
+  await env.DB.prepare(
+    "INSERT INTO bookmarks (campaign_id, member_id, client_id, name, data, shared) VALUES (?, ?, ?, ?, ?, ?) " +
+    "ON CONFLICT (campaign_id, member_id, client_id) DO UPDATE SET name = excluded.name, data = excluded.data, shared = excluded.shared")
+    .bind(me.campaign_id, me.id, id, name, data, now()).run();
+  const row = await env.DB.prepare(
+    "SELECT seq FROM bookmarks WHERE campaign_id = ? AND member_id = ? AND client_id = ?")
+    .bind(me.campaign_id, me.id, id).first();
+  return json({ shared: true, seq: row.seq, name }, existing ? 200 : 201);
+}
+
+async function listBookmarks(env, me) {
+  const res = await env.DB.prepare(
+    "SELECT b.seq, b.client_id, b.member_id, b.name, b.data, b.shared, m.commander FROM bookmarks b " +
+    "LEFT JOIN members m ON m.id = b.member_id WHERE b.campaign_id = ? ORDER BY b.seq DESC LIMIT ?")
+    .bind(me.campaign_id, MAX_BOOKMARKS).all();
+  const rows = [];
+  for (const r of res.results) {
+    let view;
+    try { view = JSON.parse(r.data); } catch { continue; }
+    rows.push({ seq: r.seq, id: r.client_id, name: r.name, view, shared: r.shared,
+      commander: r.commander || "a former member", mine: r.member_id === me.id });
+  }
+  return json({ bookmarks: rows });
+}
+
+// The member who shared a bookmark can take it back; the owner and officers can remove any.
+async function removeBookmark(request, env, me) {
+  const body = await readBody(request);
+  const seq = parseInt(body.seq);
+  const b = Number.isInteger(seq) && await env.DB.prepare(
+    "SELECT seq, member_id FROM bookmarks WHERE seq = ? AND campaign_id = ?").bind(seq, me.campaign_id).first();
+  if (!b) throw new HttpError(404, "No such shared bookmark.");
+  if (b.member_id !== me.id) requireRole(me, ["owner", "officer"]);
+  await env.DB.prepare("DELETE FROM bookmarks WHERE seq = ?").bind(b.seq).run();
+  return json({ removed: true, seq: b.seq });
+}
+
 const TABLES = { work: "work", observations: "observations", outcomes: "outcomes" };
 
 export default {
@@ -398,6 +498,9 @@ export default {
       if (method === "POST" && path === "/v1/members/remove") return await removeMember(request, env, me);
       if (method === "POST" && path === "/v1/members/role") return await setRole(request, env, me);
       if (method === "POST" && path === "/v1/leave") return await leave(env, me);
+      if (method === "GET" && path === "/v1/bookmarks") return await listBookmarks(env, me);
+      if (method === "POST" && path === "/v1/bookmarks") return await shareBookmark(request, env, me);
+      if (method === "POST" && path === "/v1/bookmarks/remove") return await removeBookmark(request, env, me);
       const m = path.match(/^\/v1\/(work|observations|outcomes)$/);
       if (m && method === "POST") return await postRows(request, env, me, TABLES[m[1]]);
       if (m && method === "GET") return await getRows(url, env, me, TABLES[m[1]]);

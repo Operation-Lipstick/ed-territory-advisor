@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Territory Command</title>
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="/map/map.css">
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -31,6 +32,7 @@
   <nav class="tabs" aria-label="Sections">
     <button class="tab on" data-tab="campaign">Campaign</button>
     <button class="tab" data-tab="system">System</button>
+    <button class="tab" data-tab="map">Map</button>
     <button class="tab" data-tab="feed">Galaxy feed</button>
     <button class="tab" data-tab="sim">Simulator</button>
     <button class="tab" data-tab="pp">Powerplay</button>
@@ -104,6 +106,9 @@
       </form>
       <div id="sys-out" class="sys-out"><p class="empty">Scan a system to see its factions, conflicts and the quiet moves that help.</p></div>
     </section>
+
+    <!-- MAP -->
+    <section class="view" id="v-map"><div id="map-root"></div></section>
 
     <!-- FEED -->
     <section class="view" id="v-feed">
@@ -286,9 +291,10 @@
       <span class="comms-mode" id="comms-mode">Local</span>
     </div>
     <div class="comms-log" id="comms-log" role="log" aria-live="polite"></div>
+    <div class="cmd-menu" id="cmd-menu" role="listbox" aria-label="Commands" hidden></div>
     <form id="cmd-form" class="cmd" autocomplete="off">
       <button type="button" class="mic" id="mic" title="Speak a command" aria-label="Speak a command"><span></span></button>
-      <input id="cmd" maxlength="500" placeholder="Ask your ship, or / for commands">
+      <input id="cmd" maxlength="500" placeholder="Ask your ship, or / for commands" role="combobox" aria-controls="cmd-menu" aria-expanded="false" aria-autocomplete="list">
       <button class="btn" type="submit">Send</button>
     </form>
     <div class="cmd-hint" id="cmd-hint">Plain text goes to the COVAS:NEXT assistant, which can also fly the ship. Start with / to run an advisor command here. /help lists them.</div>

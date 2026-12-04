@@ -11,6 +11,7 @@
   python ed_territory.py squadron [status|create|join|leave|invite|new-code|remove|promote|demote|sync] [ARG]
   python ed_territory.py live [listen|status|system|faction|power|region|alerts|history] [ARG] [--minutes N] [--radius R]
   python ed_territory.py dashboard [--no-open] [--no-live]   (the dashboard without COVAS:NEXT)
+  python ed_territory.py map [open|seed] [spansh|edsm|status|remove] [--file F] [--keep] [--force]
 
 Campaign data is stored where COVAS:NEXT keeps it if the plugin is installed,
 so Claude and the in-game assistant share one campaign.
@@ -40,6 +41,7 @@ import ed_territory_sim as sim  # noqa: E402
 import ed_territory_sync as sync  # noqa: E402
 import ed_territory_live as live  # noqa: E402
 import ed_territory_dash as dash  # noqa: E402
+import ed_territory_seed as tseed  # noqa: E402
 
 
 def shared_data_dir() -> str:
@@ -48,6 +50,43 @@ def shared_data_dir() -> str:
     if os.path.isdir(covas):
         return os.path.join(covas, "plugin_data", "EDTerritory")
     return os.path.join(os.path.expanduser("~"), ".ed-territory")
+
+
+def run_map_seed(a, data_dir: str) -> None:
+    """ed_territory.py map seed spansh|edsm|status|remove"""
+    import threading
+    import time
+    if a.what == "status":
+        info = tseed.seed_info(data_dir)
+        if not info:
+            print("No seed imported. Choices: spansh (full, with Powerplay, about 4.7 GB download), "
+                  "edsm (smaller, no Powerplay, about 540 MB), or live only (no download).")
+        else:
+            print(json.dumps(info, indent=2))
+        return
+    if a.what == "remove":
+        print(tseed.remove_seed(data_dir)["note"])
+        return
+    job = tseed.Job(a.what)
+    t = threading.Thread(target=tseed.run, args=(a.what, data_dir, job),
+                         kwargs={"path": a.file or None, "keep": a.keep, "force": a.force}, daemon=True)
+    t.start()
+    print(f"Seeding the map from {tseed.SOURCES[a.what]['label']}. Ctrl+C cancels.", flush=True)
+    try:
+        while t.is_alive():
+            t.join(5)
+            d = job.to_dict()
+            pct = f"{round(d['progress'] * 100)}%" if d["progress"] is not None else "..."
+            print(f"  {d['phase']} {pct}, {d['systems']:,} systems read", flush=True)
+    except KeyboardInterrupt:
+        if job.phase == "saving":
+            print("Saving has started; letting it finish.", flush=True)
+        job.cancel.set()
+        t.join()
+    d = job.to_dict()
+    print(d["note"] or d["error"] or d["state"])
+    if d["state"] == "error":
+        sys.exit(1)
 
 
 def run_live(a, data_dir: str) -> None:
@@ -197,9 +236,20 @@ def main() -> None:
     lv.add_argument("--minutes", type=float, default=0, help="listen: stop after this long (0 runs until Ctrl+C)")
     lv.add_argument("--radius", type=float, default=30)
 
+    mp = sub.add_parser("map", help="territory map data")
+    mp.add_argument("action", nargs="?", default="open", choices=["open", "seed"],
+                    help="open: show the map in its own window; seed: fill the map from a galaxy dump")
+    mp.add_argument("what", nargs="?", default="status", choices=["spansh", "edsm", "status", "remove"],
+                    help="spansh (full, with Powerplay, about 4.7 GB), edsm (smaller, no Powerplay), status or remove")
+    mp.add_argument("--file", default="", help="import this local .json.gz instead of downloading")
+    mp.add_argument("--keep", action="store_true", help="keep the downloaded file in the data folder")
+    mp.add_argument("--force", action="store_true", help="download even if the dump has not changed")
+
     db = sub.add_parser("dashboard", help="open the dashboard without COVAS:NEXT")
     db.add_argument("--no-open", action="store_true", help="only print the address")
     db.add_argument("--no-live", action="store_true", help="do not listen to the EDDN feed meanwhile")
+    mp.add_argument("--no-open", action="store_true", help="open: only print the address")
+    mp.add_argument("--no-live", action="store_true", help="open: do not listen to the EDDN feed meanwhile")
 
     a = p.parse_args()
     data_dir = os.environ.get("ED_TERRITORY_DATA") or shared_data_dir()
@@ -216,15 +266,18 @@ def main() -> None:
             print(core.format_brief(res, core.powerplay_brief(res.get("powerplay"), camp)))
     elif a.cmd == "live":
         run_live(a, data_dir)
-    elif a.cmd == "dashboard":
+    elif a.cmd == "map" and a.action == "seed":
+        run_map_seed(a, data_dir)
+    elif a.cmd in ("dashboard", "map"):
         import time
+        page = "map.html" if a.cmd == "map" else ""
         d = dash.Dashboard(data_dir).start()
         lst = None
         if not a.no_live:
             lst = live.Listener(data_dir, on_alert=lambda texts: [d.comms.add("alert", t) for t in texts]).start()
-        print(f"Dashboard running at http://127.0.0.1:{d.port}/ (the key is in dash_token.txt). Ctrl+C to stop.", flush=True)
+        print(f"Dashboard running at http://127.0.0.1:{d.port}/{page} (the key is in dash_token.txt). Ctrl+C to stop.", flush=True)
         if not a.no_open:
-            print(d.open_window(), flush=True)
+            print(d.open_window(page), flush=True)
         try:
             while True:
                 time.sleep(1)

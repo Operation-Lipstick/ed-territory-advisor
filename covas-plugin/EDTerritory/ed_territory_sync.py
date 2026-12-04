@@ -564,6 +564,10 @@ def pull(data_dir: str | None = None, force: bool = False) -> dict | None:
             cursors[kind] = after
     except SyncError:
         pass
+    try:
+        refresh_bookmarks(data_dir)
+    except SyncError:
+        pass   # an older server without shared bookmarks
     cfg["last_pull"] = time.time()
     save_cfg(cfg, data_dir)
     return view
@@ -584,6 +588,43 @@ def _store(kind: str, rows: list[dict], data_dir: str | None) -> None:
     with open(_p(data_dir, name), "w", encoding="utf-8") as fh:
         for r in keep:
             fh.write(json.dumps(r) + "\n")
+
+
+# --------------------------------------------------------------- bookmarks ---
+# Map bookmarks shared with the campaign. The server keeps them; a local copy
+# (team_bookmarks.json) lets the map list them without waiting on the network.
+
+def share_bookmark(bid: str, name: str, view: dict, data_dir: str | None = None) -> dict:
+    res = _call("POST", "/v1/bookmarks", {"id": bid, "name": name, "view": view}, data_dir)
+    refresh_bookmarks(data_dir)
+    return res
+
+
+def unshare_bookmark(seq: int, data_dir: str | None = None) -> dict:
+    res = _call("POST", "/v1/bookmarks/remove", {"seq": int(seq)}, data_dir)
+    refresh_bookmarks(data_dir)
+    return res
+
+
+def refresh_bookmarks(data_dir: str | None = None) -> list[dict]:
+    res = _call("GET", "/v1/bookmarks", None, data_dir)
+    got = res.get("bookmarks") if isinstance(res, dict) else None
+    rows = [r for r in (got if isinstance(got, list) else []) if isinstance(r, dict)][:300]
+    with open(_p(data_dir, "team_bookmarks.json"), "w", encoding="utf-8") as fh:
+        json.dump({"at": time.time(), "bookmarks": rows}, fh)
+    return rows
+
+
+def team_bookmarks(data_dir: str | None = None) -> tuple[list[dict], float]:
+    """The last copy of the campaign's shared bookmarks and when it was fetched."""
+    if not linked(data_dir):
+        return [], 0.0
+    try:
+        with open(_p(data_dir, "team_bookmarks.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return [r for r in d.get("bookmarks") or [] if isinstance(r, dict)], float(d.get("at") or 0)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return [], 0.0
 
 
 def team_log(data_dir: str | None = None) -> list[dict]:

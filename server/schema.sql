@@ -53,3 +53,17 @@ CREATE TABLE IF NOT EXISTS outcomes (
   data TEXT NOT NULL,
   UNIQUE (campaign_id, member_id, client_id)
 );
+
+-- Map bookmarks a member shared with the campaign (2.8.0). The view is the map's
+-- own view object (selection, camera, filters), checked and size-limited on the way in.
+CREATE TABLE IF NOT EXISTS bookmarks (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  campaign_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  data TEXT NOT NULL,
+  shared TEXT NOT NULL,
+  UNIQUE (campaign_id, member_id, client_id)
+);
+CREATE INDEX IF NOT EXISTS bookmarks_campaign ON bookmarks(campaign_id, seq);

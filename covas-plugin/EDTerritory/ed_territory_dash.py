@@ -39,13 +39,27 @@ import ed_territory_core as core
 import ed_territory_sim as sim
 import ed_territory_sync as sync
 import ed_territory_live as live
+import ed_territory_map as tmap
+import ed_territory_seed as tseed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(HERE, "dashboard")
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/index.html": ("index.html", "text/html; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8"),
-          "/app.js": ("app.js", "text/javascript; charset=utf-8")}
+          "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+          # Territory map: the page on its own, and the module the dashboard's
+          # Map section loads. three.js is vendored at a pinned version (r186).
+          "/map.html": ("map.html", "text/html; charset=utf-8"),
+          "/map/map.js": ("map/map.js", "text/javascript; charset=utf-8"),
+          "/map/map.css": ("map/map.css", "text/css; charset=utf-8"),
+          "/map/page.js": ("map/page.js", "text/javascript; charset=utf-8"),
+          "/map/page.css": ("map/page.css", "text/css; charset=utf-8"),
+          "/map/surface-worker.js": ("map/surface-worker.js", "text/javascript; charset=utf-8"),
+          "/map/vendor/three.module.js": ("map/vendor/three.module.js", "text/javascript; charset=utf-8"),
+          "/map/vendor/three.core.js": ("map/vendor/three.core.js", "text/javascript; charset=utf-8"),
+          "/map/vendor/OrbitControls.js": ("map/vendor/OrbitControls.js", "text/javascript; charset=utf-8"),
+          "/map/vendor/LICENSE": ("map/vendor/LICENSE", "text/plain; charset=utf-8")}
 DEFAULT_PORT = 47715
 MAX_BODY = 64_000
 COMMS_KEEP = 300
@@ -97,26 +111,83 @@ class Comms:
 
 # --------------------------------------------------------------- commands ---
 
-HELP = """Local commands (start with / to run here even when COVAS:NEXT is connected):
-/brief [system]            system brief
-/sim [system]              run the simulator
-/pp [system] [goal]        Powerplay weeks (goal: hold, fortify, stronghold, acquire, undermine)
-/changes                   what moved since the last check
-/live                      galaxy feed status and alerts
-/live faction NAME         where a faction is present
-/live power NAME           a power's systems by pressure
-/region [system] [radius]  who holds what nearby
-/targets                   list targets
-/target add|remove NAME    edit the target list
-/next                      next target
-/goal                      goal status
-/goal start COUNT ACTIVITY start a personal goal (missions, trade, data, organic, bounties)
-/goal stop                 stop the personal goal
-/campaign                  campaign summary
-/squadron                  squadron status
-/learnings                 what the simulator has learned
-/playbook [topic]          tactics
-Anything else goes to the COVAS:NEXT assistant, which can also fly and control the ship."""
+# Every command the advisor understands, grouped by the plugin it is used in. The
+# dashboard shows this list when you type / in its command box. "insert" is what a
+# click puts in the box: dashboard commands run here, COVAS:NEXT lines go to the
+# assistant as plain text, and the other groups are for reading (they run elsewhere).
+DASH_COMMANDS = [
+    ("/brief [system]", "System brief: factions, conflicts and the quiet moves", "/brief "),
+    ("/sim [system]", "Run the BGS simulator for a system", "/sim "),
+    ("/pp [system] [goal]", "Powerplay weeks (goal: hold, fortify, stronghold, acquire, undermine)", "/pp "),
+    ("/changes", "What moved since the last check", "/changes"),
+    ("/live", "Galaxy feed status and alerts", "/live"),
+    ("/live faction NAME", "Where a faction is present", "/live faction "),
+    ("/live power NAME", "A power's systems by pressure", "/live power "),
+    ("/region [system] [radius]", "Who holds what nearby", "/region "),
+    ("/targets", "List the campaign targets", "/targets"),
+    ("/target add|remove NAME", "Edit the target list", "/target add "),
+    ("/next", "The next target to fly to", "/next"),
+    ("/goal", "Goal status", "/goal"),
+    ("/goal start COUNT ACTIVITY", "Start a personal goal (missions, trade, data, organic, bounties)", "/goal start "),
+    ("/goal stop", "Stop the personal goal", "/goal stop"),
+    ("/campaign", "Campaign summary", "/campaign"),
+    ("/squadron", "Squadron status", "/squadron"),
+    ("/learnings", "What the simulator has learned", "/learnings"),
+    ("/playbook [topic]", "Tactics", "/playbook "),
+    ("/help", "This list as text", "/help"),
+]
+COVAS_COMMANDS = [   # the plugin's COVAS:NEXT actions, with a line that reaches each
+    ("territory_intel", "Briefs, region holdings, changes, the live feed and the playbook. Say: \"Brief me on this system.\"",
+     "Brief me on this system."),
+    ("territory_campaign", "Show or set the campaign, log manual work, review missions. Say: \"How is the campaign going?\"",
+     "How is the campaign going?"),
+    ("territory_targets", "The target list and the next one to fly to. Say: \"What is our next target?\"",
+     "What is our next target?"),
+    ("territory_station", "Docked: whose station it is and whose missions to take. Say: \"Should I work for this station?\"",
+     "Should I work for this station?"),
+    ("territory_goal", "Count missions, trade, data, organic or bounties. Say: \"Start a goal of 20 missions.\"",
+     "Start a goal of 20 missions."),
+]
+CLAUDE_COMMANDS = [   # the elite-territory skill's commands (ed_territory.py), used by Claude
+    ("brief [system]", "System brief"), ("region CENTER", "Who holds what nearby"),
+    ("campaign", "Show or set campaign fields"), ("scenario [system]", "Export a scenario from live data"),
+    ("simulate [system]", "Run strategies against a system or scenario"), ("powerplay [system]", "Simulate Powerplay weeks"),
+    ("rates", "What the squadron really does per hour"), ("pp-learning [feed|squadron]", "What the Powerplay model learns from"),
+    ("strategies", "List built-in strategies"), ("calibrate", "Refit the model from observations"),
+    ("learnings", "What the model has learned"), ("outcome SYSTEM STRATEGY RESULT", "Record a real campaign result"),
+    ("log SYSTEM FACTION ACTIVITY", "Log manual work"), ("playbook [topic]", "Tactics"),
+    ("targets [add|remove|clear|next]", "The target list"), ("changes", "What moved since the last check"),
+    ("goal [ACTIVITY COUNT]", "Personal or squadron goals"), ("squadron [action]", "Create, join and run a squadron campaign"),
+    ("live [action]", "The live EDDN feed"), ("map [open|seed]", "Open the map or fill it from a galaxy dump"),
+    ("dashboard", "Open this dashboard without COVAS:NEXT"),
+]
+
+
+def command_groups(covas: bool) -> list[dict]:
+    # Only the dashboard commands are tested end to end so far. The COVAS:NEXT, Claude and EDMC
+    # groups below are kept for later and switched on once each is checked (see HANDOFF).
+    return _all_command_groups(covas)[:1]
+
+
+def _all_command_groups(covas: bool) -> list[dict]:
+    return [
+        {"id": "dashboard", "title": "Dashboard", "note": "Runs here, in every plugin's dashboard.", "runnable": True,
+         "items": [{"usage": u, "desc": d, "insert": i} for u, d, i in DASH_COMMANDS]},
+        {"id": "covas", "title": "COVAS:NEXT",
+         "note": ("Say it, or type it here without the /." if covas else "Start COVAS:NEXT to use these. Say them, or type them here without the /."),
+         "runnable": covas, "items": [{"usage": u, "desc": d, "insert": i} for u, d, i in COVAS_COMMANDS]},
+        {"id": "claude", "title": "Claude skill", "note": "Ask Claude (with the elite-territory skill) in plain words; it runs these.",
+         "runnable": False, "items": [{"usage": u, "desc": d, "insert": ""} for u, d in CLAUDE_COMMANDS]},
+        {"id": "edmc", "title": "EDMC", "note": "No typed commands: it logs your work from the journal.", "runnable": False,
+         "items": [{"usage": "Dashboard button", "desc": "In the EDMC window, opens this dashboard", "insert": ""},
+                   {"usage": "Settings, ED Territory", "desc": "Choose the data folder it shares with COVAS:NEXT", "insert": ""}]},
+    ]
+
+
+_w = max(len(u) for u, _, _ in DASH_COMMANDS) + 2
+HELP = ("Local commands (start with / to run here even when COVAS:NEXT is connected):\n"
+        + "\n".join(f"{u.ljust(_w)}{d}" for u, d, _ in DASH_COMMANDS if u != "/help")
+        + "\nAnything else goes to the COVAS:NEXT assistant, which can also fly and control the ship.")
 
 
 class Dashboard:
@@ -133,6 +204,8 @@ class Dashboard:
         self.thread: threading.Thread | None = None
         self._scn_cache: dict[str, tuple[float, dict]] = {}
         self._sim_lock = threading.Lock()
+        self.map_cache = tmap.SnapshotCache(self.data_dir)
+        self.seeder = tseed.Seeder(self.data_dir)
 
     # ----------------------------------------------------------- setup ---
 
@@ -187,10 +260,15 @@ class Dashboard:
             self.server.server_close()
             self.server = None
 
-    def open_window(self) -> str:
-        """Open the dashboard in its own app window (Edge or Chrome), or the
-        default browser when neither is found."""
-        url = self.url
+    def page_url(self, page: str = "") -> str:
+        """Address of a page of the dashboard (blank for the main one, or
+        "map.html") with the access key in the fragment."""
+        return f"http://127.0.0.1:{self.port}/{page}#k={self.token}"
+
+    def open_window(self, page: str = "") -> str:
+        """Open the dashboard (or one of its pages) in its own app window
+        (Edge or Chrome), or the default browser when neither is found."""
+        url = self.page_url(page)
         for exe in _browser_candidates():
             try:
                 subprocess.Popen([exe, f"--app={url}", "--window-size=1500,920"],
@@ -415,6 +493,57 @@ class Dashboard:
                     _clean(body.get("note"), 200), self.data_dir)
         return {"ok": True, "note": f"Logged {act}."}
 
+    # ------------------------------------------------------------- map ---
+
+    def map_plot(self, body: dict) -> dict:
+        """Plot a route from the map. Only after the commander clicks, one
+        route per click, and only for a name that passes the safety check.
+        Without COVAS:NEXT the page copies the name instead."""
+        name = tmap.check_plot_name(body.get("system"), self.data_dir)
+        if not name:
+            return {"ok": False, "error": "Refused: not a known system name."}
+        if not self.send_to_covas:
+            return {"ok": True, "mode": "copy", "system": name}
+        try:
+            self.send_to_covas(tmap.plot_message(name))
+        except Exception as e:
+            return {"ok": True, "mode": "copy", "system": name, "note": f"Could not reach COVAS:NEXT ({e})."}
+        return {"ok": True, "mode": "covas", "system": name}
+
+    def map_ask(self, body: dict) -> dict:
+        """Ask the advisor about the sector around a system: one chat message
+        to COVAS:NEXT after the commander clicks, same name check as plotting.
+        Without COVAS:NEXT the brief runs here and comes back as text."""
+        name = tmap.check_plot_name(body.get("system"), self.data_dir)
+        if not name:
+            return {"ok": False, "error": "Refused: not a known system name."}
+        if self.send_to_covas:
+            try:
+                self.send_to_covas(tmap.ask_message(name))
+                return {"ok": True, "mode": "covas", "system": name}
+            except Exception:
+                pass
+        return {"ok": True, "mode": "local", "system": name, "reply": str(self.run_local(f"brief {name}"))[:4000]}
+
+    def map_color(self, body: dict) -> dict:
+        res = tmap.set_color(body.get("faction"), body.get("color") or None, self.data_dir)
+        if res.get("ok"):
+            self.map_cache.clear()
+        return res
+
+    def map_seed(self, body: dict) -> dict:
+        """First-run seed choice and the same controls in settings: start
+        (source spansh or edsm, keep, force), cancel, remove, status."""
+        action = body.get("action")
+        if action == "start":
+            return self.seeder.start(str(body.get("source") or ""), keep=body.get("keep") is True,
+                                     force=body.get("force") is True)
+        if action == "cancel":
+            return self.seeder.cancel()
+        if action == "remove":
+            return self.seeder.remove()
+        return self.seeder.status()
+
     # -------------------------------------------------------- commands ---
 
     def command(self, text: str) -> dict:
@@ -606,6 +735,12 @@ def _make_handler(dash: Dashboard):
                 self._json({"error": "bad key"}, 401)
                 return
             q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+            if url.path == "/api/map/snapshot" and not q.get("since"):
+                try:  # the full set comes prebuilt from the cache
+                    self._send(200, dash.map_cache.full(), "application/json; charset=utf-8")
+                except Exception as e:
+                    self._json({"error": str(e)[:300]}, 500)
+                return
             try:
                 self._json(self._get(url.path, q))
             except Exception as e:
@@ -632,6 +767,8 @@ def _make_handler(dash: Dashboard):
         # ------------------------------------------------------ routes ---
 
         def _get(self, path: str, q: dict) -> Any:
+            if path == "/api/commands":
+                return {"groups": command_groups(bool(dash.send_to_covas))}
             if path == "/api/overview":
                 return dash.overview()
             if path == "/api/comms":
@@ -651,6 +788,29 @@ def _make_handler(dash: Dashboard):
                 return {"rows": live.region(_clean(q.get("name"), 60), _num(q.get("radius"), 1, 60, 20), dash.data_dir)}
             if path == "/api/squadron":
                 return dash.squadron()
+            if path == "/api/map/snapshot":
+                return tmap.snapshot(dash.data_dir, since=_clean(q.get("since"), 20), epoch=_clean(q.get("epoch"), 40))
+            if path == "/api/map/system":
+                return tmap.system_detail(_clean(q.get("name"), 64), dash.data_dir) or {"error": "Unknown system."}
+            if path == "/api/map/faction":
+                return tmap.faction_presence(_clean(q.get("name")), dash.data_dir)
+            if path == "/api/map/power":
+                return tmap.power_summary(_clean(q.get("name")), dash.data_dir) or {"error": "unknown power"}
+            if path == "/api/map/history":
+                return tmap.control_history(dash.data_dir, q.get("days", 90))
+            if path == "/api/map/bookmarks":
+                return {"bookmarks": tmap.load_bookmarks(dash.data_dir),
+                        "squad": tmap.squad_bookmarks(dash.data_dir, refresh=q.get("refresh") == "1")}
+            if path == "/api/map/team":
+                return {"team": tmap.team_positions(dash.data_dir)}
+            if path == "/api/map/recs":
+                return tmap.recommendations(dash.data_dir)
+            if path == "/api/map/route":
+                return dict(tmap.current_route(), covas=bool(dash.send_to_covas))
+            if path == "/api/map/colors":
+                return tmap.colors(dash.data_dir)
+            if path == "/api/map/seed":
+                return dash.seeder.status()
             if path == "/api/pp_learning":
                 return dash.pp_learning()
             if path == "/api/learnings":
@@ -683,6 +843,18 @@ def _make_handler(dash: Dashboard):
                 return dash.pp_learning(body)
             if path == "/api/changes":
                 return {"text": core.changes(dash.data_dir)}
+            if path == "/api/map/plot":
+                return dash.map_plot(body)
+            if path == "/api/map/color":
+                return dash.map_color(body)
+            if path == "/api/map/ask":
+                return dash.map_ask(body)
+            if path == "/api/map/bookmarks":
+                if isinstance(body, dict) and body.get("action") in ("share", "unshare"):
+                    return tmap.squad_action(body, dash.data_dir)
+                return tmap.bookmark_action(body, dash.data_dir)
+            if path == "/api/map/seed":
+                return dash.map_seed(body)
             return {"error": "unknown"}
 
     return Handler

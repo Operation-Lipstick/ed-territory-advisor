@@ -95,6 +95,7 @@
     $$(".tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
     $$(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + tab));
     try { localStorage.setItem("edt-tab", tab); } catch (e) { /* ignore */ }
+    document.body.classList.toggle("map-on", tab === "map");
     if (loaders[tab]) loaders[tab]();
   }
   $$(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
@@ -744,6 +745,21 @@
     box.disabled = false;
   });
 
+  // --------------------------------------------------------------- map ---
+  // The map is an ES module loaded on first open; it reads the same key.
+  let mapInst = null;
+  loaders.map = () => {
+    if (mapInst) return;
+    mapInst = import("/map/map.js").then((m) => m.mount($("#map-root"), { embedded: true, key: KEY }))
+      .catch((err) => { mapInst = null; $("#map-root").textContent = "The map could not load: " + err.message; });
+  };
+  $("#map-root").addEventListener("edmap:action", (e) => {
+    const { action, system } = e.detail || {};
+    if (!system) return;
+    if (action === "brief") { $("#sys-form").elements.name.value = system; show("system"); scanSystem(system); }
+    else if (action === "simulate") { $("#sim-form").elements.system.value = system; show("sim"); runSim(); }
+  });
+
   loaders.sim = () => {
     if (!S.sim) api("/api/learnings").then((l) => { $("#sim-learn").textContent = l.text; }).catch(() => {});
   };
@@ -875,14 +891,97 @@
       setTimeout(pollComms, 600);
     } catch (e) { toast(e.message, true); }
   }
+  // Typing / lists every command, grouped by the plugin it is used in. What follows the /
+  // filters the list; arrows move, Enter or Tab puts the command in the box, Escape closes.
+  let cmdGroups = null, cmdPick = -1, cmdItems = [];
+  const menu = $("#cmd-menu");
+  async function loadCommands() {
+    try { cmdGroups = (await api("/api/commands")).groups; } catch (e) { cmdGroups = null; }
+  }
+  function closeMenu() { menu.hidden = true; cmdPick = -1; cmdItems = []; $("#cmd").setAttribute("aria-expanded", "false"); }
+  function renderMenu() {
+    const v = $("#cmd").value;
+    if (!v.startsWith("/") || !cmdGroups) { closeMenu(); return; }
+    const f = v.slice(1).trim().toLowerCase();
+    menu.textContent = "";
+    cmdItems = [];
+    for (const g of cmdGroups) {
+      // Commands that start with what was typed first, then ones that only mention it.
+      const rank = (it) => {
+        const u = it.usage.toLowerCase().replace(/^\//, "");
+        return u.startsWith(f) ? 0 : u.includes(f) ? 1 : it.desc.toLowerCase().includes(f) ? 2 : 3;
+      };
+      const items = f ? g.items.map((it, i) => [rank(it), i, it]).filter((r) => r[0] < 3)
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((r) => r[2]) : g.items;
+      if (!items.length) continue;
+      const head = document.createElement("div"); head.className = "cmd-group"; head.setAttribute("role", "presentation");
+      const t = document.createElement("span"); t.className = "cmd-gtitle"; t.textContent = g.title;
+      const n = document.createElement("span"); n.className = "cmd-gnote"; n.textContent = g.note;
+      head.append(t, n);
+      menu.append(head);
+      for (const it of items) {
+        const usable = g.runnable && !!it.insert;
+        const row = document.createElement("div");
+        row.className = "cmd-item" + (usable ? "" : " info");
+        row.setAttribute("role", "option");
+        row.id = `cmd-opt-${cmdItems.length}`;
+        const u = document.createElement("span"); u.className = "cmd-usage"; u.textContent = it.usage;
+        const d = document.createElement("span"); d.className = "cmd-desc"; d.textContent = it.desc;
+        row.append(u, d);
+        if (usable) {
+          const k = cmdItems.length;
+          cmdItems.push({ row, insert: it.insert });
+          row.addEventListener("mousedown", (e) => { e.preventDefault(); pickCommand(k); });
+        } else row.setAttribute("aria-disabled", "true");
+        menu.append(row);
+      }
+    }
+    if (!menu.childElementCount) {
+      const none = document.createElement("div"); none.className = "cmd-none"; none.textContent = "No command matches. Enter sends it as typed.";
+      menu.append(none);
+    }
+    cmdPick = cmdItems.length ? Math.min(Math.max(cmdPick, 0), cmdItems.length - 1) : -1;
+    markPick();
+    // Sit right above the command box, inside the comms column.
+    menu.style.bottom = `${Math.round(menu.parentElement.getBoundingClientRect().bottom - $("#cmd-form").getBoundingClientRect().top)}px`;
+    menu.hidden = false;
+    $("#cmd").setAttribute("aria-expanded", "true");
+  }
+  function markPick() {
+    cmdItems.forEach((c, k) => c.row.classList.toggle("on", k === cmdPick));
+    const on = cmdItems[cmdPick];
+    if (on) { on.row.scrollIntoView({ block: "nearest" }); $("#cmd").setAttribute("aria-activedescendant", on.row.id); }
+    else $("#cmd").removeAttribute("aria-activedescendant");
+  }
+  function pickCommand(k) {
+    const c = cmdItems[k];
+    if (!c) return;
+    const i = $("#cmd");
+    i.value = c.insert;
+    i.focus();
+    i.setSelectionRange(i.value.length, i.value.length);
+    if (c.insert.startsWith("/")) renderMenu(); else closeMenu();
+    if (!c.insert.endsWith(" ")) closeMenu();   // complete: Enter runs it
+  }
+  $("#cmd").addEventListener("input", () => { if (!cmdGroups && $("#cmd").value.startsWith("/")) loadCommands().then(renderMenu); else renderMenu(); });
+  $("#cmd").addEventListener("blur", () => setTimeout(closeMenu, 120));
   $("#cmd-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const i = $("#cmd");
     const t = i.value;
     i.value = "";
+    closeMenu();
     send(t);
   });
   $("#cmd").addEventListener("keydown", (e) => {
+    if (!menu.hidden) {
+      if (e.key === "Escape") { closeMenu(); e.preventDefault(); return; }
+      if (e.key === "ArrowDown" && cmdItems.length) { cmdPick = (cmdPick + 1) % cmdItems.length; markPick(); e.preventDefault(); return; }
+      if (e.key === "ArrowUp" && cmdItems.length) { cmdPick = (cmdPick - 1 + cmdItems.length) % cmdItems.length; markPick(); e.preventDefault(); return; }
+      const c = cmdItems[cmdPick];
+      // Enter takes the highlighted command unless the box already holds it in full (then it runs).
+      if ((e.key === "Tab" || e.key === "Enter") && c && e.target.value.trim() !== c.insert.trim()) { pickCommand(cmdPick); e.preventDefault(); return; }
+    }
     if (e.key === "ArrowUp" && histAt > 0) { histAt -= 1; e.target.value = history_[histAt]; e.preventDefault(); }
     if (e.key === "ArrowDown") { histAt = Math.min(history_.length, histAt + 1); e.target.value = history_[histAt] || ""; e.preventDefault(); }
   });
