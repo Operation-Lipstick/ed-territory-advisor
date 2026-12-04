@@ -124,6 +124,21 @@ def covas_stop(wait: float = 20.0) -> str:
     """Ask COVAS:NEXT to close, like clicking its close button. Never forced."""
     if not covas_running():
         return "COVAS:NEXT is not running."
+    # Close its main window the way the close button does. taskkill without /F often
+    # does not reach the window of this app, so it is only the fallback. Neither forces it.
+    name = os.path.splitext(COVAS_EXE_NAME)[0].replace("'", "")
+    ps = (f"Get-Process -Name '{name}' -ErrorAction SilentlyContinue | "
+          "Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void]$_.CloseMainWindow() }")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                       capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    end = time.time() + wait / 2
+    while time.time() < end:
+        if not covas_running():
+            return "COVAS:NEXT closed."
+        time.sleep(1)
     subprocess.run(["taskkill", "/IM", COVAS_EXE_NAME], capture_output=True, text=True, timeout=20)
     end = time.time() + wait
     while time.time() < end:
