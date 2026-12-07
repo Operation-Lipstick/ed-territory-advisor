@@ -1,4 +1,4 @@
-﻿<#
+<#
 Face the locked target by the compass dot (Get-EdCompass, the strict 12-04 reader: filled = ahead, hollow = behind), and optionally fly in and drop.
 Hollow and centred: pitch up hard to turn round. Otherwise turn toward the dot's side (short way round either way).
   edface.ps1                                   turn until the target is ahead and centred, then exit (AHEAD)
@@ -53,7 +53,7 @@ while (((Get-Date) - $t0).TotalSeconds -lt $Seconds) {
   if ($k) { Key @k }
   $n++
   if ($Approach -and $n % 2 -eq 0) {
-    $txt = Read-EdText 340 140 600 380 1.5
+    $txt = "$(Test-EdDisengage)"
     if ($txt -match 'DISENG' -and ((Get-Date) - $lastDrop).TotalSeconds -ge 6) { Write-EdLog 'face' "DISENGAGE: $txt"; Key action:HyperSuperCombination; $lastDrop = Get-Date; $pressedDrop = $true; Start-Sleep 2 }
   }
   Start-Sleep -Milliseconds 250

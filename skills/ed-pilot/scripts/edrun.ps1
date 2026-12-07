@@ -1,4 +1,4 @@
-﻿<#
+<#
 EXPERIMENTAL (12-06): several runs stopped in the first three steps. Watch the first run of any plan.
 Run a whole mission from a plan file, step after step, with no pause between steps.
 Confirms every step from the game files (journal, Status.json, NavRoute.json, Market.json) and the COVAS log,
@@ -158,7 +158,7 @@ function Do-Approach($station) {
     $ex = Since $m '"event":"SupercruiseExit"' | Select-Object -Last 1
     if ($ex) { Say "dropped out near $($ex.Body)"; break }
     # Drop only when the HUD says DISENGAGE (in range and slow enough); a blind press far out dropped us in deep space.
-    $txt = Read-EdText 340 140 600 380 1.5
+    $txt = "$(Test-EdDisengage)"
     if ($txt -match 'DISENGAGE' -and ((Get-Date) - $lastPress).TotalSeconds -ge 6) {
       Say "DISENGAGE seen, dropping"; Key action:Supercruise; $lastPress = Get-Date
     }

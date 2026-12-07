@@ -52,6 +52,7 @@ Scripts are in `scripts/` next to this file. Run them with PowerShell (`powershe
 | Talk to COVAS:NEXT | `edcovas.ps1 "text"`, `edcovas.ps1 -Read 8` |
 | See the screen | `edlook.ps1` (compass and target panel crop), `edcompass.ps1 [-Save]` (the dot as numbers), `edocr.ps1 -X -Y -W -H` (text) |
 | Binds | `edbinds.ps1` (check and conflicts), `edbinds.ps1 -Suggest`, `edbinds.ps1 -Set Action=Key_X` (asks first; backs up; restart Elite after) |
+| Learn from the player flying | `edwatch.ps1 -Minutes 45` records Status.json changes, journal events and a small Elite screenshot every 2 s into `watch\<time>\` (no input sent, no keyboard read). Afterwards turn what the player did differently into lessons |
 | Session log | `edlog.ps1 note "text"`, `edlog.ps1 -Tail 40`. edkey, edstate and the flying scripts log themselves |
 | Whole mission from a plan (experimental) | `edrun.ps1 -Plan <name>` (`-DryRun`, `-From N`). It stopped early on most runs so far: watch it, and on a failure fix the cause and resume with `-From N` |
 

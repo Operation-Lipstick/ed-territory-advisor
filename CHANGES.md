@@ -2,6 +2,11 @@
 
 What changed in each version and why. Newest first.
 
+## 2.11.1: the pilot learns from watching the player
+
+- **edwatch.ps1** records the player flying, with no input sent and no keyboard read: Status.json changes, journal events and a small screenshot of the Elite window every 2 seconds, into `%LOCALAPPDATA%\EDPilot\watch`. Afterwards the pilot turns what the player did differently into lessons. Why: the player flies these routes cleanly, and watching one hour of it taught more than the failed attempts did.
+- **DISENGAGE found where it shows.** "PRESS [J] TO DISENGAGE" is small text just above the compass, not mid-screen. A new `Test-EdDisengage` reads that band at 3x zoom, and edface, edfollow, edrun and edapproach use it. Why: the old wide, low-zoom box never caught the prompt.
+- **Procedures from the recording.** Supercruise assist drops at a locked, centred station by itself; J without a destination lock drops in open space; docking denied for distance just after the drop is normal, so fly closer and ask again; request docking from the left panel CONTACTS tab.
 ## 2.11.0: follow camera, mission board and safe routes
 
 Goal of this release: get from "where am I" to "what do I take, and how do I get there without trouble" in one place.

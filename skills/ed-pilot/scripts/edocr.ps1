@@ -1,4 +1,4 @@
-<#
+﻿<#
 Read text from a region of the Elite client with the built-in Windows OCR engine.
   edocr.ps1 -X 0 -Y 380 -W 1280 -H 140      prints the recognised text (client coords, 1280x720)
 Dot-source with -Load to get Read-EdText for use inside loops.
@@ -47,6 +47,16 @@ function Find-EdWord([string]$Pattern, [int]$X = 0, [int]$Y = 40, [int]$W = 1280
     $bx = $wd.BoundingRect
     return [pscustomobject]@{ text = $wd.Text; x = [int]($X + $bx.X / $Scale); y = [int]($Y + $bx.Y / $Scale); w = [int]($bx.Width / $Scale); h = [int]($bx.Height / $Scale) }
   } } }
+  $null
+}
+# Test-EdDisengage: the "PRESS [J] TO DISENGAGE" prompt is small blue text just above the compass
+# (about y 505 of 720, seen in a recording of the player on 2026-12-06). A wide box at 1.5x missed it,
+# so read that narrow band at 3x first, then the wide centre box. Returns the text when it matches, else $null.
+function Test-EdDisengage {
+  $t = Read-EdText 440 486 400 40 3
+  if ($t -match 'DISENG|DlSENG|ENGAGE') { return $t }
+  $t = Read-EdText 340 140 600 380 1.5
+  if ($t -match 'DISENG') { return $t }
   $null
 }
 if (-not $Load) { Read-EdText $X $Y $W $H $Scale }

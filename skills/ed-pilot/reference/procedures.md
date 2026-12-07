@@ -52,6 +52,9 @@ The charge puts a NEW cyan dot on the compass: the escape vector. It is not the 
 ## Supercruise approach and drop
 
 - `edface.ps1 -Approach -Throttle SetSpeed50` keeps the target ahead and presses J when DISENGAGE shows. Read the HUD label with `edfollow.ps1 -Name '<label start>'` when the compass reader struggles against a bright planet.
+- With the station locked and centred at 75%, supercruise assist drops the ship at the station by itself (journal SupercruiseDestinationDrop). This is how the player flies it, and it worked for Claude on 2026-12-06.
+- "PRESS [J] TO DISENGAGE" is small blue text just above the compass (about y 505 of the 720 client), not mid-screen. `Test-EdDisengage` in edocr.ps1 reads that band at 3x.
+- J with no locked destination in range drops the ship in open space ("No destination lock"). Check the target panel shows the station first.
 - Press J for DISENGAGE in the same command that watches for it. A screenshot round trip takes 16 to 19 s and overshoots by hundreds of km. What worked from 185 km: one command that presses SetSpeed100 and J, waits for the supercruise flag, sets zero, waits 2.5 s, presses J.
 - A dotted target circle means the target is behind the planet. Climb away to 1 to 2 Ls and arc round the limb until the circle is solid. Never steer at the compass dot while it is dotted: the dot points through the planet.
 - Near a planet keep 50% or less (100% gives an overspeed drop). "IMPACT" or a planet filling the view: turn away at once.
@@ -61,7 +64,7 @@ The charge puts a NEW cyan dot on the compass: the escape vector. It is not the 
 
 ## Dock
 
-1. Within 7.5 km, request docking (COVAS or the left panel). Once granted: `SetSpeedZero` and hands off; the Advanced Docking Computer flies.
+1. Within 7.5 km, request docking: left panel CONTACTS tab, the station row, REQUEST DOCKING (or COVAS). DockingDenied with Reason Distance just after the drop is normal: fly at the station about 20 s and ask again. Sometimes the request goes out by itself after the drop (COVAS or EDCoPilot); check the journal before asking twice. Once granted: `SetSpeedZero` and hands off; the Advanced Docking Computer flies.
 2. Journal Music "DockingComputer" means auto dock engaged. Nothing within 10 s: check the docking computer's health in the right panel MODULES; at 0% Reboot/Repair revives it.
 3. Distance to the station growing means it is not docking: `SetSpeedZero` at once.
 4. Settlements: hardpoints retracted and confirmed first, request before getting close, never hover over a pad without permission. Weapons detected makes the settlement hostile and its turrets fire.

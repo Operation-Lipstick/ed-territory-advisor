@@ -1,4 +1,4 @@
-﻿<#
+<#
 Supercruise approach by the target's on-screen label (OCR), not the compass dot.
 The compass reader misreads against bright planets; the label sits just right of the target ring.
   edfollow.ps1 -Name 'HERJ|JULF' -Throttle SetSpeed75 -Seconds 240   (-Name: a regex for the start of the target's HUD label)
@@ -17,7 +17,7 @@ $t0 = Get-Date; $miss = 0
 while (((Get-Date) - $t0).TotalSeconds -lt $Seconds) {
   $f = [int64](Get-Content $sf -Raw | ConvertFrom-Json).Flags
   if (-not ($f -band 16)) { Write-EdLog 'follow' 'out of supercruise'; 'OUT OF SUPERCRUISE'; return }
-  $txt = Read-EdText 340 140 600 380 1.5
+  $txt = "$(Test-EdDisengage)"
   if ($txt -match 'DISENG') { Write-EdLog 'follow' "DISENGAGE: $txt"; Key action:HyperSuperCombination; Start-Sleep 4; 'DROPPED'; return }
   $w = Find-EdWord $Name 60 60 1160 380 1.5
   if (-not $w) {

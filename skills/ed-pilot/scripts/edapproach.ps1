@@ -61,7 +61,7 @@ while (((Get-Date) - $t0).TotalSeconds -lt $Seconds) {
   if ($st.Flags -ne $null -and -not ([int64]$st.Flags -band 16)) { Write-EdLog 'approach' 'left supercruise'; 'DROPPED'; return }
   $n++
   if ($n % 3 -eq 0) {
-    $txt = Read-EdText 340 140 600 380 1.5
+    $txt = "$(Test-EdDisengage)"
     if ($txt -match 'DISENG|SAFE DIS') {
       Write-EdLog 'approach' "DISENGAGE seen: $txt"; Send-Keys @('action:Supercruise') | Out-Null
       'DISENGAGE -> Supercruise pressed'; Start-Sleep -Milliseconds 1500; continue
