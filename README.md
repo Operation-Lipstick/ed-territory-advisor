@@ -10,7 +10,7 @@ It comes in three forms that share the same code:
 
 Pick one of the two Claude options, not both, or Claude Code loads the skill twice.
 
-There is also an optional navigation skill in beta, **ed-pilot** (`skills/ed-pilot`), for Claude Code on Windows: text and voice commands for navigation ("plot a route to X", "jump", "dock"), carried out while you are at the PC. It is experimental and will make mistakes; it logs each one with the conditions it happened under and learns from it, so the same mistake should not happen again. It comes with the Claude Code plugin; standalone users add it with `python tools/install.py pilot-skill`. See [Flying skill](#flying-skill-ed-pilot) below.
+There is also an optional navigation skill in beta, **ed-pilot** (`skills/ed-pilot`), for Claude Code on Windows: text and voice commands for navigation ("plot a route to X", "jump", "dock"), carried out while you are at the PC. It is experimental and will make mistakes; it logs each one with the conditions it happened under, so it stops repeating it and improves itself from its own memory. It comes with the Claude Code plugin; standalone users add it with `python tools/install.py pilot-skill`. See [Flying skill](#flying-skill-ed-pilot) below.
 
 See [CHANGES.md](CHANGES.md) for what changed between versions and why.
 
@@ -276,6 +276,6 @@ Everything here uses normal play. Solo and private group modes are allowed.
 
 Beta. Text and voice commands for navigation: ask Claude Code to launch, plot a route, jump, scoop, escape a star, approach or dock, and it carries out that command by keyboard.
 
-**Experimental: expect mistakes.** It can misjudge a turn, drop out too close to a star, overheat or miss a docking window. Stay at the PC and be ready to take over. The point of the skill is that each mistake is logged and learned from, so it stops repeating it. It only runs while you are at the PC, needs Elite in front, and hands over to COVAS:NEXT or to you at any time (one controller at a time).
+**Experimental: expect mistakes.** It can misjudge a turn, drop out too close to a star, overheat or miss a docking window. Stay at the PC and be ready to take over. The point of the skill is that each mistake is logged with the conditions it happened under, so it stops repeating it and improves itself from its own memory. It only runs while you are at the PC, needs Elite in front, and hands over to COVAS:NEXT or to you at any time (one controller at a time).
 
 It learns as it flies. Every attempt is recorded with the game conditions at that moment (where the ship was, star class, hardpoints, heat, mass lock, fuel, hull). Before each manoeuvre `edlearn.ps1 advise` ranks the methods by how they did under conditions like now, and after each flight `edlearn.ps1 review` points out methods that keep failing, so the skill rewrites its own procedures and lessons. The memory, logs and plans live in `%LOCALAPPDATA%\EDPilot` and stay on your PC; reinstalling or updating the skill never erases them.
