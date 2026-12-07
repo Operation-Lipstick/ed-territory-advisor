@@ -42,6 +42,7 @@
 <div class="frame">
   <nav class="tabs" aria-label="Sections">
     <button class="tab on" data-tab="campaign">Campaign</button>
+    <button class="tab" data-tab="missions">Missions</button>
     <button class="tab" data-tab="system">System</button>
     <button class="tab" data-tab="map">Map</button>
     <button class="tab" data-tab="feed">Galaxy feed</button>
@@ -119,6 +120,31 @@
         </form>
         <p class="note" id="goal-note"></p>
         <p class="merits" id="merits"></p>
+      </div>
+    </section>
+
+    <!-- MISSIONS -->
+    <section class="view" id="v-missions">
+      <h1 class="vh">Missions</h1>
+      <p class="plain-p">The missions that help your campaigns most, nearest first among work of the same value: which faction to work for, which mission types count in its state right now, and whose missions to skip. Built from your plans, targets, goals and power.</p>
+      <div class="inline">
+        <button class="btn" type="button" id="ms-refresh">Refresh</button>
+        <label class="check"><input type="checkbox" id="ms-safe"> Safe routes</label>
+        <span class="note" id="ms-note"></span>
+      </div>
+      <p class="ms-warn" id="ms-warn" hidden>Safe routes try to avoid enemy factions and powers. They can take more jumps, and safety is not guaranteed: it is space after all. Sometimes there is no way round. Settings are in the map's menu.</p>
+      <p class="plans-status" id="ms-basis"></p>
+      <div class="block">
+        <h2>Never work for</h2>
+        <ul class="plain" id="ms-never"></ul>
+      </div>
+      <div class="block">
+        <h2>Best missions to take <small>from where you are</small></h2>
+        <ol class="plans ms-rows" id="ms-rows"></ol>
+      </div>
+      <div class="block">
+        <h2>Missions you carry now</h2>
+        <ul class="plain ms-open" id="ms-open"></ul>
       </div>
     </section>
 

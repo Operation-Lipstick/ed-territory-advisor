@@ -879,6 +879,85 @@
     box.disabled = false;
   });
 
+  // ---------------------------------------------------------- missions ---
+  // The mission board. Route buttons plot directly, or open the map with a safe route when
+  // the Safe routes toggle is on (the same setting as the map's, kept in this browser).
+  const SAFE_KEY = "edmap-safe";
+  function safeCfg() { try { return JSON.parse(localStorage.getItem(SAFE_KEY) || "{}") || {}; } catch (e) { return {}; } }
+  function setSafe(on) {
+    const c = safeCfg(); c.on = on;
+    try { localStorage.setItem(SAFE_KEY, JSON.stringify(c)); } catch (e) { /* ignore */ }
+    $("#ms-safe").checked = on;
+    $("#ms-warn").hidden = !on;
+  }
+  $("#ms-safe").addEventListener("change", (e) => { setSafe(e.target.checked); loadMissions(); });
+
+  async function withMap(fn) {
+    show("map");
+    loaders.map();
+    const inst = await mapInst;
+    for (let k = 0; k < 40; k++) {      // the map needs its data loaded before it can find a system
+      if (fn(inst)) return;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  async function msRoute(system) {
+    if (safeCfg().on) { withMap((m) => { m.routeTo(system); return true; }); return; }
+    try {
+      const d = await api("/api/map/plot", { system });
+      if (d.mode === "covas") { note("#ms-note", `Sent to COVAS:NEXT: plot a route to ${d.system}.`); return; }
+      try { await navigator.clipboard.writeText(d.system); note("#ms-note", `COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
+      catch (e) { note("#ms-note", `COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
+    } catch (e) { note("#ms-note", e.message, true); }
+  }
+
+  async function loadMissions() {
+    setSafe(!!safeCfg().on);
+    let b;
+    try { b = await api("/api/missions"); } catch (e) { note("#ms-note", e.message, true); return; }
+    note("#ms-note", "");
+    $("#ms-basis").textContent = (b.here ? `From ${b.here}. ` : "Your position is not known yet, so distances are missing. ")
+      + (b.basis && b.basis.length ? `Based on: ${b.basis.join("; ")}.` : "") + (b.note ? " " + b.note : "");
+    const nv = clear($("#ms-never"));
+    if (!b.never.length) nv.append(el("li", { class: "empty" }, "No enemy faction set."));
+    b.never.forEach((t) => nv.append(el("li", {}, t)));
+    const ol = clear($("#ms-rows"));
+    if (!b.rows.length) ol.append(el("li", { class: "empty" }, b.hint || "Nothing to recommend right now."));
+    for (const r of b.rows) {
+      const dist = r.dist === null || r.dist === undefined ? "" : r.dist < 0.05 ? "you are here" : `${r.dist.toLocaleString()} ly`;
+      const li = el("li", {},
+        el("div", { class: "p-head" },
+          el("span", { class: "p-name" }, r.system),
+          r.verb && el("span", { class: "p-state active" }, r.verb),
+          el("span", { class: "p-meta" }, dist),
+          r.threat && el("span", { class: `ms-threat lv-${r.threat.level}`, title: (r.threat.why || []).join("; ") || "Nothing known against you here" }, `${r.threat.level} threat`),
+          el("span", { class: "p-ops" },
+            el("button", { class: "btn small", type: "button", onclick: () => msRoute(r.system) }, safeCfg().on ? "Safe route" : "Plot route"),
+            el("button", { class: "btn small ghost", type: "button", onclick: () => withMap((m) => m.showSystem(r.system)) }, "Show on map"),
+            el("button", { class: "btn small ghost", type: "button", onclick: () => { $("#sys-form").elements.name.value = r.system; show("system"); scanSystem(r.system); } }, "Brief"))),
+        (r.why || []).map((w) => el("p", { class: "p-line" }, w)),
+        r.threat && r.threat.why && r.threat.why.length && r.threat.threat >= 10 ? el("p", { class: `p-line ms-threat-why lv-${r.threat.level}` }, `Threat here: ${r.threat.why.join("; ")}.`) : null,
+        el("p", { class: "p-line ms-who" }, r.work_for
+          ? `Work for ${r.work_for}${r.work_for_inf != null ? ` (${pct(r.work_for_inf)})` : ""}.`
+          : r.verb === "ACQUIRE" || r.verb === "UNDERMINE" ? "Powerplay work: any faction." : "No faction to back is known here yet."),
+        r.take && r.take.length ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Take "), r.take.join(", ")) : null,
+        r.skip && r.skip.length ? el("p", { class: "p-line ms-skip" }, el("b", { class: "ms-k" }, "Skip "), r.skip.join(", ")) : null,
+        r.stations && r.stations.length ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Stations "), `${r.stations.join(", ")} (where you docked before)`) : null,
+        (r.states || []).map((t) => el("p", { class: "p-line ms-state" }, t)),
+        r.quota && r.quota.length ? [el("p", { class: "p-line" }, "Today, for the whole squadron:"), el("ul", { class: "p-today" }, r.quota.map((t) => el("li", {}, t)))] : null);
+      ol.append(li);
+    }
+    const op = clear($("#ms-open"));
+    if (!b.open.length) op.append(el("li", { class: "empty" }, "No open missions recorded. They show here after you accept missions with the advisor running."));
+    for (const m of b.open) {
+      op.append(el("li", { class: "ms-" + m.verdict },
+        el("b", {}, m.verdict === "hurts" ? "Hurts " : m.verdict === "helps" ? "Helps " : "Neutral "),
+        `${m.mission}${m.system ? " from " + m.system : ""}. ${m.why}`));
+    }
+  }
+  loaders.missions = loadMissions;
+  $("#ms-refresh").addEventListener("click", loadMissions);
+
   // --------------------------------------------------------------- map ---
   // The map is an ES module loaded on first open; it reads the same key.
   let mapInst = null;

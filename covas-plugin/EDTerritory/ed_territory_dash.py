@@ -43,6 +43,8 @@ import ed_territory_map as tmap
 import ed_territory_seed as tseed
 import ed_territory_plans as tplans
 import ed_territory_update as tupdate
+import ed_territory_missions as tmissions
+import ed_territory_route as troute
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(HERE, "dashboard")
@@ -66,7 +68,7 @@ DEFAULT_PORT = 47715
 MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
-VERSION = "2.10.0"
+VERSION = "2.11.0"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -126,6 +128,7 @@ DASH_COMMANDS = [   # in the order a session runs: where am I, the campaign, goa
     ("/next", "The next target to fly to", "/next"),
     ("/target add|remove NAME", "Edit the target list", "/target add "),
     ("/plans", "Campaign plans and today's missions", "/plans"),
+    ("/missions", "The best missions to take for the campaigns, nearest first", "/missions"),
     ("/review [system]", "Review the campaign plans on fresh data", "/review"),
     ("/goal", "Goal status", "/goal"),
     ("/goal start COUNT ACTIVITY", "Start a personal goal (missions, trade, data, organic, bounties)", "/goal start "),
@@ -151,6 +154,7 @@ COVAS_COMMANDS = [
     ("station advice", "Docked: whose station it is and whose missions to take", "station advice"),
     ("check my missions", "Review your missions against the campaign", "check my missions"),
     ("campaign plans", "Today's missions for the active plans", "campaign plans"),
+    ("best missions", "The best missions to take for the campaigns", "best missions"),
     ("review the campaign", "Review the plans on fresh data", "review the campaign"),
     ("goal status", "How the goal is going", "goal status"),
     ("run the simulator", "BGS simulator for this system", "run the simulator"),
@@ -692,6 +696,8 @@ class Dashboard:
                 if rest and rest[0].lower() == "auto" and len(rest) > 1:
                     return tplans.set_auto(rest[1].lower() in ("on", "yes", "true"), self.data_dir)
                 return tplans.plans_text(self.data_dir, arg or None)
+            if cmd == "missions":
+                return tmissions.board_text(self.data_dir, limit=10)
             if cmd == "review":
                 return tplans.run_review(self.data_dir, arg or None)
             if cmd == "squadron":
@@ -882,6 +888,15 @@ def _make_handler(dash: Dashboard):
                 return tmap.recommendations(dash.data_dir)
             if path == "/api/map/route":
                 return dict(tmap.current_route(), covas=bool(dash.send_to_covas))
+            if path == "/api/missions":
+                return tmissions.board(dash.data_dir)
+            if path == "/api/map/saferoute":
+                pw = _clean(q.get("powers"), 10) or "rivals"
+                fac = q.get("factions") not in ("0", "false")
+                troute.warm(dash.data_dir)
+                return {"jump_ship": troute.ship_jump_range(), "note": troute.NOTE,
+                        "avoid": troute.enemies(dash.data_dir, pw, fac),
+                        "standing": troute.standing_summary(dash.data_dir, pw, fac)}
             if path == "/api/map/colors":
                 return tmap.colors(dash.data_dir)
             if path == "/api/map/seed":
@@ -928,6 +943,9 @@ def _make_handler(dash: Dashboard):
                 return dash.map_plot(body)
             if path == "/api/map/color":
                 return dash.map_color(body)
+            if path == "/api/map/saferoute":
+                return troute.plan(body.get("system"), dash.data_dir, body.get("powers"),
+                                   body.get("factions") is not False, body.get("jump"))
             if path == "/api/map/ask":
                 return dash.map_ask(body)
             if path == "/api/map/bookmarks":

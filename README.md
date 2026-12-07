@@ -99,7 +99,7 @@ python skills/elite-territory/scripts/ed_territory.py powerplay Lave --goal fort
 
 ![Dashboard simulator replay](docs/images/dashboard-replay.jpg)
 
-Say "open the dashboard" and a window opens with everything in one place: the campaign as a form, the target list in flight order, goals, system scans with influence bars, the galaxy feed, the squadron, the work log, and the simulator, which plays a sample run of each strategy day by day so you can watch influence move and conflicts start and end. The comms panel mirrors the conversation with your assistant; type there or press the microphone, and plain text goes to COVAS:NEXT (which can also fly the ship) while `/` commands run the advisor directly. It runs only on your PC. Full guide with a screenshot of every section: [docs/DASHBOARD.md](docs/DASHBOARD.md).
+Say "open the dashboard" and a window opens with everything in one place: the campaign as a form, a Missions list of the best missions to take for the campaigns (nearest first, with optional safe routes), the target list in flight order, goals, system scans with influence bars, the galaxy feed, the squadron, the work log, and the simulator, which plays a sample run of each strategy day by day so you can watch influence move and conflicts start and end. The comms panel mirrors the conversation with your assistant; type there or press the microphone, and plain text goes to COVAS:NEXT (which can also fly the ship) while `/` commands run the advisor directly. It runs only on your PC. Full guide with a screenshot of every section: [docs/DASHBOARD.md](docs/DASHBOARD.md).
 
 ```
 python skills/elite-territory/scripts/ed_territory.py dashboard

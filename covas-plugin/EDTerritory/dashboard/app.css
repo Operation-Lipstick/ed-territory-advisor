@@ -353,3 +353,18 @@ ul.plain li::before { content: ""; position: absolute; left: 2px; top: 12px; wid
 .cmd-item.info .cmd-usage, .cmd-item.info .cmd-desc { color: var(--text-dim); }
 .cmd-item.info:hover { background: none; }
 .cmd-none { padding: 6px 12px; color: var(--text-dim); }
+
+/* ------------------------------------------------------------ missions --- */
+.ms-warn { margin: 0 0 10px; padding-left: 10px; border-left: 2px solid #ffcf40; color: #ffe39a; font-size: 13px; }
+.ms-rows .ms-who { color: var(--text-hi); }
+.ms-rows .ms-k { color: var(--text-dim); font-weight: normal; text-transform: uppercase; letter-spacing: 0.1em; font-size: 11px; margin-right: 4px; }
+.ms-rows .ms-skip { color: var(--red); }
+.ms-rows .ms-state { color: var(--blue); }
+.ms-open li b { font-weight: normal; text-transform: uppercase; letter-spacing: 0.1em; font-size: 11px; margin-right: 4px; }
+.ms-open li.ms-hurts b { color: var(--red); }
+.ms-open li.ms-helps b { color: var(--green); }
+.ms-open li.ms-neutral b { color: var(--text-dim); }
+.ms-threat { font-size: 11px; margin-left: 8px; color: #8dff9e; }
+.ms-threat.lv-moderate, .ms-threat-why.lv-moderate { color: #e8f06a; }
+.ms-threat.lv-high, .ms-threat-why.lv-high { color: #ffcf40; }
+.ms-threat.lv-extreme, .ms-threat-why.lv-extreme { color: #ff7060; }

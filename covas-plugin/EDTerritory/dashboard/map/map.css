@@ -197,3 +197,38 @@
 .edmap .m-rechead { margin-top: 4px; color: var(--m-hi); }
 .edmap .m-rec p { margin: 2px 0; color: var(--m-hi); }
 .edmap .m-rec ul { margin: 2px 0 6px; padding-left: 16px; color: var(--m-dim); }
+
+/* Safe routes: the toggle, its warning, settings and the route with its legs. */
+.edmap .m-safe-row { justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+.edmap .m-safe-lbl input, .edmap .m-safe-chk input { accent-color: var(--m-line); }
+.edmap .m-safe-warn { margin: 0 0 8px; padding-left: 8px; border-left: 2px solid #ffcf40; color: #ffe39a; font-size: 12px; }
+.edmap .m-safe-set { margin: 0 0 8px 18px; font-size: 12px; }
+.edmap .m-safe-set select { max-width: 150px; }
+.edmap .m-safe-chk { display: block; margin-bottom: 6px; }
+.edmap .m-safe-jump { width: 64px; background: transparent; border: 1px solid var(--m-line-dim); padding: 1px 4px; color: var(--m-hi); }
+.edmap .m-safe-ship, .edmap .m-safe-avoid { color: var(--m-dim); font-size: 11px; }
+.edmap .m-safe-avoid { margin: 0; }
+.edmap .m-safe-route { margin: 0 0 8px; font-size: 12px; }
+.edmap .m-safe-text { color: #8dff9e; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edmap .m-safe-sum { margin: 0 0 6px; color: var(--m-hi); }
+.edmap .m-safe-next { background: transparent; border: 1px solid #3f9a4c; color: #8dff9e; padding: 2px 10px; cursor: pointer; }
+.edmap .m-safe-next:disabled { opacity: 0.4; cursor: default; }
+.edmap .m-safe-legname { color: var(--m-hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edmap .m-safe-legs { margin: 0; padding-left: 22px; max-height: 220px; overflow-y: auto; color: var(--m-hi); }
+.edmap .m-safe-legs li { cursor: pointer; padding: 1px 0; }
+.edmap .m-safe-legs li:hover { text-decoration: underline; text-underline-offset: 3px; }
+.edmap .m-safe-legs li.bad { color: #ff7060; }
+.edmap .m-safe-legs li.next { color: #8dff9e; font-weight: 600; }
+.edmap .m-safe-legs li { margin-bottom: 3px; }
+.edmap .m-safe-legs li.done { opacity: 0.5; }
+.edmap .m-safe-legs li.end .m-safe-hop { font-weight: 600; }
+.edmap .m-safe-hop { margin-right: 6px; }
+.edmap .m-safe-lv { font-size: 11px; color: #8dff9e; }
+.edmap .m-safe-legs li.lv-moderate .m-safe-lv { color: #e8f06a; }
+.edmap .m-safe-legs li.lv-high .m-safe-lv { color: #ffcf40; }
+.edmap .m-safe-legs li.lv-extreme .m-safe-lv { color: #ff7060; }
+.edmap .m-safe-why { display: block; font-size: 11px; color: var(--m-dim); }
+.edmap .m-safe-stand { margin-top: 6px; }
+.edmap .m-safe-stand p { margin: 0 0 3px; color: var(--m-dim); font-size: 11px; }
+.edmap .m-safe-stand p.bad { color: #ff9a8a; }
+.edmap .m-safe-stand p.m-safe-sh { color: var(--m-hi); font-size: 12px; margin-top: 4px; }

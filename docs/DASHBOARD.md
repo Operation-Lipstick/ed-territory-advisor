@@ -32,6 +32,15 @@ The top bar shows where you are, the station you are docked at, the last BGS tic
 - Goals: your own goal and the squadron goal with progress, a form to start one (count, activity, faction, system, whole squadron or just you) and Stop. This week's Powerplay merits sit underneath.
 - In a squadron campaign only the owner and officers can edit; members see the section read only.
 
+### Missions
+
+- The best missions to take for your campaigns, nearest first among work of the same value. It joins your active plans, targets, goals and power with each system's factions and states.
+- Each row: the system and how far it is, why it matters, which faction to work for, which mission types to take (they follow that faction's state: an election wants courier, delivery, data and trade; a war wants combat), whose missions to skip, stations you have docked at, and today's count for an active plan.
+- Buttons: Plot route (or Safe route), Show on map, Brief.
+- **Safe routes** toggle: the same setting as on the map. When it is on, Safe route opens the map with a route that tries to avoid enemy factions and powers. A warning says what it means: more jumps, and no guarantee of safety.
+- **Never work for** lists the factions whose missions only help the other side.
+- **Missions you carry now** marks each open mission as helping, hurting or neutral.
+
 ### System
 
 ![System section](images/dashboard-system.jpg)

@@ -50,6 +50,7 @@ const TEMPLATE = `
 <aside class="m-menu" aria-label="Map controls">
   <input class="m-search" type="search" placeholder="Find a system or faction, or paste a map link" autocomplete="off" spellcheck="false" maxlength="2000">
   <div class="m-row"><span class="m-lbl">View</span><span class="m-seg"><button type="button" data-view="3d" class="on">3D</button><button type="button" data-view="flat">Flat</button></span></div>
+  <div class="m-row"><span class="m-lbl">Camera</span><span class="m-seg"><button type="button" data-cam="free" class="on" title="Move freely around the map">Free</button><button type="button" data-cam="me" title="Keep the camera on your ship as you jump (m)">On me</button></span></div>
   <div class="m-row"><span class="m-lbl">Color</span><span class="m-seg"><button type="button" data-color="power">Power</button><button type="button" data-color="faction">Faction</button></span></div>
   <div class="m-row"><span class="m-lbl">Opacity</span><span class="m-seg"><button type="button" data-op="inf" class="on">Influence</button><button type="button" data-op="lead">Lead</button></span></div>
   <div class="m-row"><span class="m-lbl">Height</span><select class="m-height" aria-label="Height filter">
@@ -59,6 +60,22 @@ const TEMPLATE = `
     <option value="auto">Auto</option><option value="0">Full</option><option value="1">Balanced</option>
     <option value="2">Light</option><option value="3">Lite</option></select><span class="m-qnow"></span></div>
   <div class="m-row m-route" hidden><span class="m-lbl">Route</span><span class="m-route-text"></span><button type="button" class="m-link m-route-show">Show</button></div>
+  <div class="m-row m-safe-row"><label class="m-safe-lbl"><input type="checkbox" class="m-safe-on"> Safe routes</label><button type="button" class="m-sub m-safe-sub" aria-expanded="false">settings</button></div>
+  <p class="m-safe-warn" hidden></p>
+  <div class="m-safe-set" hidden>
+    <div class="m-row"><span class="m-lbl">Avoid</span><select class="m-safe-pw m-height" aria-label="Powers to avoid">
+      <option value="rivals">Every power but ours</option><option value="enemy">The enemy power only</option><option value="none">No powers</option></select></div>
+    <label class="m-safe-chk"><input type="checkbox" class="m-safe-fac" checked> Campaign enemy factions</label>
+    <div class="m-row"><span class="m-lbl">Jump</span><input type="number" class="m-safe-jump" min="5" max="120" step="0.1" placeholder="ship" aria-label="Jump range in light years"><span class="m-safe-ship"></span></div>
+    <p class="m-safe-avoid"></p>
+    <div class="m-safe-stand"></div>
+  </div>
+  <div class="m-safe-route" hidden>
+    <div class="m-row"><span class="m-lbl">Safe</span><span class="m-safe-text"></span><button type="button" class="m-link m-safe-show">Show</button><button type="button" class="m-link m-safe-clear">Clear</button></div>
+    <p class="m-safe-sum"></p>
+    <div class="m-row"><button type="button" class="m-safe-next">Plot next leg</button><span class="m-safe-legname"></span></div>
+    <ol class="m-safe-legs"></ol>
+  </div>
   <div class="m-row m-hist"><span class="m-lbl">History</span><input type="range" class="m-hist-range" min="-90" max="0" step="0.25" value="0" aria-label="Time slider, days back"><span class="m-hist-text">now</span></div>
   <div class="m-row m-focus" hidden><span class="m-lbl">Focus</span><span class="m-focus-name"></span><button type="button" class="m-link m-focus-clear">Clear</button></div>
   <ul class="m-checks">
@@ -194,6 +211,16 @@ function createMap(root, opts) {
   // The plotted route from the game's NavRoute.json: hops with their own positions (a hop
   // may be an unpopulated system that is not in the map data), and where you are along it.
   let route = { hops: [], at: -1, stamp: null, key: '' }, hereName = '', covas = null;
+  // Where the ship is (from the journal; it may be a system that is not in the map data),
+  // whether the camera follows it, and the safe route from the last request.
+  let herePos = null, cam = recall('edmap-cam') === 'me' ? 'me' : 'free';
+  let safe = null;
+  const safeCfg = (() => {
+    let c = {};
+    try { c = JSON.parse(recall('edmap-safe') || '{}') || {}; } catch (e) { c = {}; }
+    return { on: c.on === true, powers: ['rivals', 'enemy', 'none'].includes(c.powers) ? c.powers : 'rivals',
+      factions: c.factions !== false, jump: Number.isFinite(c.jump) && c.jump >= 5 && c.jump <= 120 ? c.jump : null };
+  })();
   // Live updates and history: pulseAt holds, per system, the clock second a live update
   // changed it (0 never); hist is the control change log, liveCols the present-day power
   // and controller columns while the time slider shows the past.
@@ -569,6 +596,24 @@ function createMap(root, opts) {
   const routeLine = new THREE.Line(routeGeo, routeMat);
   const routeDots = new THREE.Points(routeGeo, routeDotMat);
   for (const o of [routeLine, routeDots]) { o.visible = false; o.frustumCulled = false; o.renderOrder = 3; scene.add(o); }
+  // The safe route, coloured by each jump's threat: green low, yellow high, red extreme.
+  const safeMat = routeMat.clone();
+  safeMat.fragmentShader = /* glsl */`
+    varying float vDone;
+    void main() { vec3 c = vDone < 0.5 ? mix(vec3(0.45, 1.0, 0.55), vec3(1.0, 0.85, 0.3), vDone * 2.0) : mix(vec3(1.0, 0.85, 0.3), vec3(1.0, 0.3, 0.25), vDone * 2.0 - 1.0); gl_FragColor = vec4(c, 0.9); }`;
+  const safeDotMat = routeMat.clone();
+  safeDotMat.fragmentShader = /* glsl */`
+    varying float vDone;
+    void main() {
+      vec2 c = gl_PointCoord - 0.5; float r = length(c);
+      if (r > 0.5) discard;
+      vec3 col = vDone < 0.5 ? mix(vec3(0.45, 1.0, 0.55), vec3(1.0, 0.85, 0.3), vDone * 2.0) : mix(vec3(1.0, 0.85, 0.3), vec3(1.0, 0.3, 0.25), vDone * 2.0 - 1.0);
+      gl_FragColor = vec4(col, 1.0 - smoothstep(0.3, 0.5, r));
+    }`;
+  const safeGeo = new THREE.BufferGeometry();
+  const safeLine = new THREE.Line(safeGeo, safeMat);
+  const safeDots = new THREE.Points(safeGeo, safeDotMat);
+  for (const o of [safeLine, safeDots]) { o.visible = false; o.frustumCulled = false; o.renderOrder = 3.1; scene.add(o); }
   const dropGeo = new THREE.BufferGeometry();
   const drops = new THREE.LineSegments(dropGeo, new THREE.LineBasicMaterial({ color: 0xff7a12, transparent: true, opacity: 0.55 }));
   drops.renderOrder = 2;
@@ -799,9 +844,15 @@ function createMap(root, opts) {
     try { r = await api('/api/map/route'); } catch (e) { return; }
     if (!r) return;
     if (covas !== !!r.covas) { covas = !!r.covas; if (st.sel && st.sel.kind === 'system') renderPanel(st.sel); }
+    const wasName = hereName;
     hereName = r.here && r.here.name ? String(r.here.name) : '';
     const h = hereName ? nameIdx.get(hereName.toLowerCase()) : undefined;
     here = h === undefined ? -1 : h;
+    herePos = r.here && [r.here.x, r.here.y, r.here.z].every(Number.isFinite) ? [r.here.x, r.here.y, r.here.z] : null;
+    if (hereName !== wasName) {
+      if (cam === 'me' && herePos) followMe(wasName ? FLY_MS : 0);
+      if (safe) renderSafe();
+    }
     const hops = (r.route || []).filter((p) => p && typeof p.name === 'string' && [p.x, p.y, p.z].every(Number.isFinite));
     const at = hops.findIndex((p) => p.name.toLowerCase() === hereName.toLowerCase());
     const key = `${r.timestamp}|${hops.length}|${at}`;
@@ -1065,6 +1116,35 @@ function createMap(root, opts) {
     startFlight(to, FLY_MS, then);
   }
 
+  // The ship's position in scene space (flat view squashes heights like the stars).
+  const hereVec = () => (herePos ? new THREE.Vector3(herePos[0], herePos[1] * (1 - st.flat), -herePos[2]) : null);
+
+  // Camera modes: Free moves anywhere; On me keeps the view centred on the ship, orbit and
+  // zoom pivot on it (no pan), and the camera follows each jump. Selecting something, a map
+  // link or a bookmark goes back to Free; On me (or m) comes back.
+  function setCam(mode, quiet) {
+    if (mode === 'me' && !herePos) {
+      if (!quiet) note('Your position is not known yet. It shows once the journal has a jump or a login.');
+      mode = 'free';
+    }
+    const was = cam;
+    cam = mode;
+    store('edmap-cam', mode);
+    qa('[data-cam]').forEach((b) => b.classList.toggle('on', b.dataset.cam === mode));
+    if (mode === 'me') {
+      if (!q('.m-panel').hidden) { q('.m-panel').hidden = true; root.classList.remove('panel-open'); st.saved = null; st.stack = []; setSel(null); }
+      followMe(FLY_MS);
+    } else if (was === 'me') finishView();
+  }
+  function followMe(ms) {
+    const c = hereVec();
+    if (!c) return;
+    const d = camera.position.distanceTo(controls.target);
+    const dist = Math.min(Math.max(d, 60), 2500);
+    unlockControls();
+    startFlight({ tgt: c, pos: c.clone().addScaledVector(viewDir(), dist), flat: st.flat }, ms, finishView);
+  }
+
   function startFlight(to, ms, then) {
     const from = { pos: camera.position.clone(), tgt: controls.target.clone(), flat: st.flat };
     if (reduced.matches || !ms) {
@@ -1106,7 +1186,7 @@ function createMap(root, opts) {
   // zoom-to-cursor is off and dragging orbits instead of panning. In flat view a locked
   // drag spins the map around the selection without tilting it.
   function finishView() {
-    const locked = !!st.sel;
+    const locked = !!st.sel || cam === 'me';
     controls.zoomToCursor = !locked;
     controls.enablePan = !locked;
     if (st.view === 'flat') {
@@ -1131,6 +1211,7 @@ function createMap(root, opts) {
   // Going deeper (galaxy, then a power, faction or sector, then a system) remembers the
   // level above, so Back steps out one level at a time and finally to the view before.
   function select(sel, center, dist) {
+    if (cam === 'me') setCam('free', true);
     const panel = q('.m-panel');
     if (panel.hidden) { st.saved = saveView(); st.stack = []; }
     else if (st.sel) {
@@ -1331,6 +1412,7 @@ function createMap(root, opts) {
   }
 
   function applyView(v) {
+    if (cam === 'me') setCam('free', true);
     if (!v || !v.cam || !Array.isArray(v.cam.pos) || !Array.isArray(v.cam.tgt)) { note('That map link is not valid.'); return false; }
     const num = (a) => a.length === 3 && a.every((n) => Number.isFinite(n) && Math.abs(n) <= 100000);
     if (!num(v.cam.pos) || !num(v.cam.tgt)) { note('That map link is not valid.'); return false; }
@@ -1746,7 +1828,9 @@ function createMap(root, opts) {
       if (!c || !c.a) continue;
       body.append(row(String(c.type || 'Conflict'), `${c.a} ${c.a_days ?? 0} against ${c.b} ${c.b_days ?? 0} days won`));
     }
-    acts.append(button(covas === false ? 'Copy name' : 'Plot route', () => plot(d.name), true));
+    acts.append(button(safeCfg.on ? 'Safe route' : covas === false ? 'Copy name' : 'Plot route',
+      () => (safeCfg.on ? safeRoute(d.name) : plot(d.name)), true));
+    if (safeCfg.on) acts.append(button(covas === false ? 'Copy name' : 'Plot direct', () => plot(d.name)));
     acts.append(button(d.is_target ? 'Already a target' : 'Add to targets', () => addTarget(d.name)));
     if (embedded) {
       acts.append(button('Brief', () => root.dispatchEvent(new CustomEvent('edmap:action', { bubbles: true, detail: { action: 'brief', system: d.name } }))));
@@ -1766,6 +1850,147 @@ function createMap(root, opts) {
       try { await navigator.clipboard.writeText(d.system); note(`COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
       catch (e) { note(`COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
     } catch (e) { note(e.message); }
+  }
+
+  // ---------------------------------------------------------- safe routes ---
+  function saveSafe() { store('edmap-safe', JSON.stringify(safeCfg)); }
+  const SAFE_WARN = 'Safe routes try to avoid enemy factions and powers. They can take more jumps, and safety is not '
+    + 'guaranteed: it is space after all. Sometimes there is no way round.';
+  async function loadSafeInfo() {
+    try {
+      const r = await api(`/api/map/saferoute?powers=${safeCfg.powers}&factions=${safeCfg.factions ? 1 : 0}`);
+      renderStanding(r.standing);
+      q('.m-safe-ship').textContent = r.jump_ship ? `ship ${r.jump_ship} ly` : 'ship not known';
+      const a = r.avoid || {};
+      const parts = [];
+      if (a.powers && a.powers.length) parts.push(a.powers.length > 3 ? `${a.powers.length} powers (all but ${a.our_power})` : a.powers.join(', '));
+      if (safeCfg.factions && a.factions && a.factions.length) parts.push(a.factions.join(', '));
+      q('.m-safe-avoid').textContent = (parts.length ? `Avoiding: ${parts.join('; ')}.` : 'Nothing to avoid is set yet.')
+        + (a.notes && a.notes.length ? ` ${a.notes.join(' ')}.` : '');
+    } catch (e) { q('.m-safe-avoid').textContent = e.message; }
+  }
+  // Your standing, as the threat scores see it: built from text nodes only (names come from the journal).
+  function renderStanding(s) {
+    const box = q('.m-safe-stand');
+    box.replaceChildren();
+    if (!s) return;
+    const head = (t) => { const h = document.createElement('p'); h.className = 'm-safe-sh'; h.textContent = t; box.append(h); };
+    const line = (t, cls) => { const p = document.createElement('p'); p.textContent = t; if (cls) p.className = cls; box.append(p); };
+    head('Your standing');
+    if (s.pledged) {
+      line(`Pledged to ${s.pledged}` + (s.rank ? `, rank ${s.rank}` : '') + (Number.isFinite(s.merits) ? `, ${s.merits.toLocaleString()} merits` : '')
+        + (s.pledge_from === 'campaign' ? ' (from the campaign; no pledge in your journal)' : '') + '.');
+      const rivals = (s.powers || []).filter((p) => p.relation === 'rival');
+      const av = rivals.filter((p) => p.avoided).map((p) => p.power);
+      line(`${rivals.length} rival powers can hunt you in their territory` + (av.length ? `; avoiding ${av.length > 3 ? av.length + ' of them' : av.join(', ')}.` : '; none avoided.'));
+    } else {
+      line('Not pledged to a power: power agents mostly leave you alone, so power territory counts for little.');
+    }
+    const sp = Object.entries(s.superpower || {});
+    if (sp.length) line('Superpowers: ' + sp.map(([k, v]) => `${k} ${v}`).join(', ') + '.');
+    if ((s.hostile_factions || []).length) {
+      line('Factions against you: ' + s.hostile_factions.slice(0, 6).map((f) => `${f.name} (${f.level}, ${f.rep})`).join(', ')
+        + (s.hostile_factions.length > 6 ? `, and ${s.hostile_factions.length - 6} more.` : '.'), 'bad');
+    }
+    if ((s.wanted || []).length) {
+      line('Unpaid: ' + s.wanted.slice(0, 6).map((w) => `${w.name} (${w.bounty ? w.bounty.toLocaleString() + ' Cr bounty' : w.fine.toLocaleString() + ' Cr fine'})`).join(', ') + '.', 'bad');
+    }
+    if ((s.incidents || []).length) {
+      line('Trouble in the last 30 days: ' + s.incidents.slice(0, 5).map((i) => {
+        const bits = ['interdicted', 'attacked', 'died'].filter((k) => i[k]).map((k) => `${i[k]} ${k}`);
+        return `${i.system} (${bits.join(', ')})`;
+      }).join(', ') + '.');
+    }
+    if (!s.journals) line('No journals found, so only the campaign settings count.');
+  }
+  function setSafeOn(on) {
+    safeCfg.on = on; saveSafe();
+    q('.m-safe-on').checked = on;
+    q('.m-safe-warn').hidden = !on;
+    if (on) { note(SAFE_WARN); loadSafeInfo(); }
+    if (st.sel && st.sel.kind === 'system') renderPanel(st.sel);
+  }
+  async function safeRoute(name) {
+    if (!SAFE.test(name)) { note('Refused: not a plain system name.'); return; }
+    note(`Looking for a safe route to ${name}.`);
+    let r;
+    try {
+      r = await api('/api/map/saferoute', { system: name, powers: safeCfg.powers, factions: safeCfg.factions, jump: safeCfg.jump || 0 });
+    } catch (e) { note(e.message); return; }
+    if (!r.ok) { note(r.error || 'No route.'); return; }
+    safe = r;
+    renderSafe();
+    note(`${r.summary} ${SAFE_WARN}`);
+    if (r.hops && r.hops.length) showSafe();
+  }
+  function safePoints() {
+    const pts = [];
+    if (herePos) pts.push({ name: hereName || 'You', x: herePos[0], y: herePos[1], z: herePos[2], enemy: false, start: true });
+    return pts.concat(safe ? safe.hops : []);
+  }
+  // Which leg comes next: the first leg end past the hop you are in now.
+  function nextLeg() {
+    if (!safe || !safe.legs || !safe.legs.length) return null;
+    const at = safe.hops.findIndex((h) => h.name.toLowerCase() === hereName.toLowerCase());
+    if (at === safe.hops.length - 1) return null;
+    const idx = (n) => safe.hops.findIndex((h) => h.name === n.name);
+    return safe.legs.find((l) => idx(l) > at) || null;
+  }
+  function renderSafe() {
+    const box = q('.m-safe-route');
+    box.hidden = !safe;
+    if (!safe) { safeLine.visible = safeDots.visible = false; dirty = true; return; }
+    const pts = safePoints(), n = pts.length;
+    const pos = new Float32Array(n * 3), bad = new Float32Array(n);
+    pts.forEach((p, k) => { pos[k * 3] = p.x; pos[k * 3 + 1] = p.y; pos[k * 3 + 2] = -p.z; bad[k] = Math.min(1, (p.threat || 0) / 50); });
+    safeGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    safeGeo.setAttribute('aDone', new THREE.BufferAttribute(bad, 1));
+    safeGeo.setDrawRange(0, n);
+    safeGeo.computeBoundingSphere();
+    safeLine.visible = safeDots.visible = n > 1;
+    const word = { safe: 'safe', exposed: 'least exposed', direct: 'ordinary', here: 'here' }[safe.mode] || safe.mode;
+    q('.m-safe-text').textContent = `${safe.jumps} ${safe.jumps === 1 ? 'jump' : 'jumps'} to ${safe.system}, ${word}`;
+    q('.m-safe-sum').textContent = `${safe.summary} Jump range ${safe.jump_ly} ly (${{ ship: 'from your ship', set: 'set here', default: 'default, ship not known' }[safe.jump_from] || ''}).`;
+    // Every jump with its threat and why; the ends of the legs you plot are marked.
+    const ol = q('.m-safe-legs');
+    ol.replaceChildren();
+    const nx = nextLeg();
+    const ends = new Set((safe.legs || []).map((l) => l.name));
+    const at = safe.hops.findIndex((h) => h.name.toLowerCase() === hereName.toLowerCase());
+    safe.hops.forEach((h, k) => {
+      const li = document.createElement('li');
+      li.className = `lv-${h.level || 'low'}` + (k <= at ? ' done' : '') + (ends.has(h.name) ? ' end' : '') + (nx && h.name === nx.name ? ' next' : '');
+      const nm = document.createElement('span');
+      nm.className = 'm-safe-hop';
+      nm.textContent = h.name;
+      const lv = document.createElement('span');
+      lv.className = 'm-safe-lv';
+      lv.textContent = `${h.level || 'low'} ${h.threat || 0}` + (ends.has(h.name) ? ', leg end' : '');
+      li.append(nm, lv);
+      if (h.why && h.why.length) {
+        const why = document.createElement('span');
+        why.className = 'm-safe-why';
+        why.textContent = h.why.join('; ');
+        li.append(why);
+      }
+      li.addEventListener('click', () => { const i = nameIdx.get(h.name.toLowerCase()); if (i !== undefined) selectSystem(i); });
+      ol.append(li);
+    });
+    const nb = q('.m-safe-next');
+    nb.disabled = !nx;
+    nb.textContent = covas === false ? 'Copy next leg' : 'Plot next leg';
+    q('.m-safe-legname').textContent = nx ? nx.name : (safe.mode === 'here' ? '' : 'arrived');
+    dirty = true;
+  }
+  function showSafe() {
+    const pts = safePoints();
+    if (pts.length < 1) return;
+    const box = new THREE.Box3();
+    for (const p of pts) box.expandByPoint(new THREE.Vector3(p.x, p.y * (1 - st.flat), -p.z));
+    const sph = box.getBoundingSphere(new THREE.Sphere());
+    if (cam === 'me') setCam('free', true);
+    unlockControls();
+    flyTo(sph.center, Math.max(SYSTEM_DIST, (sph.radius + 25) / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2))), finishView);
   }
 
   async function addTarget(name) {
@@ -2058,6 +2283,30 @@ function createMap(root, opts) {
   }
   q('.m-focus-clear').addEventListener('click', () => setFocus(null));
   q('.m-route-show').addEventListener('click', showRoute);
+  qa('[data-cam]').forEach((b) => b.addEventListener('click', () => (b.dataset.cam === 'me' && cam === 'me' ? followMe(FLY_MS) : setCam(b.dataset.cam))));
+  q('.m-safe-on').addEventListener('change', (ev) => setSafeOn(ev.target.checked));
+  q('.m-safe-warn').textContent = SAFE_WARN;
+  const safeSub = q('.m-safe-sub');
+  safeSub.addEventListener('click', () => {
+    const open = q('.m-safe-set').hidden;
+    q('.m-safe-set').hidden = !open; safeSub.classList.toggle('open', open); safeSub.setAttribute('aria-expanded', String(open));
+    if (open) loadSafeInfo();
+  });
+  q('.m-safe-pw').value = safeCfg.powers;
+  q('.m-safe-fac').checked = safeCfg.factions;
+  if (safeCfg.jump) q('.m-safe-jump').value = String(safeCfg.jump);
+  q('.m-safe-pw').addEventListener('change', (ev) => { safeCfg.powers = ev.target.value; saveSafe(); loadSafeInfo(); });
+  q('.m-safe-fac').addEventListener('change', (ev) => { safeCfg.factions = ev.target.checked; saveSafe(); loadSafeInfo(); });
+  q('.m-safe-jump').addEventListener('change', (ev) => {
+    const v = Number(ev.target.value);
+    safeCfg.jump = ev.target.value === '' || !Number.isFinite(v) ? null : Math.min(120, Math.max(5, v));
+    ev.target.value = safeCfg.jump ? String(safeCfg.jump) : '';
+    saveSafe();
+  });
+  q('.m-safe-show').addEventListener('click', showSafe);
+  q('.m-safe-clear').addEventListener('click', () => { safe = null; renderSafe(); });
+  q('.m-safe-next').addEventListener('click', () => { const l = nextLeg(); if (l) plot(l.name); });
+  if (safeCfg.on) setSafeOn(true);
   setRecsOpen(recall('edmap-recs-open') === '1');
   q('.m-rctoggle').addEventListener('click', () => setRecsOpen(q('.m-recs').hidden));
   q('.m-bmtoggle').addEventListener('click', () => { const open = q('.m-bms').hidden; setBms(open); if (open) loadBookmarks(true); });
@@ -2094,6 +2343,7 @@ function createMap(root, opts) {
     else if (ev.key === 'c') setColor('faction');
     else if (ev.key === 'g') selectGalaxy();
     else if (ev.key === 'r') showRoute();
+    else if (ev.key === 'm') setCam(cam === 'me' ? 'free' : 'me');
     else if (ev.key === 'b' && st.sel) addBookmark(st.sel);
     else if (ev.key === 'h') { const steps = [0, 25, 50, 100, 250]; setHeight(steps[(steps.indexOf(st.height) + 1) % steps.length]); }
     else if (ev.key === 'x' && st.focus) setFocus(null);
@@ -2241,8 +2491,9 @@ function createMap(root, opts) {
       s.mat.uniforms.uFx.value = Q().fx;
     }
     starMat.uniforms.uFlat.value = st.flat;
-    routeMat.uniforms.uFlat.value = routeDotMat.uniforms.uFlat.value = st.flat;
+    routeMat.uniforms.uFlat.value = routeDotMat.uniforms.uFlat.value = safeMat.uniforms.uFlat.value = safeDotMat.uniforms.uFlat.value = st.flat;
     routeDotMat.uniforms.uSize.value = 7 * renderer.getPixelRatio();
+    safeDotMat.uniforms.uSize.value = 8 * renderer.getPixelRatio();
     starMat.uniforms.uPP.value = st.ov.pp ? 1 : 0;
     starMat.uniforms.uChg.value = st.ov.changes ? 1 : 0;
     starMat.uniforms.uNow.value = (performance.now() - loadT) / 3600000;
@@ -2352,6 +2603,10 @@ function createMap(root, opts) {
 
   const inst = {
     wake() { resize(); dirty = true; },
+    // The dashboard's mission board: show a system, or route to it (safe when the toggle is on).
+    showSystem(name) { const i = nameIdx.get(String(name).toLowerCase()); if (i === undefined) return false; selectSystem(i); return true; },
+    routeTo(name) { if (safeCfg.on) safeRoute(String(name)); else plot(String(name)); },
+    safeOn: () => safeCfg.on,
     destroy() { alive = false; clearInterval(routeTimer); clearInterval(liveTimer); clearInterval(fpsTimer); clearInterval(recTimer); window.removeEventListener('keydown', onKey); if (worker) worker.terminate(); renderer.dispose(); },
     // For tests and screenshots.
     debug: {
@@ -2372,6 +2627,8 @@ function createMap(root, opts) {
       pollLive, setHistory, mergeDelta, currentView, applyView, mapLink, shareText: () => st.sel && shareText(st.sel),
       encodeView, decodeView, bookmarks: () => bookmarks, loadBookmarks, squad: () => squad, squadAction,
       recs: () => recs, loadRecs,
+      cam: () => ({ mode: cam, here: herePos, hereName, pan: controls.enablePan }), setCam, followMe,
+      safe: () => safe, safeRoute, safeCfg, nextLeg, setSafeOn,
       quality: () => ({ setting: qs.setting, level: qs.level, name: Q().name, floor: qs.floor, dpr: qs.dprNow, software, gl: glName, changes: qs.changes, log: qs.log }),
       setQuality: (v) => { qs.setting = String(v); qs.floor = 0; setLevel(qs.setting === 'auto' ? (software ? 3 : 0) : Number(v)); }, live: () => ({ t: snap.t, N, lastLive, pulsing: pulseEnd > clock(), history: !!liveCols }),
       // Time n full frames including the GPU (render, then wait for it to finish).
@@ -2396,6 +2653,7 @@ function createMap(root, opts) {
     .then(() => {
       startView();
       loadBookmarks();
+      if (cam === 'me') loadRoute().then(() => setCam(herePos ? 'me' : 'free', true));
       if (linkView) { const v = decodeView(linkView); linkView = null; if (v) setTimeout(() => applyView(v), 300); }
       requestAnimationFrame(frame);
       if (!N && !snap.seed && !recall('edmap-seed-choice')) openSeed();
