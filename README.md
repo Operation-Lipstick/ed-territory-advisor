@@ -10,6 +10,8 @@ It comes in three forms that share the same code:
 
 Pick one of the two Claude options, not both, or Claude Code loads the skill twice.
 
+There is also an optional navigation skill in beta, **ed-pilot** (`skills/ed-pilot`), for Claude Code on Windows: text and voice commands for navigation ("plot a route to X", "jump", "dock"), carried out while you are at the PC. It is experimental and will make mistakes; it logs each one with the conditions it happened under and learns from it, so the same mistake should not happen again. It comes with the Claude Code plugin; standalone users add it with `python tools/install.py pilot-skill`. See [Flying skill](#flying-skill-ed-pilot) below.
+
 See [CHANGES.md](CHANGES.md) for what changed between versions and why.
 
 **Quick install:** open Claude Code on the PC you play on, paste this repo's address and say "install this". Claude follows [docs/INSTALL.md](docs/INSTALL.md): it copies the plugins, sets up COVAS:NEXT, asks how you want your ship's character, and checks that it all loaded. It asks before changing anything and never touches your API key.
@@ -124,7 +126,7 @@ One commander creates a campaign and shares an invite like `ABCD-EFGH@sync.examp
 
 ### What it does not do
 
-- It does not fly, fight, accept or complete missions, or repeat any activity for you. Goal tracking only counts what you do yourself. Ship commands you type or speak in the dashboard go to COVAS:NEXT, which carries out that one command, the same as in its own chat.
+- The advisor does not fly, fight, accept or complete missions, or repeat any activity for you. (The separate ed-pilot skill carries out navigation commands you give it while you are at the PC.) Goal tracking only counts what you do yourself. Ship commands you type or speak in the dashboard go to COVAS:NEXT, which carries out that one command, the same as in its own chat.
 - It sends nothing anywhere except EDSM lookups by system name, and, only if you join a squadron campaign, campaign data and your commander name to your squadron's own server.
 - It cannot read the mission board itself (the game does not log it), so it tells you which factions' missions to pick.
 
@@ -260,9 +262,20 @@ Update later with `/plugin marketplace update operation-lipstick`.
 | `skills/elite-territory/SKILL.md` | Claude skill definition |
 | `skills/elite-territory/scripts/ed_territory.py` | Command line used by the Claude skill and the change report |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin packaging |
-| `tools/build.py` | Builds the standalone skill folder, the EDMC plugin folder and the share zip |
+| `skills/ed-pilot/SKILL.md` | Flying skill: rules, tools and the learning loop |
+| `skills/ed-pilot/reference/procedures.md` | Flight procedures the skill starts from and keeps correcting |
+| `skills/ed-pilot/scripts/` | Keyboard, compass, steering, state and memory scripts (PowerShell) |
+| `tools/build.py` | Builds the standalone skill folder, the ed-pilot folder, the EDMC plugin folder and the share zip |
 | `CHANGES.md` | What changed and why |
 
 ## Ground rules
 
-Everything here uses normal play. Solo and private group modes are allowed. Bots, macros that play the game for you and bug exploits break the Frontier terms, and this tool does none of them.
+Everything here uses normal play. Solo and private group modes are allowed.
+
+## Flying skill (ed-pilot)
+
+Beta. Text and voice commands for navigation: ask Claude Code to launch, plot a route, jump, scoop, escape a star, approach or dock, and it carries out that command by keyboard.
+
+**Experimental: expect mistakes.** It can misjudge a turn, drop out too close to a star, overheat or miss a docking window. Stay at the PC and be ready to take over. The point of the skill is that each mistake is logged and learned from, so it stops repeating it. It only runs while you are at the PC, needs Elite in front, and hands over to COVAS:NEXT or to you at any time (one controller at a time).
+
+It learns as it flies. Every attempt is recorded with the game conditions at that moment (where the ship was, star class, hardpoints, heat, mass lock, fuel, hull). Before each manoeuvre `edlearn.ps1 advise` ranks the methods by how they did under conditions like now, and after each flight `edlearn.ps1 review` points out methods that keep failing, so the skill rewrites its own procedures and lessons. The memory, logs and plans live in `%LOCALAPPDATA%\EDPilot` and stay on your PC; reinstalling or updating the skill never erases them.

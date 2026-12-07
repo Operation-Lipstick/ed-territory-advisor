@@ -2,6 +2,18 @@
 
 What changed in each version and why. Newest first.
 
+## 2.10.0: flying skill that learns
+
+Goal of this release: let Claude Code fly the ship reliably, and get better at it from its own successes and failures.
+
+- **ed-pilot skill, beta** (`skills/ed-pilot`). Experimental: it will make mistakes, and it logs and learns from each one so it does not repeat them. Text and voice commands for navigation, carried out by keyboard while the player is at the PC: launch, plot a route, jump, scoop, escape a star's exclusion zone, approach, drop and dock. One rule set: every game key through `edkey.ps1` (held scan-code keys, looked up in the live binds file), the mouse only in the galaxy and system maps with the view reset afterwards, the HUD compass for alignment, and the journal and Status.json for outcomes. Screenshots only when a decision depends on one. Why: the flying notes had grown contradictory rules (keyboard and mouse, two compass readers, screenshots for every step), and each flight broke on a different one.
+- **Outcome memory** (`edlearn.ps1`). Every attempt is stored with its method, result and the game conditions (place, star class, hardpoints, heat, danger, mass lock, fuel, engine pips, hull, time since the jump). `advise` ranks the methods for an action by how they did under conditions like now and shows the lessons; `record` and `lesson` add to it; `review` finds methods that keep failing and the best one per star class, so the procedures get rewritten from evidence. Why: the same mistakes came back flight after flight because nothing remembered when a method worked.
+- **Scripts record themselves.** edalign records each escape, edhop each scoop, jump and arrival, edface each approach and drop, edrun each step.
+- **Safer hops.** edhop retracts hardpoints before the charge, cuts the throttle the moment the jump starts, and stops if the ship drops at the arrival star. edalign retracts hardpoints and does nothing when already in supercruise.
+- **Steering back on the strict compass reader.** edtrack, edface and edalign read the compass with `Get-EdCompass`; the looser reader misread against bright planets. edtrack keeps turning the short way round when the target is behind.
+- edfollow needs the target's label (`-Name`); edmouse refuses outside the maps; edrun is marked experimental and finds plans by name.
+- **Data outside the skill.** Memory, logs, crops and plans live in `%LOCALAPPDATA%\EDPilot`, so updates never erase them. `install.py pilot-skill` installs the skill for standalone users and moves logs and plans out of an old skill folder.
+
 ## 2.9.0: frontier sweep
 
 Goal of this release: find the best places to start along a whole border, not one system at a time.

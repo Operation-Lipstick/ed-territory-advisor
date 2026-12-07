@@ -1,0 +1,103 @@
+﻿# Functions for the ed-pilot session log and outcome memory. Dot-source this file.
+# edlog.ps1 is the command-line front end for the log, edlearn.ps1 for the memory.
+#
+# Everything personal lives in the data folder, never in the skill folder, so reinstalling the skill
+# keeps the logs and what the pilot has learned:
+#   %LOCALAPPDATA%\EDPilot\logs\YYYY-MM-DD.log      one line per key, reading and note
+#   %LOCALAPPDATA%\EDPilot\logs\shots\              compass and HUD crops
+#   %LOCALAPPDATA%\EDPilot\memory\outcomes.jsonl    every attempt: action, method, result, game conditions
+#   %LOCALAPPDATA%\EDPilot\memory\lessons.md        rules learned from the outcomes, read before flying
+#   %LOCALAPPDATA%\EDPilot\plans\                   mission plans for edrun.ps1
+# Set ED_PILOT_DATA to use another folder.
+$script:EdDataDir = if ($env:ED_PILOT_DATA) { $env:ED_PILOT_DATA } else { Join-Path $env:LOCALAPPDATA 'EDPilot' }
+$script:EdLogDir = Join-Path $script:EdDataDir 'logs'
+$script:EdShotDir = Join-Path $script:EdLogDir 'shots'
+$script:EdMemDir = Join-Path $script:EdDataDir 'memory'
+$script:EdDir = Join-Path $env:USERPROFILE 'Saved Games\Frontier Developments\Elite Dangerous'
+
+function Get-EdShotDir { if (-not (Test-Path $script:EdShotDir)) { New-Item -ItemType Directory -Force $script:EdShotDir | Out-Null }; $script:EdShotDir }
+
+function Get-EdSnapshot {
+  $flagNames = @{ 0='Docked';1='Landed';2='GearDown';3='Shields';4='Supercruise';5='FAOff';6='Hardpoints';9='CargoScoop';
+    11='ScoopingFuel';16='MassLocked';17='FsdCharging';18='FsdCooldown';19='LowFuel';20='Overheating';22='InDanger';
+    23='Interdicted';24='MainShip';30='FsdJump' }
+  try {
+    $s = Get-Content (Join-Path $script:EdDir 'Status.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+    $f = [int64]$s.Flags
+    $set = @($flagNames.Keys | Sort-Object | Where-Object { $f -band ([int64]1 -shl $_) } | ForEach-Object { $flagNames[$_] }) -join ','
+    $fuel = if ($s.Fuel) { '{0:N1}t' -f $s.Fuel.FuelMain } else { '?' }
+    $sys = ''
+    $j = Get-ChildItem $script:EdDir -Filter 'Journal.*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+    if ($j) {
+      $loc = Get-Content $j.FullName -Tail 400 | Select-String '"event":"(Location|FSDJump|CarrierJump)"' | Select-Object -Last 1
+      if ($loc -and $loc.Line -match '"StarSystem":"([^"]+)"') { $sys = $Matches[1] }
+    }
+    return "sys=$sys fuel=$fuel gui=$($s.GuiFocus) pips=$($s.Pips -join '/') flags=$set"
+  } catch { return 'status=unreadable' }
+}
+
+function Write-EdLog([string]$kind, [string]$text, [string]$path) {
+  try {
+    if (-not (Test-Path $script:EdLogDir)) { New-Item -ItemType Directory -Force $script:EdLogDir | Out-Null }
+    $file = Join-Path $script:EdLogDir ((Get-Date -Format 'yyyy-MM-dd') + '.log')
+    $line = "{0}`t{1}`t{2}`t{3}" -f (Get-Date -Format 'HH:mm:ss.fff'), $kind, (Get-EdSnapshot), $text
+    if ($path) { $line += "`t[$path]" }
+    Add-Content -Path $file -Value $line -Encoding utf8
+  } catch { }  # logging must never stop a key from being sent
+}
+
+# The game conditions an attempt happened under, read from Status.json and the journal.
+# These are what edlearn.ps1 matches on when it advises which method to use.
+function Get-EdConditions {
+  $c = [ordered]@{}
+  try {
+    $s = Get-Content (Join-Path $script:EdDir 'Status.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+    $f = [int64]$s.Flags
+    $bit = { param($b) [bool]($f -band ([int64]1 -shl $b)) }
+    $c.place = if (& $bit 0) { 'docked' } elseif (& $bit 1) { 'landed' } elseif (& $bit 4) { 'supercruise' } else { 'normal' }
+    $c.hardpoints = & $bit 6
+    $c.mass_locked = & $bit 16
+    $c.overheating = & $bit 20
+    $c.in_danger = & $bit 22
+    $c.fsd_charging = & $bit 17
+    $c.scooping = & $bit 11
+    $c.gui = [int]$s.GuiFocus
+    if ($s.Fuel) { $c.fuel = [math]::Round([double]$s.Fuel.FuelMain, 1) }
+    if ($s.Pips) { $c.eng_pips = [int]$s.Pips[1] }
+    if ($s.Destination -and $s.Destination.Name) { $c.target = [string]$s.Destination.Name }
+  } catch { $c.status = 'unreadable' }
+  try {
+    $j = Get-ChildItem $script:EdDir -Filter 'Journal.*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+    if ($j) {
+      $tail = @(Get-Content $j.FullName -Tail 600)
+      $now = [DateTime]::UtcNow
+      $loc = $tail | Where-Object { $_ -match '"event":"(Location|FSDJump|CarrierJump)"' } | Select-Object -Last 1
+      if ($loc) {
+        $lj = $loc | ConvertFrom-Json; $c.system = [string]$lj.StarSystem
+        if ($lj.event -eq 'FSDJump') { $c.secs_since_jump = [int]($now - [DateTime]::Parse($lj.timestamp).ToUniversalTime()).TotalSeconds }
+      }
+      $star = $tail | Where-Object { $_ -match '"event":"Scan"' -and $_ -match '"DistanceFromArrivalLS":0\.0' } | Select-Object -Last 1
+      if ($star) { $sj = $star | ConvertFrom-Json; if ($sj.StarSystem -eq $c.system -and $sj.StarType) { $c.star = [string]$sj.StarType } }
+      $heat = $tail | Where-Object { $_ -match '"event":"(HeatWarning|HeatDamage)"' } | Select-Object -Last 1
+      if ($heat) { $hj = $heat | ConvertFrom-Json; $c.secs_since_heat = [int]($now - [DateTime]::Parse($hj.timestamp).ToUniversalTime()).TotalSeconds }
+      $hull = $tail | Where-Object { $_ -match '"event":"(HullDamage|Loadout)"' } | Select-Object -Last 1
+      if ($hull) { $hj = $hull | ConvertFrom-Json; $h = if ($hj.event -eq 'Loadout') { $hj.HullHealth } else { $hj.Health }; if ($h -ne $null) { $c.hull = [math]::Round([double]$h, 2) } }
+      $drop = $tail | Where-Object { $_ -match '"event":"SupercruiseExit"' } | Select-Object -Last 1
+      if ($drop) { $dj = $drop | ConvertFrom-Json; if ($dj.StarSystem -eq $c.system) { $c.last_drop_body = [string]$dj.BodyType } }
+    }
+  } catch { }
+  $c
+}
+
+# Record one attempt in the outcome memory. Scripts call this at the end of each manoeuvre;
+# manual flying records through edlearn.ps1 record. result: ok, fail or partial.
+function Write-EdOutcome([string]$action, [string]$method, [string]$result, [string]$note, [hashtable]$extra, [string]$source = 'script') {
+  try {
+    if (-not (Test-Path $script:EdMemDir)) { New-Item -ItemType Directory -Force $script:EdMemDir | Out-Null }
+    $cond = Get-EdConditions
+    if ($extra) { foreach ($k in $extra.Keys) { $cond[$k] = $extra[$k] } }
+    $o = [ordered]@{ time = (Get-Date).ToString('s'); action = $action; method = $method; result = $result; note = $note; source = $source; cond = $cond }
+    Add-Content -Path (Join-Path $script:EdMemDir 'outcomes.jsonl') -Value ($o | ConvertTo-Json -Compress -Depth 4) -Encoding utf8
+    Write-EdLog 'outcome' "$action/$method -> $result $note"
+  } catch { }
+}

@@ -17,6 +17,7 @@ is backed up first. It never reads, prints or changes AI provider API keys.
   python tools/install.py verify                 check COVAS:NEXT loaded the plugin
   python tools/install.py check-update           installed version against the newest on GitHub
   python tools/install.py update-skill           add the Claude skill that checks for updates and installs them
+  python tools/install.py pilot-skill            copy the ed-pilot flying skill (only without the Claude Code plugin)
 
 Settings changes need COVAS:NEXT closed, because it writes its settings file
 when it exits and would undo them.
@@ -102,6 +103,15 @@ def skill_dir() -> str:
 def update_skill_dir() -> str:
     home = _env("USERPROFILE", os.path.expanduser("~"))
     return os.path.join(home, ".claude", "skills", "ed-territory-update")
+
+
+def pilot_skill_dir() -> str:
+    home = _env("USERPROFILE", os.path.expanduser("~"))
+    return os.path.join(home, ".claude", "skills", "ed-pilot")
+
+
+def pilot_data_dir() -> str:
+    return _env("ED_PILOT_DATA") or os.path.join(_env("LOCALAPPDATA", os.path.expanduser("~")), "EDPilot")
 
 
 def _version(manifest: str) -> str | None:
@@ -396,6 +406,30 @@ def install_update_skill(dry: bool) -> str:
     return f"Update skill: written to {dst}. It works in a new Claude Code session; say \"check for ED Territory updates\"."
 
 
+def install_pilot_skill(dry: bool) -> str:
+    """The ed-pilot skill replaces its folder whole, so scripts removed from the
+    repo do not linger. Its memory, logs and plans live in the data folder and
+    are never touched; logs or plans left in an old skill folder move there first."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import build  # noqa: E402
+    dst, data = pilot_skill_dir(), pilot_data_dir()
+    if dry:
+        return f"Pilot skill: (dry run) would replace {dst}; data stays in {data}"
+    build.build_pilot()
+    moved = []
+    for sub in ("logs", "plans"):
+        old = os.path.join(dst, sub)
+        if os.path.isdir(old):
+            shutil.copytree(old, os.path.join(data, sub), dirs_exist_ok=True)
+            moved.append(sub)
+    shutil.rmtree(dst, ignore_errors=True)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copytree(build.PILOT_OUT, dst)
+    os.makedirs(os.path.join(data, "memory"), exist_ok=True)
+    extra = f" Moved old {', '.join(moved)} to {data}." if moved else ""
+    return f"Pilot skill: copied to {dst}. Memory, logs and plans: {data}.{extra}"
+
+
 def _vtuple(v: str | None) -> tuple:
     try:
         return tuple(int(x) for x in str(v).split("."))
@@ -487,6 +521,8 @@ def status() -> dict:
         "edmc_plugin": os.path.isfile(os.path.join(edmc_plugins_dir(), "EDTerritory", "load.py")),
         "claude_skill_folder": os.path.isdir(skill_dir()),
         "update_skill": os.path.isfile(os.path.join(update_skill_dir(), "SKILL.md")),
+        "pilot_skill": os.path.isfile(os.path.join(pilot_skill_dir(), "SKILL.md")),
+        "pilot_memory": os.path.isfile(os.path.join(pilot_data_dir(), "memory", "outcomes.jsonl")),
     }
     if cfg is not None:
         i, ch = _active_character(cfg) if cfg.get("characters") else (None, {})
@@ -526,6 +562,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("verify")
     sub.add_parser("check-update")
     sub.add_parser("update-skill")
+    sub.add_parser("pilot-skill")
     a = p.parse_args(argv)
 
     if a.cmd == "status":
@@ -558,6 +595,8 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps(check_update(), indent=2))
     elif a.cmd == "update-skill":
         print(install_update_skill(a.dry_run))
+    elif a.cmd == "pilot-skill":
+        print(install_pilot_skill(a.dry_run))
 
 
 if __name__ == "__main__":

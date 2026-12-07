@@ -4,6 +4,7 @@
 
 Outputs (all ignored by git):
   dist/elite-territory/          drop into ~/.claude/skills/ (standalone skill)
+  dist/ed-pilot/                 drop into ~/.claude/skills/ (flying skill, optional)
   dist/EDMC/EDTerritory/         drop into EDMC's plugins folder
   dist/ED-Territory-Advisor.zip  for people who do not use git
 
@@ -20,6 +21,8 @@ DIST = os.path.join(ROOT, "dist")
 SKILL_OUT = os.path.join(DIST, "elite-territory")
 COVAS_SRC = os.path.join(ROOT, "covas-plugin")
 SKILL_SRC = os.path.join(ROOT, "skills", "elite-territory")
+PILOT_SRC = os.path.join(ROOT, "skills", "ed-pilot")
+PILOT_OUT = os.path.join(DIST, "ed-pilot")
 # Personal files that must never be copied into a build: campaign data, the
 # squadron token (sync.json) and the create key.
 PRIVATE = ("__pycache__", "*.pyc", "campaign.json", "snapshot.json", "report.txt", "sync.json",
@@ -59,6 +62,12 @@ def build_skill() -> None:
     shutil.copy(os.path.join(ROOT, "README.md"), SKILL_OUT)
 
 
+def build_pilot() -> None:
+    # The pilot's memory, logs and plans live in %LOCALAPPDATA%\EDPilot, never in the skill folder.
+    shutil.rmtree(PILOT_OUT, ignore_errors=True)
+    shutil.copytree(PILOT_SRC, PILOT_OUT, ignore=shutil.ignore_patterns(*PRIVATE, "logs", "plans", "memory", "*.bak*"))
+
+
 def build_zip() -> str:
     out = os.path.join(DIST, "ED-Territory-Advisor.zip")
     top = "ED-Territory-Advisor"
@@ -69,7 +78,7 @@ def build_zip() -> str:
         for f in ("character-block.txt", "default-character.txt"):
             z.write(os.path.join(COVAS_SRC, f), f"{top}/{f}")
         for base, prefix in ((os.path.join(COVAS_SRC, "EDTerritory"), "EDTerritory"),
-                             (SKILL_OUT, "elite-territory"), (EDMC_OUT, "EDMC/EDTerritory")):
+                             (SKILL_OUT, "elite-territory"), (PILOT_OUT, "ed-pilot"), (EDMC_OUT, "EDMC/EDTerritory")):
             for dirpath, dirnames, files in os.walk(base):
                 dirnames[:] = [d for d in dirnames if not _private(d)]
                 for f in files:
@@ -84,7 +93,9 @@ def build_zip() -> str:
 if __name__ == "__main__":
     os.makedirs(DIST, exist_ok=True)
     build_skill()
+    build_pilot()
     build_edmc()
     print("skill:", SKILL_OUT)
+    print("pilot:", PILOT_OUT)
     print("edmc: ", EDMC_OUT)
     print("zip:  ", build_zip())
