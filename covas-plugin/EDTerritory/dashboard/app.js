@@ -1091,11 +1091,13 @@
   const ageText = (d, day) => d === null || d === undefined ? "" : d < 1 ? "today" : `${Math.round(d)} d old` + (day ? ` (${day})` : "");
   const signed = (v) => v === null || v === undefined ? "" : (v > 0 ? "+" : "") + cr(v);
 
+  // A label only for the factions you set in your campaign; facts known
+  // against you elsewhere show as a caution line, never as a label.
   function stanceTag(a) {
     a = a || {};
-    const cls = a.stance === "ours" ? "mk-ours" : a.stance === "enemy" ? "mk-enemy" : "mk-neutral";
-    const word = a.stance === "ours" ? "Ours" : a.stance === "enemy" ? "Enemy" : "Neutral";
-    return el("span", { class: "mk-stance " + cls, title: a.stance_text || "" }, word);
+    if (a.stance === "yours") return el("span", { class: "mk-stance mk-ours", title: a.stance_text || "" }, "Campaign faction");
+    if (a.stance === "target") return el("span", { class: "mk-stance mk-enemy", title: a.stance_text || "" }, "Campaign target");
+    return null;
   }
 
   function alignCell(a) {
@@ -1103,7 +1105,8 @@
     return el("div", { class: "mk-align" },
       stanceTag(a),
       el("span", { class: "mk-fac" }, a.faction || "Unknown faction"),
-      el("span", { class: "mk-sub" }, [a.allegiance, a.government].filter(Boolean).join(", ")));
+      el("span", { class: "mk-sub" }, [a.allegiance, a.government].filter(Boolean).join(", ")),
+      a.risk && a.risk.length ? el("span", { class: "mk-risk" }, "Caution: " + a.risk.join("; ")) : null);
   }
 
   function missionTag(m) {
@@ -1187,7 +1190,8 @@
         if (!r) return;
         const left = el("div", {}, el("div", { class: "mk-chosen-name" }, stationLink(r)), el("span", { class: "mk-sub" },
           detail ? `${detail.system}. Prices from ${detail.source}, ${ageText(detail.age_days, detail.updated)}.` : r.system));
-        chosen.append(left, detail ? alignCell(detail.align) : null);
+        chosen.append(left);
+        if (detail) chosen.append(alignCell(detail.align));
       },
     };
     return ctl;

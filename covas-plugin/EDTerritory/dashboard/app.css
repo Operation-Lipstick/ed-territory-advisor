@@ -484,3 +484,4 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
 .mk-sides { align-items: flex-start; }
 .mk-sides > button { align-self: flex-start; }
 #mk-compare .mk-controls { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-faint); }
+.mk-risk { display: block; margin-top: 2px; color: var(--red); font-size: 12px; opacity: 0.85; }

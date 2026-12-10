@@ -397,16 +397,17 @@ def _alignments(pairs: list[tuple[str, str]], data_dir: str | None) -> dict[tupl
             f.update(faction=d.get("faction"), allegiance=d.get("allegiance") or "Independent",
                      government=d.get("government"))
         v = view.get(p[0]) or {}
-        why = list(dict.fromkeys(v.get("enemy") or []))
+        # Labels come only from the factions you set in your campaign. Anything
+        # else known against you (wanted, hostile, rival power) is a caution
+        # line, not a label.
         fac = (f.get("faction") or "").lower()
-        if fac and target and fac == target:
-            why.insert(0, f"run by {f['faction']}, the campaign target")
+        f["risk"] = [w for w in dict.fromkeys(v.get("enemy") or []) if "campaign target" not in w][:3]
         if fac and ours and fac == ours:
-            f["stance"], f["stance_text"] = "ours", f"Run by {f['faction']}, our faction: trading here helps it."
-        elif why:
-            f["stance"], f["stance_text"] = "enemy", "Enemy: " + "; ".join(dict.fromkeys(why))[:200]
+            f["stance"], f["stance_text"] = "yours", f"Run by {f['faction']}, the faction you back in your campaign: trading here helps it."
+        elif fac and target and fac == target:
+            f["stance"], f["stance_text"] = "target", f"Run by {f['faction']}, the campaign target you set: trading here helps it."
         else:
-            f["stance"], f["stance_text"] = "neutral", "Neutral to the campaign."
+            f["stance"], f["stance_text"] = None, ""
         f["threat"] = (v.get("threat") or {}).get("threat")
         out[p] = f
     return out
@@ -536,7 +537,7 @@ def station(market_id: Any, system: str = "", station_name: str = "", data_dir: 
         return {"error": "Unknown station."}
     snap = snapshot(data_dir).get(str(mid))
     if snap:
-        items, source, when = snap["items"], "your game (Market.json)", snap.get("timestamp")
+        items, source, when = snap["items"], "your last visit", snap.get("timestamp")
         system, station_name = snap["system"], snap["station"]
         for it in items:                        # names saved before the name list existed
             it.update({k: v for k, v in display(it["key"], data_dir).items() if not it.get(k) or it[k] == "Other"})
