@@ -92,7 +92,8 @@ def ship_jump_range() -> float | None:
 STANDING_EVENTS = ('"event":"Powerplay"', '"event":"PowerplayJoin"', '"event":"PowerplayLeave"',
                    '"event":"PowerplayDefect"', '"event":"Reputation"', '"event":"FSDJump"', '"event":"Location"',
                    '"event":"CarrierJump"', '"event":"CommitCrime"', '"event":"PayBounties"', '"event":"PayFines"',
-                   '"event":"Interdicted"', '"event":"UnderAttack"', '"event":"Died"', '"event":"EscapeInterdiction"')
+                   '"event":"Interdicted"', '"event":"UnderAttack"', '"event":"Died"', '"event":"EscapeInterdiction"',
+                   '"event":"Resurrect"')
 
 
 def _ts(s: Any) -> float:
@@ -154,6 +155,10 @@ def standing(data_dir: str | None = None) -> dict:
                     w = s["wanted"].setdefault(fac.lower(), {"name": fac, "bounty": 0, "fine": 0})
                     w["bounty"] += int(ev.get("Bounty") or 0)
                     w["fine"] += int(ev.get("Fine") or 0)
+            elif name == "Resurrect":
+                # Dying settles your fines and bounties: they are charged in the
+                # rebuy (Cost), so nobody has you wanted afterwards.
+                s["wanted"] = {}
             elif name in ("PayBounties", "PayFines"):
                 if ev.get("AllFines"):
                     s["wanted"] = {}
