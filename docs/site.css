@@ -1,0 +1,197 @@
+/* ED Territory Advisor project page: the same cockpit HUD look as the
+   dashboard. Black glass, orange lines, angled corners, inverted orange for
+   whatever is selected. */
+
+:root {
+  --bg: #030405;
+  --bg2: #0a0806;
+  --line: #ff7a12;
+  --line-dim: #7a3a08;
+  --line-faint: rgba(255, 122, 18, 0.16);
+  --glass: rgba(255, 122, 18, 0.045);
+  --text: #ff9a3c;
+  --text-hi: #ffd9b0;
+  --text-dim: #a4581a;
+  --blue: #6fd2ff;
+  --blue-dim: #2c6f8f;
+  --red: #ff4130;
+  --green: #8ee06a;
+  --ink: #120700;
+  --cut: 10px;
+  --font: "Bahnschrift SemiCondensed", "Bahnschrift", "Arial Narrow", "Roboto Condensed", "Segoe UI", sans-serif;
+  --mono: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: 80px; }
+body {
+  margin: 0; min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 50% -10%, rgba(255, 122, 18, 0.10), transparent 55%),
+    linear-gradient(180deg, var(--bg2), var(--bg)) fixed;
+  color: var(--text);
+  font: 16px/1.55 var(--font);
+  letter-spacing: 0.02em;
+}
+.scan {
+  position: fixed; inset: 0; pointer-events: none; z-index: 50;
+  background: repeating-linear-gradient(180deg, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.18) 2px 3px);
+  mix-blend-mode: multiply;
+}
+::selection { background: var(--line); color: var(--ink); }
+[hidden] { display: none !important; }
+a { color: var(--blue); text-decoration: none; border-bottom: 1px solid var(--blue-dim); }
+a:hover { color: var(--text-hi); border-bottom-color: var(--text-hi); }
+a:focus-visible, button:focus-visible { outline: 1px solid var(--blue); outline-offset: 2px; }
+
+/* ------------------------------------------------------------ top bar --- */
+.top {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  height: 64px; padding: 0 22px;
+  border-bottom: 1px solid var(--line-dim);
+  background: linear-gradient(180deg, rgba(20,10,3,0.97), rgba(8,5,3,0.94));
+  backdrop-filter: blur(6px);
+}
+.brand { display: flex; align-items: center; gap: 14px; border: 0; color: inherit; }
+.brand:hover { color: inherit; }
+.brand-mark { width: 26px; height: 26px; border: 2px solid var(--line); transform: rotate(45deg); position: relative; flex: none; }
+.brand-mark::after { content: ""; position: absolute; inset: 5px; background: var(--line); }
+.brand-name { display: block; color: var(--text-hi); text-transform: uppercase; letter-spacing: 0.22em; font-size: 18px; line-height: 1.2; }
+.brand-sub { display: block; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.16em; font-size: 11px; }
+.readout { display: flex; gap: 28px; margin: 0; }
+.readout dt { color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.16em; font-size: 10px; }
+.readout dd { margin: 0; color: var(--text-hi); white-space: nowrap; font-size: 15px; }
+.readout dd a { color: var(--blue); }
+
+/* ------------------------------------------------------------- layout --- */
+.frame { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: calc(100vh - 64px); }
+.tabs {
+  position: sticky; top: 64px; align-self: start; height: calc(100vh - 64px); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 3px; padding: 18px 0 18px 14px;
+  border-right: 1px solid var(--line-faint);
+  scrollbar-color: var(--line-dim) transparent;
+}
+.tab {
+  display: block; font: inherit; text-align: left; cursor: pointer;
+  color: var(--text); background: transparent; border: 0; border-left: 3px solid transparent;
+  padding: 9px 14px; text-transform: uppercase; letter-spacing: 0.16em; font-size: 14px; white-space: nowrap;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
+}
+.tab:hover { background: var(--glass); border-left-color: var(--line-dim); color: var(--text); }
+.tab.on { background: var(--line); color: var(--ink); border-left-color: var(--line); }
+.tab-group { margin: 14px 14px 4px; color: var(--text-dim); font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; }
+.tab-group:first-child { margin-top: 0; }
+.tabs-foot { margin-top: auto; padding: 14px 14px 0; color: var(--text-dim); font-size: 11px; letter-spacing: 0.12em; }
+
+.main { padding: 22px 34px 60px; min-width: 0; }
+.view { max-width: 980px; }
+.js .view { display: none; }
+.js .view.on { display: block; animation: rise 0.18s ease-out; }
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .js .view.on { animation: none; } }
+
+/* ----------------------------------------------------------- headings --- */
+.vh {
+  margin: 0 0 16px; font-weight: 400; color: var(--text-hi);
+  text-transform: uppercase; letter-spacing: 0.3em; font-size: 24px;
+  padding: 0 0 8px 10px; border-bottom: 1px solid var(--line);
+  background: linear-gradient(90deg, rgba(255,122,18,0.12), transparent 60%);
+}
+h2 {
+  margin: 30px 0 10px; font-weight: 400; font-size: 14px; color: var(--line);
+  text-transform: uppercase; letter-spacing: 0.22em;
+  display: flex; align-items: baseline; gap: 12px;
+}
+/* Centred on the capitals, not the whole line: uppercase text sits above the
+   line's middle because the line keeps room for descenders. */
+h2::before { content: ""; width: 8px; height: 8px; background: var(--line); transform: translateY(-0.12em) rotate(45deg); flex: none; align-self: center; }
+h2::after { content: ""; flex: 1; height: 1px; background: var(--line-faint); align-self: center; }
+h3 { margin: 22px 0 6px; font-weight: 400; font-size: 17px; color: var(--text-hi); letter-spacing: 0.04em; }
+
+p, li { color: var(--text); max-width: 78ch; }
+.lead { color: var(--text-hi); font-size: 18px; line-height: 1.5; max-width: 70ch; }
+.dim { color: var(--text-dim); }
+strong, b { color: var(--text-hi); font-weight: 600; }
+ul { padding-left: 20px; margin: 8px 0 14px; }
+li { margin: 5px 0; }
+li::marker { color: var(--line-dim); }
+code {
+  font-family: var(--mono); font-size: 0.86em; color: var(--text-hi);
+  background: rgba(255,122,18,0.08); padding: 1px 5px; border: 1px solid var(--line-faint);
+}
+pre {
+  margin: 12px 0 18px; padding: 12px 16px; overflow-x: auto; max-width: 100%;
+  font: 13.5px/1.6 var(--mono); color: var(--text-hi);
+  background: rgba(0,0,0,0.5); border: 1px solid var(--line-dim); border-left: 3px solid var(--line);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+}
+pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+
+/* ------------------------------------------------------------- tables --- */
+.grid { width: 100%; border-collapse: collapse; margin: 10px 0 18px; font-size: 15px; }
+.grid th {
+  text-align: left; font-weight: 400; color: var(--text-dim);
+  text-transform: uppercase; letter-spacing: 0.16em; font-size: 11px;
+  padding: 8px 10px; border-bottom: 1px solid var(--line-dim);
+}
+.grid td { padding: 9px 10px; border-bottom: 1px solid var(--line-faint); vertical-align: top; color: var(--text); }
+.grid td:first-child { color: var(--text-hi); }
+.grid tr:hover td { background: var(--glass); }
+.table-wrap { overflow-x: auto; }
+
+/* ------------------------------------------------------------- pictures --- */
+figure { margin: 14px 0 22px; }
+figure img {
+  display: block; max-width: 100%; height: auto;
+  border: 1px solid var(--line-dim);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+}
+figcaption { margin-top: 6px; color: var(--text-dim); font-size: 13px; letter-spacing: 0.04em; }
+
+/* ------------------------------------------------- flow and callouts --- */
+.flow { list-style: none; padding: 0; margin: 12px 0 18px; border-left: 1px solid var(--line-dim); }
+.flow li { position: relative; padding: 4px 0 4px 22px; margin: 0; }
+.flow li::before {
+  content: ""; position: absolute; left: -5px; top: 0.85em; width: 9px; height: 9px;
+  background: var(--bg); border: 1px solid var(--line); transform: rotate(45deg);
+}
+.note {
+  margin: 14px 0; padding: 10px 14px; max-width: 78ch;
+  border-left: 3px solid var(--blue-dim); background: rgba(111,210,255,0.05); color: var(--blue);
+}
+.note.warn { border-left-color: var(--red); background: rgba(255,65,48,0.06); color: #ff9a8f; }
+.note b, .note strong { color: inherit; }
+.more { margin-top: 26px; padding-top: 12px; border-top: 1px solid var(--line-faint); color: var(--text-dim); font-size: 14px; }
+
+.btn {
+  display: inline-block; font: inherit; cursor: pointer; color: var(--ink); background: var(--line);
+  border: 0; padding: 9px 20px; text-transform: uppercase; letter-spacing: 0.16em; font-size: 13px;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+}
+.btn:hover { background: var(--text-hi); color: var(--ink); }
+.btn.ghost { background: transparent; color: var(--line); box-shadow: inset 0 0 0 1px var(--line); }
+.btn.ghost:hover { background: var(--glass); color: var(--text-hi); }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0 8px; }
+.actions .btn { border-bottom: 0; }
+
+.pager { display: flex; justify-content: space-between; gap: 12px; margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line-faint); }
+.pager a { border: 0; text-transform: uppercase; letter-spacing: 0.16em; font-size: 13px; color: var(--line); }
+.pager a:hover { color: var(--text-hi); }
+
+/* -------------------------------------------------------------- narrow --- */
+@media (max-width: 900px) {
+  .readout { display: none; }
+  .frame { display: block; }
+  .tabs {
+    position: sticky; top: 64px; z-index: 15; height: auto; flex-direction: row; overflow-x: auto;
+    padding: 8px 10px; gap: 4px; border-right: 0; border-bottom: 1px solid var(--line-dim);
+    background: rgba(8,5,3,0.96);
+  }
+  .tab { border-left: 0; border-bottom: 2px solid transparent; padding: 8px 12px; font-size: 13px; }
+  .tab-group, .tabs-foot { display: none; }
+  .main { padding: 18px 16px 50px; }
+  .vh { font-size: 20px; letter-spacing: 0.22em; }
+  html { scroll-padding-top: 130px; }
+}

@@ -396,8 +396,8 @@
     facs.forEach((f) => {
       const role = [];
       if (f.name === r.controlling_faction) role.push(el("span", { class: "tag ctl" }, "controls"));
-      if (camp.our_faction && f.name.toLowerCase() === camp.our_faction.toLowerCase()) role.push(el("span", { class: "tag us" }, "ours"));
-      if (camp.target_faction && f.name.toLowerCase() === camp.target_faction.toLowerCase()) role.push(el("span", { class: "tag them" }, "target"));
+      if (camp.our_faction && f.name.toLowerCase() === camp.our_faction.toLowerCase()) role.push(el("span", { class: "tag us" }, "campaign faction"));
+      if (camp.target_faction && f.name.toLowerCase() === camp.target_faction.toLowerCase()) role.push(el("span", { class: "tag them" }, "campaign target"));
       const pend = (f.pending || []).length ? ` (pending ${f.pending.join(", ")})` : "";
       tb.append(el("tr", {},
         el("td", {}, f.name, " ", ...role),
@@ -615,7 +615,7 @@
       inp.addEventListener("input", () => { inp.dataset.edited = "1"; });
       const role = el("select", {},
         el("option", { value: "" }, "Other"),
-        el("option", { value: "ours", selected: f.name === ours }, "Ours"),
+        el("option", { value: "ours", selected: f.name === ours }, "Campaign faction"),
         el("option", { value: "target", selected: f.name === target }, "Target"));
       role.addEventListener("change", () => {
         S.simRoles = S.simRoles || { ours, target };
@@ -1143,7 +1143,7 @@
   // A station picker: type 3+ letters to search every station with a market,
   // or focus it empty to pick one you docked at. The chosen station is shown
   // once, under it, with its price source and alignment when known.
-  function makePicker(box, placeholder, onPick) {
+  function makePicker(box, placeholder, onPick, hideId) {
     const input = el("input", { class: "mk-pick-in", placeholder, maxlength: "60", autocomplete: "off" });
     const list = el("ul", { class: "mk-pick-list", hidden: true });
     const chosen = el("div", { class: "mk-pick-chosen" });
@@ -1158,7 +1158,9 @@
     const show = (rows, msg) => {
       clear(list);
       if (msg) list.append(el("li", { class: "mk-sub" }, msg));
-      for (const r of rows) {
+      // The other side of a comparison is never offered: a station cannot be compared with itself.
+      const hide = hideId ? String(hideId() || "") : "";
+      for (const r of rows.filter((x) => !hide || String(x.market_id) !== hide)) {
         list.append(el("li", {}, el("button", { type: "button", onmousedown: (e) => { e.preventDefault(); pick(r); } },
           el("span", { class: "mk-fac" }, r.station),
           el("span", { class: "mk-sub" }, [r.system, r.ly !== null && r.ly !== undefined ? `${r.ly} ly` : null,
@@ -1299,8 +1301,9 @@
         el("td", { class: "num" }, cr(n.price), el("span", { class: "mk-sub" }, ageText(n.age_days, n.updated))),
         el("td", { class: "num" }, cr(n.stock)),
         el("td", {}, alignCell(n.align)),
-        el("td", {}, r.sources.length > 1 ? el("button", { class: "btn ghost small", type: "button",
-          onclick: () => { MK.open[r.key] = !open; renderBest(); } }, open ? "Less" : `${r.sources.length - 1} more`) : null)));
+        el("td", {}, r.sources.length > 1 ? el("button", { class: "btn ghost small mk-more", type: "button",
+          title: open ? "Hide the other sellers" : `${r.sources.length - 1} more sellers in range`, "aria-expanded": String(open),
+          onclick: () => { MK.open[r.key] = !open; renderBest(); } }, open ? "Less" : `+${r.sources.length - 1}`) : null)));
       if (open) {
         for (const s of r.sources.slice(1)) {
           const p = r.sell - s.price;
@@ -1417,10 +1420,11 @@
     };
     filter.addEventListener("input", draw);
     const side = { market_id: j.market_id, station: j.station, system: j.system };
+    // DOM append() prints null as the word "null", so leave the line out instead.
     d.append(
       el("div", { class: "mk-dhead" }, el("div", {}, el("h2", {}, j.station), el("p", { class: "mk-sub" }, j.system)), closeBtn),
       alignCell(a),
-      a.stance_text ? el("p", { class: "mk-sub" }, a.stance_text) : null,
+      ...(a.stance_text ? [el("p", { class: "mk-sub" }, a.stance_text)] : []),
       el("p", { class: "plans-status" }, `Prices from ${j.source}, ${j.updated} UTC` + (j.age_days !== null ? ` (${ageText(j.age_days)})` : "") + "."),
       el("div", { class: "inline" },
         el("button", { class: "btn small", type: "button", onclick: () => { d.hidden = true; setLocation(side); } }, "View as location"),
@@ -1433,8 +1437,8 @@
   // --------------------------------------------------------------- compare ---
   function setupCompare(j) {
     MK.cmpReady = true;
-    MK.pa = makePicker($("#cmp-a"), "Station A: type a name, or pick one you docked at", (r) => setSide("a", r));
-    MK.pb = makePicker($("#cmp-b"), "Station B: type a name, or pick one you docked at", (r) => setSide("b", r));
+    MK.pa = makePicker($("#cmp-a"), "Station A: type a name, or pick one you docked at", (r) => setSide("a", r), () => MK.b && MK.b.market_id);
+    MK.pb = makePicker($("#cmp-b"), "Station B: type a name, or pick one you docked at", (r) => setSide("b", r), () => MK.a && MK.a.market_id);
     const saved = j.compare || {};
     if (saved.a && saved.a.market_id) { MK.a = saved.a; MK.pa.setChosen(saved.a); }
     if (saved.b && saved.b.market_id) { MK.b = saved.b; MK.pb.setChosen(saved.b); }
@@ -1444,6 +1448,13 @@
   }
 
   function setSide(side, r) {
+    const other = MK[side === "a" ? "b" : "a"];
+    if (other && String(other.market_id) === String(r.market_id)) {
+      showMk("compare");
+      (side === "a" ? MK.pa : MK.pb).setChosen(MK[side]);
+      note("#cmp-note", `${r.station} is already station ${side === "a" ? "B" : "A"}. Pick a different station to compare it with.`, true);
+      return;
+    }
     MK[side] = { market_id: r.market_id, station: r.station, system: r.system };
     (side === "a" ? MK.pa : MK.pb).setChosen(MK[side]);
     showMk("compare");

@@ -12,6 +12,8 @@ Pick one of the two Claude options, not both, or Claude Code loads the skill twi
 
 There is also an optional navigation skill in beta, **ed-pilot** (`skills/ed-pilot`), for Claude Code on Windows: text and voice commands for navigation ("plot a route to X", "jump", "dock"), carried out while you are at the PC. It is experimental and will make mistakes; it logs each one with the conditions it happened under, so it stops repeating it and improves itself from its own memory. It comes with the Claude Code plugin; standalone users add it with `python tools/install.py pilot-skill`. See [Flying skill](#flying-skill-ed-pilot) below.
 
+**[Open the project page](https://operation-lipstick.github.io/ed-territory-advisor/)** for a tab by tab guide to every part, in the same look as the dashboard.
+
 See [CHANGES.md](CHANGES.md) for what changed between versions and why.
 
 **Quick install:** open Claude Code on the PC you play on, paste this repo's address and say "install this". Claude follows [docs/INSTALL.md](docs/INSTALL.md): it copies the plugins, sets up COVAS:NEXT, asks how you want your ship's character, and checks that it all loaded. It asks before changing anything and never touches your API key.
@@ -249,6 +251,7 @@ Update later with `/plugin marketplace update operation-lipstick`.
 | `docs/SQUADRON.md` | Squadron campaigns and server setup |
 | `docs/LIVE.md` | Live galaxy feed guide |
 | `docs/DASHBOARD.md` | Dashboard guide |
+| `docs/index.html`, `docs/site.css`, `docs/site.js` | Project page (GitHub Pages) |
 | `docs/images/` | Dashboard screenshots |
 | `examples/strategies/` | Example custom strategy files |
 | `covas-plugin/EDTerritory/playbook.md` | Tactics the assistant reads from |

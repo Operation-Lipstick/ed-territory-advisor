@@ -436,7 +436,7 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
 .mk-drawer .mk-filter { width: 100%; margin: 8px 0 2px; }
 @media (max-width: 900px) { .mk-two { grid-template-columns: 1fr; } }
 #v-market .block { overflow-x: auto; }
-.mk-place { min-width: 210px; }
+.mk-place { min-width: 180px; }
 .mk-align { min-width: 160px; }
 .mk-good { min-width: 120px; }
 .mk-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 4px 0 8px; }
@@ -487,3 +487,4 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
 .mk-sides > button { align-self: flex-start; }
 #mk-compare .mk-controls { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-faint); }
 .mk-risk { display: block; margin-top: 2px; color: var(--red); font-size: 12px; opacity: 0.85; }
+.mk-grid .mk-more { padding: 4px 10px; white-space: nowrap; }

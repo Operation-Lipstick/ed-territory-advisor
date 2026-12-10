@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ED Territory Advisor</title>
+<meta name="description" content="A strategy assistant for Elite Dangerous squadrons: BGS and Powerplay advice by voice, a dashboard, a market finder, an outcome simulator and a 3D galaxy map.">
+<meta name="theme-color" content="#030405">
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<div class="scan" aria-hidden="true"></div>
+
+<header class="top">
+  <a class="brand" href="#overview" aria-label="ED Territory Advisor, overview">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <span><span class="brand-name">Territory Command</span><span class="brand-sub">ED Territory Advisor</span></span>
+  </a>
+  <dl class="readout">
+    <div><dt>Version</dt><dd>2.11.1</dd></div>
+    <div><dt>Runs on</dt><dd>Windows, COVAS:NEXT</dd></div>
+    <div><dt>Source</dt><dd><a href="https://github.com/Operation-Lipstick/ed-territory-advisor">GitHub</a></dd></div>
+  </dl>
+</header>
+
+<div class="frame">
+<nav class="tabs" aria-label="Sections">
+  <div class="tab-group">Start</div>
+  <a class="tab" href="#overview">Overview</a>
+  <a class="tab" href="#install">Install</a>
+  <div class="tab-group">In game</div>
+  <a class="tab" href="#assistant">Voice assistant</a>
+  <a class="tab" href="#dashboard">Dashboard</a>
+  <a class="tab" href="#missions">Missions</a>
+  <a class="tab" href="#market">Market</a>
+  <a class="tab" href="#map">Galaxy map</a>
+  <div class="tab-group">Planning</div>
+  <a class="tab" href="#simulator">Simulator</a>
+  <a class="tab" href="#powerplay">Powerplay</a>
+  <a class="tab" href="#live">Galaxy feed</a>
+  <a class="tab" href="#squadron">Squadron</a>
+  <div class="tab-group">More</div>
+  <a class="tab" href="#claude">Claude skill</a>
+  <a class="tab" href="#pilot">Pilot (beta)</a>
+  <a class="tab" href="#edmc">EDMC and EDCoPilot</a>
+  <a class="tab" href="#privacy">Data and privacy</a>
+  <div class="tabs-foot">Normal play only.<br>Solo and private groups allowed.</div>
+</nav>
+
+<main class="main" id="content">
+
+<!-- ============================================================ OVERVIEW -->
+<section class="view" id="overview" aria-labelledby="h-overview">
+  <h1 class="vh" id="h-overview">Overview</h1>
+  <p class="lead">A strategy assistant for Elite Dangerous squadrons who want to take over systems and whole regions through the background simulation (BGS) and Powerplay, with as little open combat and as small a footprint as possible.</p>
+  <p>You ask your ship's voice assistant in plain speech, and it answers from the game's own numbers: who holds a system, how close the factions are, which missions help and which ones hurt, where to buy what a mission needs, and which strategy is most likely to win. Everything it learns is shown in a dashboard window beside the game.</p>
+  <div class="actions">
+    <a class="btn" href="#install">Install</a>
+    <a class="btn ghost" href="https://github.com/Operation-Lipstick/ed-territory-advisor">Source on GitHub</a>
+    <a class="btn ghost" href="https://github.com/Operation-Lipstick/ed-territory-advisor/blob/main/CHANGES.md">What changed</a>
+  </div>
+
+  <h2>What it comes as</h2>
+  <ul>
+    <li><b>COVAS:NEXT plugin.</b> The main piece. It gives your in-game voice assistant new tools and opens the dashboard. It works with any AI provider COVAS:NEXT supports, and can speak through EDCoPilot.</li>
+    <li><b>Claude Code plugin</b> (optional). The same planning knowledge for Claude Code, for longer planning between sessions, installed and updated with one command.</li>
+    <li><b>Standalone Claude skill</b> (optional). The same skill as a plain folder, for people who do not want plugin updates. Pick this or the Claude Code plugin, not both.</li>
+    <li><b>EDMC plugin</b> (optional). For squadron members who fly with EDMarketConnector instead of COVAS:NEXT, so their work still counts.</li>
+    <li><b>Pilot skill</b> (beta). Navigation by text or voice through Claude Code: plot, jump, scoop, dock. Experimental.</li>
+  </ul>
+
+  <h2>How it answers a question</h2>
+  <p>Say you jump into a system and ask "can we take this one?"</p>
+  <ul class="flow">
+    <li>COVAS:NEXT turns your speech into text and sends it to your AI provider with the list of tools the plugin offers.</li>
+    <li>The AI picks the right tool on its own, here the system brief.</li>
+    <li>The plugin, running on your PC, reads your newest game journal and the faction data the game wrote when you arrived.</li>
+    <li>It runs the analysis and hands a short report back to the AI.</li>
+    <li>The AI speaks the answer, in two sentences or so.</li>
+  </ul>
+  <p>The AI never guesses influence numbers. They come from the game, or for systems you are not in, from the live galaxy feed or EDSM, and the answer says which.</p>
+
+  <h2>Strategy in one paragraph</h2>
+  <p>Influence in a system always adds up to 100%, so every point you give a rival comes out of the target. Raise your faction and its rivals instead of attacking the target directly, give the target no work at its stations, and steer conflicts toward elections, which are won with missions, trade and data rather than combat. Hold negative actions for late in a push and use them in small doses. Spread work over several days and several commanders so the influence curve looks like normal traffic.</p>
+
+  <h2>Where the data comes from</h2>
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>Source</th><th>What it gives</th></tr></thead>
+    <tbody>
+      <tr><td>Your game journal</td><td>Exact faction influence, states, wars, elections and Powerplay for the system you arrive in, plus your missions, cargo, docking and work. Written by the game on your PC.</td></tr>
+      <tr><td>Galaxy feed (EDDN)</td><td>Other players' system arrivals in real time. Used when it is fresher than EDSM, always labelled as unverified.</td></tr>
+      <tr><td>EDSM</td><td>Systems you are not in, region scans, simulator scenarios and the daily change report. No Powerplay.</td></tr>
+      <tr><td>Ardent Insight and Spansh</td><td>Market prices from players' uploads, for the Market tab and mission goods.</td></tr>
+    </tbody>
+  </table></div>
+  <nav class="pager"><span></span><a href="#install">Install &rarr;</a></nav>
+</section>
+
+<!-- ============================================================= INSTALL -->
+<section class="view" id="install" aria-labelledby="h-install">
+  <h1 class="vh" id="h-install">Install</h1>
+  <p class="lead">The easiest way: open Claude Code on the PC you play on, paste this repo's address and say "install this".</p>
+  <p>Claude follows the guided install. It copies the plugins, sets up COVAS:NEXT, asks how you want your ship's character, and checks that everything loaded. It asks before it downloads anything, closes an app or changes a setting, and it never reads or touches your API key.</p>
+
+  <h2>What you need</h2>
+  <ul>
+    <li>Elite Dangerous on Windows.</li>
+    <li><a href="https://ratherrude.github.io/Elite-Dangerous-AI-Integration/">COVAS:NEXT</a> set up with an AI provider and your own API key, with <b>Actions</b> turned on.</li>
+    <li>Optional: EDCoPilot, EDMarketConnector, Claude Code, Python 3.10 or newer.</li>
+  </ul>
+  <p>A small, fast AI model is enough. The analysis is done by the plugin's own code; the model only picks a tool and talks.</p>
+
+  <h2>Every step as a command</h2>
+  <p>From the repo folder, the same steps the guided install runs:</p>
+<pre><code>python tools/install.py status
+python tools/install.py covas-plugin
+python tools/install.py character apply --mode keep
+python tools/install.py covas-settings
+python tools/install.py verify</code></pre>
+  <p>Settings changes need COVAS:NEXT closed; the installer backs up its settings file before each change.</p>
+
+  <h2>By hand</h2>
+  <ul>
+    <li>Download the repo (Code, then Download ZIP) and unzip it.</li>
+    <li>Copy the <code>EDTerritory</code> folder from <code>covas-plugin</code> into <code>%APPDATA%\com.covas-next.ui\plugins\</code>.</li>
+    <li>Fully close and restart COVAS:NEXT.</li>
+    <li>In COVAS:NEXT, open Character and paste the three lines of <code>character-block.txt</code> under your own character text, unchanged.</li>
+    <li>Say "set our campaign" with your squadron's faction, target and power.</li>
+  </ul>
+
+  <h2>Updates</h2>
+  <p>When a new version is out, the dashboard shows an update bar with what is new. <b>Download</b> fetches it from GitHub, and <b>Install with Claude</b> opens Claude Code to install it and restart COVAS:NEXT, asking before it closes anything.</p>
+
+  <h2>Sharing it with your squadron</h2>
+  <ul>
+    <li><code>python tools/build.py</code> makes a zip you can send over Discord or Drive.</li>
+    <li>Anyone can download or clone the repo. Your campaign, targets, logs and simulator data stay in your own data folder and are never part of the repo.</li>
+    <li>For one shared plan, use a <a href="#squadron">squadron campaign</a>.</li>
+  </ul>
+  <p class="more">Full guide: <a href="https://github.com/Operation-Lipstick/ed-territory-advisor/blob/main/docs/INSTALL.md">docs/INSTALL.md</a></p>
+  <nav class="pager"><a href="#overview">&larr; Overview</a><a href="#assistant">Voice assistant &rarr;</a></nav>
+</section>
+
+<!-- =========================================================== ASSISTANT -->
+<section class="view" id="assistant" aria-labelledby="h-assistant">
+  <h1 class="vh" id="h-assistant">Voice assistant</h1>
+  <p class="lead">Ask in plain speech or type it in COVAS:NEXT's chat. The assistant picks the right tool on its own.</p>
+
+  <h2>Things to ask</h2>
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>Ask something like</th><th>What happens</th></tr></thead>
+    <tbody>
+      <tr><td>"Brief me on this system"</td><td>Every faction's influence, government and states, running wars or elections with days won, Powerplay progress, and the quiet moves it recommends.</td></tr>
+      <tr><td>"What's the situation in Gongali?"</td><td>The same brief for any system you are not in.</td></tr>
+      <tr><td>"Scan 30 light years around our home"</td><td>Who controls every populated system in range, and which ones the target holds.</td></tr>
+      <tr><td>"What changed?"</td><td>What moved in your target systems since the last check.</td></tr>
+      <tr><td>"Set our campaign: our faction X, target Y, our power Z"</td><td>Saves the campaign, so every later answer is tailored to it.</td></tr>
+      <tr><td>"Check my missions"</td><td>Sorts your active missions into ones that help you and ones that help the target.</td></tr>
+      <tr><td>"Take me to the next target"</td><td>Picks the next target system and plots the route with COVAS:NEXT's own route plotter.</td></tr>
+      <tr><td>"What should I do here?" (docked)</td><td>Whose station it is, whether to sell data or trade here, and whose missions to take or skip.</td></tr>
+      <tr><td>"I'm going to run 8 missions for our faction"</td><td>Counts each one as you finish it and tells you when you are done.</td></tr>
+      <tr><td>"Simulate this system"</td><td>Plays the takeover strategies out hundreds of times on today's numbers and names the best three.</td></tr>
+      <tr><td>"Any alerts?"</td><td>Control changes, wars and elections in your area from the galaxy feed.</td></tr>
+      <tr><td>"Open the dashboard"</td><td>Opens the <a href="#dashboard">dashboard</a> window.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Common phrases such as "brief me", "what changed", "campaign status", "next target" and "station advice" skip the AI's tool picking entirely and run at once.</p>
+
+  <h2>Work is logged for you</h2>
+  <p>Missions, trade, exploration data, bounties, conflict zone wins and negative work (failed missions, black market sales, murders) are logged from game events, so nobody has to report what they did. Each entry carries the BGS tick it happened in, and Powerplay merits are tallied per system for the week.</p>
+
+  <h2>The tools</h2>
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>Tool</th><th>What it covers</th><th>Offered</th></tr></thead>
+    <tbody>
+      <tr><td><code>territory_intel</code></td><td>Briefs, region scans, changes, playbook, simulator, what it learned, live feed, dashboard</td><td>Always</td></tr>
+      <tr><td><code>territory_campaign</code></td><td>The campaign, the strategy, the work log, missions, and the squadron</td><td>Always</td></tr>
+      <tr><td><code>territory_targets</code></td><td>The ordered list of target systems</td><td>Always</td></tr>
+      <tr><td><code>territory_station</code></td><td>Advice for the station you are docked at</td><td>Only while docked</td></tr>
+      <tr><td><code>territory_goal</code></td><td>Personal or squadron goals and their count</td><td>Always</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>Your character stays yours</h2>
+  <p>The plugin adds a short rules block under your own character text, between two marker lines: the strategy order, never to invent numbers, and to keep spoken answers short. The personality above it is yours: name, voice, humour, language. Updates replace only the block.</p>
+  <div class="note">The advisor does not fly, fight, or accept or complete missions for you. When you ask to go somewhere it only picks the system; COVAS:NEXT plots the route.</div>
+  <nav class="pager"><a href="#install">&larr; Install</a><a href="#dashboard">Dashboard &rarr;</a></nav>
+</section>
+
+<!-- =========================================================== DASHBOARD -->
+<section class="view" id="dashboard" aria-labelledby="h-dashboard">
+  <h1 class="vh" id="h-dashboard">Dashboard</h1>
+  <p class="lead">A window on your own PC with everything the advisor knows, forms instead of speech for setting things up, and a command line to your ship.</p>
+  <p>It opens with a COVAS:NEXT conversation, or when you say "open the dashboard". It is part of the plugin, with nothing extra to install, and it runs in Edge or Chrome as an app window with no tabs or address bar.</p>
+  <figure><img src="images/dashboard-campaign.jpg" alt="The dashboard's Campaign section: campaign form, target systems in order and goals" loading="lazy"><figcaption>Campaign section for a Federal Fleet Marine Force campaign.</figcaption></figure>
+
+  <h2>Around the edges</h2>
+  <ul>
+    <li><b>Top bar:</b> where you are, the station you are docked at, the last BGS tick, how many systems the galaxy feed heard today, and whether the dashboard is linked to COVAS:NEXT.</li>
+    <li><b>Comms panel:</b> on the right of every section. It shows what you said, what the assistant answered, feed alerts and command results.</li>
+    <li><b>Command line:</b> type at the bottom of comms, or press the microphone (Ctrl+Space). Plain text goes to COVAS:NEXT as if typed in its own chat, so it can also fly the ship. Text starting with <code>/</code> runs an advisor command straight away, such as <code>/brief Gongali</code> or <code>/sim</code>. Type <code>/</code> to see them all.</li>
+  </ul>
+
+  <h2>The sections</h2>
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>Section</th><th>What it is for</th></tr></thead>
+    <tbody>
+      <tr><td>Campaign</td><td>Your faction, target faction and power, home system, the goal and strategy; target systems in flight order; personal and squadron goals; this week's merits.</td></tr>
+      <tr><td><a href="#missions">Missions</a></td><td>The best missions to take for your campaign, and every mission you carry with where to buy what it needs.</td></tr>
+      <tr><td><a href="#market">Market</a></td><td>Any station's market, what to bring there, comparing two markets, and where to buy or sell a commodity.</td></tr>
+      <tr><td>System</td><td>Scan any system: every faction with influence bars, states, recommended quiet moves and an influence history chart.</td></tr>
+      <tr><td><a href="#map">Map</a></td><td>The populated galaxy in 3D, coloured by faction or power, with your targets and route.</td></tr>
+      <tr><td><a href="#live">Galaxy feed</a></td><td>Alerts and lookups from other players' live uploads.</td></tr>
+      <tr><td><a href="#simulator">Simulator</a></td><td>Ranks takeover strategies and replays a run day by day.</td></tr>
+      <tr><td><a href="#powerplay">Powerplay</a></td><td>The odds of fortifying, holding, acquiring or undermining a system over the coming weeks.</td></tr>
+      <tr><td><a href="#squadron">Squadron</a></td><td>The shared campaign, invite code, members, roles and the squadron goal.</td></tr>
+      <tr><td>Work log</td><td>Everything logged for the campaign, yours and teammates', with the BGS tick, a filter, and a form for work the game does not record.</td></tr>
+    </tbody>
+  </table></div>
+  <figure><img src="images/dashboard-system.jpg" alt="The System section: factions with influence bars and recommended moves" loading="lazy"><figcaption>System section: every faction's influence, state and the moves the advisor recommends.</figcaption></figure>
+  <figure><img src="images/dashboard-worklog.jpg" alt="The Work log section: logged work, newest first" loading="lazy"><figcaption>Work log, newest first, with the BGS tick for each entry.</figcaption></figure>
+  <div class="note">The dashboard only listens on your own PC (127.0.0.1), every request needs a secret key, and it loads nothing from the internet.</div>
+  <p class="more">Full guide with every section: <a href="https://github.com/Operation-Lipstick/ed-territory-advisor/blob/main/docs/DASHBOARD.md">docs/DASHBOARD.md</a></p>
+  <nav class="pager"><a href="#assistant">&larr; Voice assistant</a><a href="#missions">Missions &rarr;</a></nav>
+</section>
+
+<!-- ============================================================ MISSIONS -->
+<section class="view" id="missions" aria-labelledby="h-missions">
+  <h1 class="vh" id="h-missions">Missions</h1>
+  <p class="lead">Which missions to take for your campaign, nearest first, and everything you need to finish the ones you carry.</p>
+
+  <figure><img src="images/dashboard-missions.jpg" alt="The Missions section: missions you carry, what each needs and where to buy it" loading="lazy"><figcaption>Two missions carried for Federal Fleet Marine Force, with where to buy the Beryllium.</figcaption></figure>
+
+  <h2>Best missions to take</h2>
+  <p>It joins your campaign, targets, goals and power with each nearby system's factions and states, and lists where to work, nearest first among work of the same value. Each row says:</p>
+  <ul>
+    <li>the system, how far it is, and why it matters;</li>
+    <li>which faction to work for, and which mission types to take. These follow that faction's state: an election wants courier, delivery, data and trade, a war wants combat;</li>
+    <li>whose missions to skip, because they would help the other side;</li>
+    <li>stations there you have docked at, and today's count for an active plan.</li>
+  </ul>
+  <p>Buttons plot the route, show the system on the map, or brief it. With <b>Safe routes</b> on, the route tries to avoid enemy factions and powers. It may take more jumps, and nothing in space is guaranteed safe.</p>
+
+  <h2>Missions you carry now</h2>
+  <p>Every active mission is read from your journal: what it needs, wing progress, what is already in your hold and what is still to get, the hand-in station, time left, the reward, and whether it helps, hurts or is neutral for the campaign.</p>
+  <ul>
+    <li><b>Goods to find:</b> the nearest markets that sell them and fit your landing pad, best whole trip first, with stock, price, the date of the data and any threat.</li>
+    <li><b>The trip:</b> shown as legs, buy then hand in, each with its own Plot button, because the game takes one destination at a time.</li>
+    <li><b>Where to hand in:</b> if a mission names no place, it shows where you took it instead.</li>
+    <li><b>By type:</b> buttons sort missions by the game's types (Combat, Transportation, Freelance and so on) with a count on each.</li>
+  </ul>
+  <div class="note">The game does not log the mission board itself, only missions you have accepted. So the advisor tells you which factions' missions to look for on the board.</div>
+  <nav class="pager"><a href="#dashboard">&larr; Dashboard</a><a href="#market">Market &rarr;</a></nav>
+</section>
+
+<!-- ============================================================== MARKET -->
+<section class="view" id="market" aria-labelledby="h-market">
+  <h1 class="vh" id="h-market">Market</h1>
+  <p class="lead">Any station's market, the most profitable goods to bring it, a side by side comparison of two markets, and where to buy or sell any commodity.</p>
+  <p>The Market section has three tabs of its own.</p>
+  <figure><img src="images/dashboard-market.jpg" alt="The Market section, Location tab: Laconia Reclamation and the best goods to bring it" loading="lazy"><figcaption>Location: what Laconia Reclamation buys, and the nearest seller for each good.</figcaption></figure>
+
+  <h2>Location</h2>
+  <p>Choose a location to view its market data: type part of any station's name to search every station with a market, nearest first, or pick one you docked at in the last 30 days. Under the box: the station, its faction, where its prices come from and how old they are. Then two lists:</p>
+  <ul>
+    <li><b>Bring here:</b> every good the station buys, with the nearest market that sells it and fits your landing pad, that seller's price, stock and faction, the profit per ton, and what one full hold would make. The <b>+</b> button opens the other sellers in range. Range sets how far to look, from 30 to 200 light years.</li>
+    <li><b>Buy here:</b> every good the station sells, with its price and stock.</li>
+  </ul>
+  <p>One row of filters works on both: type of goods, high to low or low to high, mission goods only, and a text filter for goods or stations.</p>
+
+  <h2>Compare two markets</h2>
+  <p>Pick station A and station B. Every good either one trades is listed with the price to buy at one, the price the other pays, and the profit per ton. Pick the direction, filter by type or mission goods, sort by profit, or swap A and B. The pair is remembered.</p>
+
+  <figure><img src="images/dashboard-market-compare.jpg" alt="Compare two markets: goods bought at one station and sold at another, with profit per ton" loading="lazy"><figcaption>Compare: buy at Matsubayashi Enterprise, sell at Laconia Reclamation.</figcaption></figure>
+
+  <h2>Find a commodity</h2>
+  <p>Type a good's name (the box suggests names) to see where to buy it, nearest first, and where to sell it, best price first, with what your chosen location pays for it.</p>
+  <figure><img src="images/dashboard-market-commodity.jpg" alt="Find a commodity: where to buy Beryllium, nearest first" loading="lazy"><figcaption>Find a commodity: Beryllium, nearest sellers first.</figcaption></figure>
+
+  <h2>Labels you will see</h2>
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>Label</th><th>Means</th></tr></thead>
+    <tbody>
+      <tr><td>Mission</td><td>A good one of your active missions still needs. Hover it for which mission, how many and where it goes.</td></tr>
+      <tr><td>Campaign faction</td><td>The station is run by the faction you back on the Campaign tab, so trading there helps it.</td></tr>
+      <tr><td>Campaign target</td><td>The station is run by the target faction you set, so trading there helps the target.</td></tr>
+      <tr><td>Caution</td><td>Something in that system is against you, for example a bounty, a hostile faction or a rival power.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Only factions you set yourself get a label. Click any station name to open everything it buys and sells.</p>
+
+  <h2>Where the prices come from</h2>
+  <p>A station you have docked at uses the prices from your own last visit, saved each time you open its commodities screen. Other stations use players' uploads through EDDN, from Ardent Insight, or from Spansh when that copy is newer. Every row shows its date. A station nobody with an upload tool has visited has no prices anywhere.</p>
+  <nav class="pager"><a href="#missions">&larr; Missions</a><a href="#map">Galaxy map &rarr;</a></nav>
+</section>
+
+<!-- ================================================================= MAP -->
+<section class="view" id="map" aria-labelledby="h-map">
+  <h1 class="vh" id="h-map">Galaxy map</h1>
+  <p class="lead">A 3D map of the populated galaxy inside the dashboard, coloured by who holds what, with your campaign, your route and the advisor's recommendations on top.</p>
+  <p>It needs a browser with WebGL and nothing else. It fills itself as you play, from your journal, the galaxy feed and your squadron, and the first time it offers to fill the whole galaxy at once:</p>
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>Choice</th><th>Download</th><th>What you get</th></tr></thead>
+    <tbody>
+      <tr><td>Spansh, full</td><td>About 4.7 GB, streamed, about 330 MB kept</td><td>Factions, influence, states and Powerplay for every populated system</td></tr>
+      <tr><td>EDSM, smaller</td><td>About 540 MB</td><td>Factions and influence, no Powerplay</td></tr>
+      <tr><td>Live only</td><td>Nothing</td><td>Only what you and the feed see from now on</td></tr>
+    </tbody>
+  </table></div>
+
+  <figure><img src="images/dashboard-map.jpg" alt="The galaxy map: populated space coloured by power, with campaign targets labelled" loading="lazy"><figcaption>The map coloured by power, with campaign targets and your position.</figcaption></figure>
+
+  <h2>Using it</h2>
+  <ul>
+    <li><b>Move:</b> drag to turn, right-drag to slide, scroll to zoom. <b>On me</b> follows your ship after each jump.</li>
+    <li><b>Click a system</b> for who controls it, faction influence, states, Powerplay, history and what to do there.</li>
+    <li><b>Overlays:</b> campaign targets, recommended for your goals (amber), wars and elections, Powerplay state, control changes in the last day, teammates, your route.</li>
+    <li><b>Safe routes:</b> a jump route within your ship's range that stays out of enemy-held systems where it can. Every jump gets a threat level from 0 to 100, read from your own journal: rival power territory, factions hostile to you, unpaid bounties, Anarchy, wars, and where you were attacked recently.</li>
+    <li><b>Bookmarks</b> can be shared with your squadron.</li>
+  </ul>
+
+  <h2>Keys</h2>
+  <div class="table-wrap"><table class="grid">
+    <thead><tr><th>Key</th><th>Does</th></tr></thead>
+    <tbody>
+      <tr><td><code>f</code></td><td>Switch between 3D and flat</td></tr>
+      <tr><td><code>c</code> / <code>p</code></td><td>Colour by faction or by power</td></tr>
+      <tr><td><code>g</code></td><td>Back to the whole galaxy</td></tr>
+      <tr><td><code>r</code></td><td>Show the plotted route</td></tr>
+      <tr><td><code>m</code></td><td>Camera on your ship, or back to free</td></tr>
+      <tr><td><code>b</code></td><td>Bookmark the selected system</td></tr>
+      <tr><td><code>h</code></td><td>Height filter</td></tr>
+      <tr><td><code>Esc</code></td><td>Close the panel</td></tr>
+    </tbody>
+  </table></div>
+  <p>The frame rate is capped at 60. On a weaker PC, Auto quality lowers detail rather than the frame rate.</p>
+  <p class="more">Full guide: <a href="https://github.com/Operation-Lipstick/ed-territory-advisor/blob/main/docs/MAP.md">docs/MAP.md</a></p>
+  <nav class="pager"><a href="#market">&larr; Market</a><a href="#simulator">Simulator &rarr;</a></nav>
+</section>
+
+<!-- =========================================================== SIMULATOR -->
+<section class="view" id="simulator" aria-labelledby="h-simulator">
+  <h1 class="vh" id="h-simulator">Simulator</h1>
+  <p class="lead">Plays takeover strategies out hundreds of times on a system's real numbers and ranks them by chance of success, speed and how visible they are.</p>
+  <figure><img src="images/dashboard-simulator.jpg" alt="The Simulator section: strategy ranking with success chance and days" loading="lazy"><figcaption>Strategies for HIP 51726 over 90 days, ranked best first.</figcaption></figure>
+
+  <h2>What goes in</h2>
+  <ul>
+    <li>The system's factions, influence, states, and any war or election already running.</li>
+    <li>Which faction owns each station and which services it has, from your own docking or EDSM.</li>
+    <li>How many commanders, hours a day and work per hour. Leave work per hour blank to use the rate measured from your logged play.</li>
+    <li>"What if" changes: any faction's starting influence, or which faction is yours and which the target.</li>
+  </ul>
+
+  <h2>What comes out</h2>
+  <p>Each strategy with its success chance, median days to the goal, footprint a day, average conflicts, and your real results with it when you have any. Notes explain what shaped the result.</p>
+
+  <h2>Replay</h2>
+  <figure><img src="images/dashboard-replay.jpg" alt="The simulator replay: influence lines over days with conflicts shaded" loading="lazy"><figcaption>One sample run, day by day. Yours is orange, the target red.</figcaption></figure>
+  <p>Click a strategy to watch one run day by day: influence moving, conflicts shaded, control changes marked, and an event list that follows along. Play, pause, drag to any day, or roll a new run.</p>
+
+  <h2>It learns</h2>
+  <p>From your logged work, what each kind of work is really worth, the influence changes seen after each check, and real campaign results. Say "we're running dilution" so your results train the right strategy. Runs from the dashboard are "what if" only and never change what it learns.</p>
+<pre><code>python skills/elite-territory/scripts/ed_territory.py simulate Gongali</code></pre>
+  <div class="note">The simulator is a model. The BGS thresholds it uses are community observations, so check them against current patch notes.</div>
+  <p class="more">Full guide, file formats and custom strategies: <a href="https://github.com/Operation-Lipstick/ed-territory-advisor/blob/main/docs/SIMULATOR.md">docs/SIMULATOR.md</a></p>
+  <nav class="pager"><a href="#map">&larr; Galaxy map</a><a href="#powerplay">Powerplay &rarr;</a></nav>
+</section>
+
+<!-- =========================================================== POWERPLAY -->
+<section class="view" id="powerplay" aria-labelledby="h-powerplay">
+  <h1 class="vh" id="h-powerplay">Powerplay</h1>
+  <p class="lead">The chance of fortifying, holding, acquiring or undermining a system over the coming weeks, from its state, this week's totals and your merits per hour.</p>
+  <figure><img src="images/dashboard-powerplay.jpg" alt="The Powerplay section: state, outlook and a week-by-week run" loading="lazy"><figcaption>Where a system stands, and one sample run week by week.</figcaption></figure>
+  <ul>
+    <li><b>Where it stands:</b> the state, controlling power, control progress, this week's reinforcement and undermining, and how far into the week the reading is.</li>
+    <li><b>Outlook:</b> the chance of your goal within the weeks you choose, the median weeks, what your squadron adds a week, what other players add, and the merits still needed this week.</li>
+    <li><b>Pick for me</b> chooses the goal that suits the system.</li>
+    <li><b>Learning:</b> from your own and your teammates' jumps by default. The galaxy feed trains it much faster, but anyone can send reports to the feed, so that is off unless you tick it.</li>
+  </ul>
+<pre><code>python skills/elite-territory/scripts/ed_territory.py powerplay Lave --goal fortify</code></pre>
+  <nav class="pager"><a href="#simulator">&larr; Simulator</a><a href="#live">Galaxy feed &rarr;</a></nav>
+</section>
+
+<!-- ================================================================ LIVE -->
+<section class="view" id="live" aria-labelledby="h-live">
+  <h1 class="vh" id="h-live">Galaxy feed</h1>
+  <p class="lead">While COVAS:NEXT runs, the advisor listens to EDDN, the network other players' uploaders send every system arrival to, and keeps the latest numbers for every populated system it hears.</p>
+  <figure><img src="images/dashboard-feed.jpg" alt="The Galaxy feed section: alerts and lookups" loading="lazy"><figcaption>Alerts from the last three days and lookups.</figcaption></figure>
+  <ul>
+    <li><b>Alerts:</b> a target changing hands, your faction or the target heading into a war, election or civil war, expansions and retreats, big influence swings, and your power's systems being undermined.</li>
+    <li><b>Lookups:</b> where a faction is present, a power's systems under pressure, who holds what around a system.</li>
+    <li><b>Fresher briefs:</b> for systems you are not in, when the feed is newer than EDSM.</li>
+  </ul>
+  <div class="note">Anyone can send to EDDN, so feed data is always marked unverified. The change report, the simulator and campaign results never use it.</div>
+<pre><code>python skills/elite-territory/scripts/ed_territory.py live faction "Our Faction"</code></pre>
+  <p class="more">Full guide: <a href="https://github.com/Operation-Lipstick/ed-territory-advisor/blob/main/docs/LIVE.md">docs/LIVE.md</a></p>
+  <nav class="pager"><a href="#powerplay">&larr; Powerplay</a><a href="#squadron">Squadron &rarr;</a></nav>
+</section>
+
+<!-- ============================================================ SQUADRON -->
+<section class="view" id="squadron" aria-labelledby="h-squadron">
+  <h1 class="vh" id="h-squadron">Squadron</h1>
+  <p class="lead">One shared campaign for the whole squadron: the same targets and plan, everyone's work counted, and pooled learning for the simulator.</p>
+  <figure><img src="images/dashboard-squadron.jpg" alt="The Squadron section: members, roles, invite and goal" loading="lazy"><figcaption>Members, roles, the invite and each commander's share of the goal.</figcaption></figure>
+  <ul>
+    <li>One commander creates a campaign and shares an invite like <code>ABCD-EFGH@sync.example.com</code>. Everyone who joins gets the same targets and plan.</li>
+    <li><b>Roles:</b> the owner and officers steer the plan; members add work. Removing, promoting or demoting someone only happens after you type or say the exact confirm phrase yourself, so the AI cannot do it for you.</li>
+    <li>A squadron goal shows each commander's share, and teammates' work shows in your work log.</li>
+    <li><b>New code</b> replaces the invite, and the old one stops working.</li>
+  </ul>
+
+  <h2>The server</h2>
+  <p>It runs on a small server your squadron hosts itself on Cloudflare's free plan; the code is in <code>server/</code>. It stores the campaign and target list, each member's commander name and role, and the shared work, simulator observations and Powerplay readings. No email addresses, account names, real names or IP addresses. If it is down nothing breaks: your work waits and is sent on the next sync.</p>
+  <p class="more">Full guide, including the one-time server setup: <a href="https://github.com/Operation-Lipstick/ed-territory-advisor/blob/main/docs/SQUADRON.md">docs/SQUADRON.md</a></p>
+  <nav class="pager"><a href="#live">&larr; Galaxy feed</a><a href="#claude">Claude skill &rarr;</a></nav>
+</section>
+
+<!-- ============================================================== CLAUDE -->
+<section class="view" id="claude" aria-labelledby="h-claude">
+  <h1 class="vh" id="h-claude">Claude skill</h1>
+  <p class="lead">The same analysis from Claude Code, for longer planning between sessions: "plan our week across these six systems".</p>
+  <p>It reads and writes the same campaign file as the plugin, so targets and goals set in Claude show up in game, and the other way round.</p>
+
+  <h2>Install it one of two ways</h2>
+  <p><b>Claude Code plugin</b>, with updates:</p>
+<pre><code>/plugin marketplace add Operation-Lipstick/ed-territory-advisor
+/plugin install ed-territory-advisor@operation-lipstick</code></pre>
+  <p>Update later with <code>/plugin marketplace update operation-lipstick</code>.</p>
+  <p><b>Standalone skill</b>, without updates: run <code>python tools/build.py</code> and copy the <code>elite-territory</code> folder to <code>%USERPROFILE%\.claude\skills\</code>.</p>
+  <div class="note">Pick one. With both, Claude Code loads the skill twice.</div>
+
+  <h2>The daily change report</h2>
+  <p>Compares every target system with the last check and writes <code>report.txt</code> next to the campaign file. It needs no AI at all, so you can schedule it after the daily tick with Windows Task Scheduler.</p>
+<pre><code>python skills/elite-territory/scripts/ed_territory.py changes</code></pre>
+
+  <h2>Playbook topics</h2>
+  <p>Layers, influence basics, raising influence, quiet pressure, conflicts, states, elections, dilution, regional campaigns, Powerplay, undermining and opsec. Ask for any of them by name.</p>
+  <nav class="pager"><a href="#squadron">&larr; Squadron</a><a href="#pilot">Pilot (beta) &rarr;</a></nav>
+</section>
+
+<!-- =============================================================== PILOT -->
+<section class="view" id="pilot" aria-labelledby="h-pilot">
+  <h1 class="vh" id="h-pilot">Pilot (beta)</h1>
+  <p class="lead">Navigation by text or voice through Claude Code: launch, plot a route, jump, scoop, escape a star, approach and dock.</p>
+  <div class="note warn"><b>Experimental: expect mistakes.</b> It can misjudge a turn, drop out too close to a star, overheat or miss a docking window. Stay at the PC and be ready to take over.</div>
+  <ul>
+    <li>It flies by keyboard, so it needs Elite in front and you at the PC.</li>
+    <li>One controller at a time: it hands over to COVAS:NEXT or to you whenever you want.</li>
+    <li><b>It learns as it flies.</b> Every attempt is recorded with the conditions at the time: star class, heat, mass lock, fuel, hull. Before each manoeuvre it ranks its methods by how they did in conditions like now, and after each flight it reviews the ones that keep failing and rewrites its own procedures.</li>
+    <li>Its memory stays on your PC in <code>%LOCALAPPDATA%\EDPilot</code>, and updates never erase it.</li>
+  </ul>
+  <p>It comes with the Claude Code plugin. Standalone users add it with <code>python tools/install.py pilot-skill</code>.</p>
+  <nav class="pager"><a href="#claude">&larr; Claude skill</a><a href="#edmc">EDMC and EDCoPilot &rarr;</a></nav>
+</section>
+
+<!-- ================================================================ EDMC -->
+<section class="view" id="edmc" aria-labelledby="h-edmc">
+  <h1 class="vh" id="h-edmc">EDMC and EDCoPilot</h1>
+
+  <h2>EDMC plugin</h2>
+  <p>For squadron members who fly with <a href="https://github.com/EDCD/EDMarketConnector">EDMarketConnector</a> instead of COVAS:NEXT. Their work, docking and Powerplay readings still count for the campaign, and they can open the dashboard.</p>
+  <ul>
+    <li>Run <code>python tools/build.py</code>, or take <code>EDMC/EDTerritory</code> from the zip.</li>
+    <li>In EDMC open File, Settings, Plugins, Open, and copy the <code>EDTerritory</code> folder there.</li>
+    <li>Restart EDMC. The main window gets a Territory line with a Dashboard button.</li>
+  </ul>
+  <p>If COVAS:NEXT runs on the same PC, the EDMC plugin stands by so nothing is counted twice.</p>
+
+  <h2>EDCoPilot</h2>
+  <ul>
+    <li>In COVAS:NEXT, go to Plugin Settings, EDCoPilot, and turn on <b>Enable EDCoPilot Integration</b>.</li>
+    <li>To hear replies in an EDCoPilot voice, choose EDCoPilot as the voice provider in Advanced Settings, TTS Settings. It is a little slower.</li>
+  </ul>
+  <nav class="pager"><a href="#pilot">&larr; Pilot (beta)</a><a href="#privacy">Data and privacy &rarr;</a></nav>
+</section>
+
+<!-- ============================================================= PRIVACY -->
+<section class="view" id="privacy" aria-labelledby="h-privacy">
+  <h1 class="vh" id="h-privacy">Data and privacy</h1>
+  <p class="lead">Everything runs on your PC. Your campaign and logs stay in your own data folder.</p>
+
+  <h2>What leaves your PC</h2>
+  <ul>
+    <li>Lookups by system or station name to EDSM, Ardent Insight and Spansh.</li>
+    <li>Only if you join a squadron campaign: campaign data and your commander name, to your squadron's own server.</li>
+    <li>What you say to COVAS:NEXT goes to the AI provider you chose there, as it always does.</li>
+  </ul>
+
+  <h2>What stays</h2>
+  <ul>
+    <li>Your campaign, targets, work log and simulator data, in <code>%APPDATA%\com.covas-next.ui\plugin_data\EDTerritory</code>. They are never part of the repo.</li>
+    <li>The dashboard listens only on 127.0.0.1, needs a secret key for every request, and loads nothing from the internet.</li>
+    <li>Text from the game, the feed and teammates is always shown as plain text, never run as code.</li>
+    <li>The installer never reads, prints or changes your API key.</li>
+  </ul>
+
+  <h2>What it does not do</h2>
+  <ul>
+    <li>The advisor does not fly, fight, or accept or complete missions, and does not repeat any activity for you. Goal tracking only counts what you do yourself.</li>
+    <li>It cannot read the mission board, because the game does not log it.</li>
+    <li>It never presses keys itself. Only the separate, optional pilot skill does, and only while you are at the PC.</li>
+  </ul>
+  <p>Everything here uses normal play. Solo and private group modes are allowed.</p>
+  <nav class="pager"><a href="#edmc">&larr; EDMC and EDCoPilot</a><a href="#overview">Overview &rarr;</a></nav>
+</section>
+
+</main>
+</div>
+</body>
+</html>
