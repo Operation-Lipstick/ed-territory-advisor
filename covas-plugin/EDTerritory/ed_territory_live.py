@@ -792,11 +792,38 @@ def recent_alerts(data_dir: str | None = None, hours: float = 24, limit: int = 1
         return []
     cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
     try:
-        rows = conn.execute("SELECT utc, level, text FROM alerts WHERE utc >= ? ORDER BY id DESC LIMIT ?",
+        rows = conn.execute("SELECT utc, level, text, system FROM alerts WHERE utc >= ? ORDER BY id DESC LIMIT ?",
                             (cutoff, limit)).fetchall()
     finally:
         conn.close()
-    return [{"utc": r[0], "level": r[1], "text": r[2]} for r in rows]
+    return [{"utc": r[0], "level": r[1], "text": r[2], "system": r[3] or None} for r in rows]
+
+
+def place_alerts(alerts: list[dict], data_dir: str | None = None, here: tuple | None = None) -> list[dict]:
+    """Add to each alert its system's distance from you (ly, when both
+    positions are known) and the powers it concerns: the power holding the
+    system and any power named in the text. The map opens on just those."""
+    conn = _read(data_dir)
+    if not conn:
+        return alerts
+    try:
+        powers = [r[0] for r in conn.execute("SELECT DISTINCT power FROM systems WHERE power IS NOT NULL")]
+        for a in alerts:
+            row = None
+            if a.get("system"):
+                row = conn.execute("SELECT name, x, y, z, power FROM systems WHERE name_lc = ?",
+                                   (a["system"].lower(),)).fetchone()
+            text = a.get("text") or ""
+            named = [p for p in powers if p and p in text]
+            held = row[4] if row and row[4] else None
+            a["powers"] = list(dict.fromkeys(([held] if held else []) + named))
+            if row:
+                a["system"] = row[0]
+            a["ly"] = (round(math.dist(here, (row[1], row[2], row[3])), 1)
+                       if here and row and row[1] is not None else None)
+    finally:
+        conn.close()
+    return alerts
 
 
 def history(name: str, data_dir: str | None = None, limit: int = 20) -> list[dict]:

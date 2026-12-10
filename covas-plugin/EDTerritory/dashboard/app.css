@@ -498,3 +498,4 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
 .mk-system .mk-sys-h { margin: 0; font-size: 20px; letter-spacing: 0.03em; text-transform: none; color: var(--text-hi); }
 .mk-on-body td:first-child { box-shadow: inset 3px 0 0 var(--green); }
 .mk-fitonly { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-dim); margin-bottom: 4px; }
+.sys-head .sys-mk { margin-left: auto; align-self: center; }

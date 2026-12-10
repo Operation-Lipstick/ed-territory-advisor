@@ -107,8 +107,8 @@ const TEMPLATE = `
   <div class="m-panel-top"><button type="button" class="m-back">Back to previous view</button><button type="button" class="m-close">Close</button></div>
   <div class="m-locked"></div>
   <h2 class="m-title"></h2>
-  <div class="m-body"></div>
   <div class="m-actions"></div>
+  <div class="m-body"></div>
   <div class="m-note"></div>
 </aside>
 <section class="m-legend" aria-label="Legend">
@@ -1699,12 +1699,16 @@ function createMap(root, opts) {
 
   const note = (t) => { q('.m-note').textContent = t || ''; };
 
+  // A panel can be redrawn while an earlier draw still waits on the server (the COVAS
+  // status changing, say); only the newest draw may fill it, or its buttons show twice.
+  let panelGen = 0;
   async function renderPanel(sel) {
-    await renderPanelBody(sel);
-    if (st.sel === sel) shareActions(sel);
+    const gen = ++panelGen;
+    await renderPanelBody(sel, gen);
+    if (st.sel === sel && gen === panelGen) shareActions(sel);
   }
 
-  async function renderPanelBody(sel) {
+  async function renderPanelBody(sel, gen) {
     const title = q('.m-title'), body = q('.m-body'), acts = q('.m-actions');
     title.textContent = sel.name; body.textContent = ''; acts.textContent = ''; note('');
     const S = snap.sys;
@@ -1717,7 +1721,7 @@ function createMap(root, opts) {
       }
       try {
         const d = await api(`/api/map/faction?name=${encodeURIComponent(sel.name)}`);
-        if (st.sel !== sel) return;
+        if (st.sel !== sel || gen !== panelGen) return;
         body.append(row('Present in', `${fmt(d.n.length)} systems`));
       } catch (e) { note(e.message); }
       return;
@@ -1727,7 +1731,7 @@ function createMap(root, opts) {
       body.append(row('Shown', 'only systems inside its territory. Back steps out.'));
       try {
         const d = await api(`/api/map/power?name=${encodeURIComponent(sel.name)}`);
-        if (st.sel !== sel || !d || d.error) return;
+        if (st.sel !== sel || gen !== panelGen || !d || d.error) return;
         body.append(row('Population', fmt(d.population)));
         for (const [state, n] of Object.entries(d.states || {})) body.append(row(state, `${fmt(n)} systems`));
         body.append(row('This cycle', d.cycle_systems
@@ -1788,7 +1792,7 @@ function createMap(root, opts) {
     }
     let d;
     try { d = await api(`/api/map/system?name=${encodeURIComponent(sel.name)}`); } catch (e) { note(e.message); return; }
-    if (st.sel !== sel) return;
+    if (st.sel !== sel || gen !== panelGen) return;
     if (!d || d.error) { note('No details for this system.'); return; }
     const pp = d.powerplay || {};
     const rec = st.ov.recs && recIdx.get(sel.i);
@@ -1828,9 +1832,13 @@ function createMap(root, opts) {
       if (!c || !c.a) continue;
       body.append(row(String(c.type || 'Conflict'), `${c.a} ${c.a_days ?? 0} against ${c.b} ${c.b_days ?? 0} days won`));
     }
-    acts.append(button(safeCfg.on ? 'Safe route' : covas === false ? 'Copy name' : 'Plot route',
-      () => (safeCfg.on ? safeRoute(d.name) : plot(d.name)), true));
-    if (safeCfg.on) acts.append(button(covas === false ? 'Copy name' : 'Plot direct', () => plot(d.name)));
+    // Always "Plot route": with COVAS:NEXT off it copies the name for the galaxy map
+    // search instead, and the note under the panel says so.
+    const pb = button(safeCfg.on ? 'Safe route' : 'Plot route',
+      () => (safeCfg.on ? safeRoute(d.name) : plot(d.name)), true);
+    if (covas === false) pb.title = 'COVAS:NEXT is not running, so this copies the name to paste into the galaxy map search';
+    acts.append(pb);
+    if (safeCfg.on) acts.append(button('Plot direct', () => plot(d.name)));
     acts.append(button(d.is_target ? 'Already a target' : 'Add to targets', () => addTarget(d.name)));
     if (embedded) {
       acts.append(button('Brief', () => root.dispatchEvent(new CustomEvent('edmap:action', { bubbles: true, detail: { action: 'brief', system: d.name } }))));
@@ -2607,6 +2615,18 @@ function createMap(root, opts) {
     showSystem(name) { const i = nameIdx.get(String(name).toLowerCase()); if (i === undefined) return false; selectSystem(i); return true; },
     routeTo(name) { if (safeCfg.on) safeRoute(String(name)); else plot(String(name)); },
     safeOn: () => safeCfg.on,
+    ready: () => !!snap,
+    // Show only these powers (by name), hiding every other one plus "no power" and
+    // "not known yet", so a feed alert opens on a quiet map. Unknown names change nothing.
+    onlyPowers(names) {
+      if (!snap) return false;
+      const want = new Set((names || []).map((n) => String(n).toLowerCase()));
+      const keep = PP_CODES.filter((c) => c >= 0 && want.has(String(snap.powers.name[c]).toLowerCase()));
+      if (!keep.length) return true;
+      st.hidden = new Set(PP_CODES.filter((c) => !keep.includes(c)));
+      filterChanged();
+      return true;
+    },
     destroy() { alive = false; clearInterval(routeTimer); clearInterval(liveTimer); clearInterval(fpsTimer); clearInterval(recTimer); window.removeEventListener('keydown', onKey); if (worker) worker.terminate(); renderer.dispose(); },
     // For tests and screenshots.
     debug: {

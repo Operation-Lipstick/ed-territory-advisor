@@ -446,7 +446,33 @@ def analyze(sysdata: dict, camp: dict | None = None) -> dict:
         tgt_inf = target["influence"]
         if ours:
             gap = round(tgt_inf - ours["influence"], 1)
-            if gap <= CONFLICT_GAP:
+            holds = controller is not None and controller["name"] == ours["name"]
+            if gap < 0:
+                # Our faction is ahead of the target: say so, and advise holding the lead.
+                lead = -gap
+                where = "controls this system and " if holds else ""
+                if lead <= CONFLICT_GAP:
+                    moves.append(
+                        f"{ours['name']} {where}leads {target['name']} by only {lead} points, close enough for a "
+                        "conflict to start. Push the lead past 10 points with missions, trade and data. "
+                        "If an Election starts, win it the same way, no combat needed. If a War or Civil War "
+                        "starts, conflict zones decide it, so plan for that or let it run and rebuild influence after.")
+                elif lead < 10:
+                    moves.append(
+                        f"{ours['name']} {where}leads {target['name']} by {lead} points. That is outside conflict "
+                        f"range ({CONFLICT_GAP:g} points) but thin: widen it past 10 with steady missions and "
+                        "trade, and watch for the gap closing.")
+                else:
+                    moves.append(
+                        f"{ours['name']} {where}leads {target['name']} by {lead} points. Hold it with steady "
+                        "missions and trade, and watch for the gap closing.")
+            elif gap == 0:
+                moves.append(
+                    f"{ours['name']} is level with {target['name']}. A conflict is close. "
+                    "If it becomes an Election, win it with missions, trade and data only, no combat needed. "
+                    "If it becomes a War or Civil War, conflict zones decide it, so plan for that or let it run "
+                    "and pump influence after.")
+            elif gap <= CONFLICT_GAP:
                 moves.append(
                     f"{ours['name']} is {gap} points behind {target['name']}. A conflict is close. "
                     "If it becomes an Election, win it with missions, trade and data only, no combat needed. "
