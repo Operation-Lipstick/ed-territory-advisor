@@ -609,7 +609,7 @@ class Dashboard:
         """Plot one leg of an active mission: a market or a mission station
         from the last active board (Ardent can name systems the map data
         lacks), else any name the map check passes. One route per click."""
-        name = tactive.known_name(body.get("system")) or tmap.check_plot_name(body.get("system"), self.data_dir)
+        name = tactive.known_name(body.get("system"), self.data_dir) or tmap.check_plot_name(body.get("system"), self.data_dir)
         if not name:
             return {"ok": False, "error": "Refused: not a system from your active missions."}
         return self._plot_via_covas(name)

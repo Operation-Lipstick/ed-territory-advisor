@@ -594,7 +594,7 @@ def _verdict(m: dict, data_dir: str | None) -> tuple[str, str]:
     return "neutral", f"For {fac or 'an unknown faction'}; neither ours nor the target."
 
 
-_last: dict[str, Any] = {"names": set(), "t": 0.0}
+_last: dict[str, Any] = {"names": {}, "market_names": {}, "t": 0.0}
 
 
 def board(data_dir: str | None = None, jdir: str | None = None, here: dict | None = None,
@@ -606,7 +606,8 @@ def board(data_dir: str | None = None, jdir: str | None = None, here: dict | Non
         here = tmap.current_route(jdir).get("here")
     sh = ship(jdir)
     ms = active(jdir)
-    names: set[str] = set()
+    names: dict[str, str] = {}      # lower case -> name, from the game's own journal
+    market_names: dict[str, str] = {}   # from players' uploads: checked harder before plotting
     for m in ms:
         m["verdict"], m["why"] = _verdict(m, data_dir)
         m["sources"] = None
@@ -617,27 +618,48 @@ def board(data_dir: str | None = None, jdir: str | None = None, here: dict | Non
                 rows = m["sources"].get("rows") or []
                 best = next((r for r in rows if not r.get("enemy")), rows[0] if rows else None)
                 for r in m["sources"].get("rows") or []:
-                    names.add(r["system"].lower())
+                    market_names[r["system"].lower()] = r["system"]
         m["legs"] = _legs(m, best, (here or {}).get("name"))
         for lg in m["legs"]:
-            names.add(lg["to"].lower())
+            if lg["to"] == m.get("dest_system") or lg["to"] == (here or {}).get("name"):
+                names[lg["to"].lower()] = lg["to"]          # the game's own names
+            else:
+                market_names.setdefault(lg["to"].lower(), lg["to"])
         if m.get("dest_system"):
             dp = system_pos(m["dest_system"], data_dir)
             m["dest_dist"] = round(math.dist((here["x"], here["y"], here["z"]), dp), 1) \
                 if dp and here and here.get("x") is not None else None
     _last["names"] = names
+    _last["market_names"] = market_names
     _last["t"] = time.time()
     return {"missions": ms, "ship": sh, "here": (here or {}).get("name"),
             "note": "Market stock and prices come from players' uploads to EDDN (via Ardent Insight); "
                     "check the age on each market. The game plots one destination at a time, so plot each leg in turn."}
 
 
-def known_name(name: Any) -> str | None:
-    """A name from the last board, safe to put in a plot message."""
-    if not isinstance(name, str):
+def _looks_like_system(n: str) -> bool:
+    """A system name shape, not a sentence: no sentence breaks, few words,
+    and procedural names carry a number."""
+    words = n.split()
+    if not words or len(words) > 7 or re.search(r"[.]\s|[.]$|\s{2}", n):
+        return False
+    return any(ch.isdigit() for ch in n) or len(words) <= 3
+
+
+def known_name(name: Any, data_dir: str | None = None) -> str | None:
+    """A name from the last board, safe to put in a plot message.
+
+    Names from the journal are the game's own. Market system names come from
+    players' uploads, so they must also look like a system name and have a
+    known position. The stored name is returned, never the caller's text."""
+    if not isinstance(name, str) or time.time() - _last.get("t", 0) >= 3600:
         return None
-    n = name.strip()
-    if n.lower() in _last["names"] and SAFE_NAME.match(n) and time.time() - _last["t"] < 3600:
+    lc = name.strip().lower()
+    n = (_last.get("names") or {}).get(lc)
+    if n and SAFE_NAME.match(n):
+        return n
+    n = (_last.get("market_names") or {}).get(lc)
+    if n and SAFE_NAME.match(n) and _looks_like_system(n) and system_pos(n, data_dir):
         return n
     return None
 
