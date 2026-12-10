@@ -113,8 +113,8 @@
             <option value="data">data sales</option><option value="organic">organic sales</option>
             <option value="bounties">bounty hand ins</option>
           </select>
-          <input name="faction" placeholder="for faction (blank: ours)" maxlength="80">
-          <input name="system" placeholder="in system (blank: any)" maxlength="60">
+          <input name="faction" placeholder="For faction (empty: your campaign faction)" maxlength="80">
+          <input name="system" placeholder="In system (empty: any system)" maxlength="60">
           <label class="check"><input type="checkbox" name="squadron"> whole squadron</label>
           <button class="btn" type="submit">Start goal</button>
           <button class="btn ghost" type="button" id="goal-stop">Stop</button>
@@ -238,7 +238,7 @@
     <section class="view" id="v-system">
       <h1 class="vh">System</h1>
       <form id="sys-form" class="inline" autocomplete="off">
-        <input name="name" placeholder="System name (blank: where you are)" maxlength="60" class="wide">
+        <input name="name" placeholder="System name (empty: where you are)" maxlength="60" class="wide">
         <button class="btn" type="submit">Scan</button>
         <button class="btn ghost" type="button" id="sys-sim">Simulate this system</button>
       </form>
@@ -281,11 +281,11 @@
     <section class="view" id="v-sim">
       <h1 class="vh">Simulator</h1>
       <form id="sim-form" class="sim-controls" autocomplete="off">
-        <label><span>System</span><input name="system" maxlength="60" placeholder="blank: here or home"></label>
+        <label><span>System</span><input name="system" maxlength="60" placeholder="Where you are, or home"></label>
         <label><span>Goal</span><select name="goal"><option value="flip">Take control</option><option value="remove">Remove target</option></select></label>
         <label><span>Commanders</span><input name="commanders" type="number" min="1" max="50" step="1" value="3"></label>
         <label><span>Hours a day</span><input name="hours_per_day" type="number" min="0.1" max="16" step="0.1" value="1.5"></label>
-        <label><span>Work per hour</span><input name="units_per_hour" type="number" min="0.5" max="30" step="0.5" placeholder="auto" title="Blank: what your squadron really does, once 3 hours of work are logged (4 until then)"></label>
+        <label><span>Work per hour</span><input name="units_per_hour" type="number" min="0.5" max="30" step="0.5" placeholder="auto" title="Left empty: what your squadron really does, once 3 hours of work are logged (4 until then)"></label>
         <label><span>Days</span><input name="days" type="number" min="1" max="90" value="30"></label>
         <label><span>Runs</span><input name="runs" type="number" min="20" max="1000" step="20" value="300"></label>
         <div class="sim-go">
@@ -337,14 +337,14 @@
     <section class="view" id="v-pp">
       <h1 class="vh">Powerplay</h1>
       <form id="pp-form" class="sim-controls" autocomplete="off">
-        <label><span>System</span><input name="system" maxlength="60" placeholder="blank: where you are"></label>
+        <label><span>System</span><input name="system" maxlength="60" placeholder="Where you are"></label>
         <label><span>Goal</span><select name="goal">
           <option value="">Pick for me</option><option value="hold">Hold it</option><option value="fortify">Fortify</option>
           <option value="stronghold">Stronghold</option><option value="acquire">Acquire</option><option value="undermine">Undermine</option>
         </select></label>
         <label><span>Commanders</span><input name="commanders" type="number" min="1" max="50" step="1" value="3"></label>
         <label><span>Hours a day</span><input name="hours_per_day" type="number" min="0.1" max="16" step="0.1" value="1.5"></label>
-        <label><span>Merits per hour</span><input name="merits_per_hour" type="number" min="50" max="50000" step="50" placeholder="auto" title="Blank: your own measured rate once 3 hours of merits are logged"></label>
+        <label><span>Merits per hour</span><input name="merits_per_hour" type="number" min="50" max="50000" step="50" placeholder="auto" title="Left empty: your own measured rate once 3 hours of merits are logged"></label>
         <label><span>Weeks</span><input name="weeks" type="number" min="1" max="12" value="4"></label>
         <label><span>Runs</span><input name="runs" type="number" min="20" max="1000" step="20" value="300"></label>
         <div class="sim-go"><button class="btn" type="submit" id="pp-run">Run Powerplay weeks</button></div>

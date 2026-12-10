@@ -47,8 +47,8 @@ The top bar shows where you are, the station you are docked at, the last BGS tic
 
 Three sub tabs at the top: Location, Compare two markets and Find a commodity.
 
-- **Location.** Choose a location to view market data: type part of any station's name (every station with a market, nearest to you first), or click the box to pick one you docked at in the last 30 days. It starts on the last station your campaign faction runs (Laconia Reclamation for FFMF). Under the box: the station, where its prices come from and how old they are, and its alignment. Then two lists:
-  - **Bring here**: every good the station buys, with the nearest market that sells it and fits your landing pad (fleet carriers left out), that seller's price, stock and alignment, the profit per ton and what one full hold would make. More opens the other sellers in range. Range sets how far to look: 30, 60, 100, 150 or 200 ly; wider finds more goods but takes longer the first time.
+- **Location.** Choose a location to view market data: type part of any station's name (every station with a market, nearest to you first), or click the box to pick one you docked at in the last 30 days. It starts on the last station you docked at that your campaign faction runs. Under the box: the station, where its prices come from and how old they are, and its alignment. Then two lists:
+  - **Bring here**: every good the station buys, with the nearest market that sells it and fits your landing pad (fleet carriers left out), that seller's price, stock and alignment, the profit per ton and what one full hold would make. The + button opens the other sellers in range. Range sets how far to look: 30, 60, 100, 150 or 200 ly; wider finds more goods but takes longer the first time.
   - **Buy here**: every good the station sells, with price and stock.
   - One row of filters works on both: type of goods, sort high to low or low to high (profit for Bring here, price for Buy here), mission goods only, and a text filter for goods or stations.
 - **Compare two markets.** Pick station A and station B the same way; each shows once, under its box, with its price source and alignment. Every good either one trades is listed with the price to buy at one, the price the other pays, and the profit per ton. Trade picks the direction; Type, Sort, Mission goods only and Goods with no trade too narrow it. Swap A and B trades them over. The pair is remembered.
@@ -62,7 +62,7 @@ Three sub tabs at the top: Location, Compare two markets and Find a commodity.
 
 ![System section](images/dashboard-system.jpg)
 
-- Scan any system, or leave the box blank for where you are.
+- Scan any system, or leave the box empty for where you are.
 - The source and age of the data, the controlling faction, population and Powerplay state.
 - Every faction with government, allegiance, state (and pending states) and an influence bar. Ours, the target and the controller are tagged.
 - Recommended quiet moves, notes such as factions near retreat or expansion, faction pairs close enough to fight, and the Powerplay picture.
@@ -83,7 +83,7 @@ Three sub tabs at the top: Location, Compare two markets and Find a commodity.
 ![Simulator section](images/dashboard-simulator.jpg)
 
 - Set the system, the goal (take control or remove the target), how many commanders, hours a day, work per hour, days and runs, then Run simulation. Refresh data fetches the system again from EDSM.
-- Leave work per hour blank to use the rate measured from your logged play; the box shows it once there is enough (3 hours). The line above the ranking says whether the rate was measured and where the station data came from.
+- Leave work per hour empty to use the rate measured from your logged play; the box shows it once there is enough (3 hours). The line above the ranking says whether the rate was measured and where the station data came from.
 - The factions table lets you try "what if": change any faction's starting influence, or which faction is ours and which is the target, and run again. It also lists each faction's stations with the services they offer (market, cartographics, genomics) and its active and pending states.
 - Notes under the ranking explain what shaped the result, such as a running election, a faction whose stations cannot take trade or data, or a measured work rate.
 - Strategies ranked best first, with success chance, median days to the goal, footprint (how visible the campaign is) a day, average conflicts, and your real results with that strategy when you have any.
@@ -102,7 +102,7 @@ Three sub tabs at the top: Location, Compare two markets and Find a commodity.
 
 ![Powerplay section](images/dashboard-powerplay.jpg)
 
-- Set the system (blank for where you are), the goal (or Pick for me), commanders, hours a day, merits per hour (blank for your measured rate), weeks and runs, then Run Powerplay weeks.
+- Set the system (empty for where you are), the goal (or Pick for me), commanders, hours a day, merits per hour (empty for your measured rate), weeks and runs, then Run Powerplay weeks.
 - Where it stands: the state, controlling power, control progress, this week's reinforcement and undermining, how far into the week the reading is and how many earlier weeks were seen. The line above says where the reading came from; a reading from the live feed is marked as unverified.
 - Outlook: the chance of the goal within the weeks chosen, the median number of weeks, what the squadron adds a week, what other players add a week, and the merits still needed this week.
 - One sample run is drawn week by week, with state changes marked, and listed in a table under the chart.
