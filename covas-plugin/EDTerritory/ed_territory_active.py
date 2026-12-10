@@ -221,6 +221,17 @@ def ship_name(code: Any) -> str | None:
     return _clean(" ".join(words) + (f" Mk {mk}" if mk else ""), 40) or None
 
 
+PAD_NAMES = ("Small", "Medium", "Large")
+
+
+def pad_name(p) -> str:
+    """Landing pad size 1, 2 or 3 as a word: Small, Medium, Large ("?" when unknown)."""
+    try:
+        return PAD_NAMES[max(1, min(3, int(p))) - 1]
+    except (TypeError, ValueError):
+        return "?"
+
+
 def ship(jdir: str | None = None) -> dict:
     """Pad size, cargo space and jump range from the newest Loadout."""
     try:
@@ -241,7 +252,7 @@ def ship(jdir: str | None = None) -> dict:
     except (TypeError, ValueError):
         cap = 0
     return {"model": _clean(ev.get("Ship_Localised"), 40) or ship_name(ev.get("Ship")), "pad": pad,
-            "pad_text": "SML"[pad - 1], "cargo": cap, "jump": round(jump, 1) if jump else None,
+            "pad_text": pad_name(pad), "cargo": cap, "jump": round(jump, 1) if jump else None,
             "known": bool(model)}
 
 
@@ -545,7 +556,7 @@ def sources(m: dict, here: dict | None, data_dir: str | None = None, sh: dict | 
         rows.append({
             "system": sys_name, "station": _clean(r.get("stationName"), 80), "type": _clean(st, 30),
             "body": _clean(r.get("bodyName"), 80) or None,
-            "pad": "SML"[max(1, min(3, pad)) - 1], "ls": round(float(r.get("distanceToArrival") or 0)),
+            "pad": pad_name(pad), "pad_n": pad, "ls": round(float(r.get("distanceToArrival") or 0)),
             "stock": stock, "price": price, "cost": cost, "runs": runs,
             "dist_here": round(d_here, 1) if d_here is not None else None,
             "dist_dest": round(d_dest, 1) if d_dest is not None else None,
@@ -708,7 +719,7 @@ def board_text(data_dir: str | None = None, limit: int = 6) -> str:
             L.append(f"  Needs {m['need']:,} more {m['commodity']}.")
         safe = [r for r in src if not r.get("enemy")]
         for r in (safe or src)[:3]:
-            L.append(f"  Buy at {r['station']}" + (f" on {r['body']}" if r.get("body") else "") + f", {r['system']} ({r['dist_here']} ly from you, {r['ls']:,} ls, pad {r['pad']}): "
+            L.append(f"  Buy at {r['station']}" + (f" on {r['body']}" if r.get("body") else "") + f", {r['system']} ({r['dist_here']} ly from you, {r['ls']:,} ls, Pad: {r['pad']}): "
                      f"{r['stock']:,} in stock at {r['price']:,} cr, data {r['updated']}."
                      + (f" ENEMY ground, avoid: {r['enemy']}." if r.get("enemy") else ""))
         bad = [r for r in src if r.get("enemy")]

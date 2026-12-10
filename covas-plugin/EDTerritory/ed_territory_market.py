@@ -29,6 +29,7 @@ import io
 import json
 import math
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -90,10 +91,34 @@ def _age_days(ts: Any) -> float | None:
 
 
 def _pad_text(p: Any) -> str:
+    """Pad size as a word (Small, Medium, Large), never a single letter."""
+    return act.pad_name(p)
+
+
+def _pad_n(p: Any) -> int | None:
     try:
-        return "SML"[max(1, min(3, int(p))) - 1]
+        n = int(p)
     except (TypeError, ValueError):
-        return "?"
+        return None
+    return n if 1 <= n <= 3 else None
+
+
+SURFACE_WORDS = ("crater", "surface", "settlement", "planetary")
+TYPE_NAMES = {"onfootsettlement": "Settlement", "crateroutpost": "Surface outpost", "craterport": "Surface port",
+              "surfacestation": "Surface port", "asteroidbase": "Asteroid base", "megaship": "Megaship",
+              "planetaryconstructiondepot": "Surface construction site",
+              "spaceconstructiondepot": "Space construction site"}
+
+
+def _type_name(t: Any) -> str:
+    raw = _clean(t, 40)
+    return TYPE_NAMES.get(raw.lower().replace(" ", ""), raw) if raw else "Station"
+
+
+def _is_surface(r: dict) -> bool:
+    """On a planet's surface (settlements, surface ports and outposts) rather than in space."""
+    t = str(r.get("stationType") or "").lower()
+    return r.get("latitude") is not None or any(w in t for w in SURFACE_WORDS)
 
 
 def _is_carrier(station_type: Any) -> bool:
@@ -294,9 +319,10 @@ def _docked(jdir: str | None = None) -> list[dict]:
                    "faction": _clean(fac.get("Name") if isinstance(fac, dict) else fac),
                    "allegiance": _clean(ev.get("StationAllegiance"), 30) or None,
                    "government": _clean(ev.get("StationGovernment_Localised"), 30) or None,
-                   "pad": _pad_text(3 if (ev.get("LandingPads") or {}).get("Large") else 2
-                                    if (ev.get("LandingPads") or {}).get("Medium") else 1),
+                   "pad_n": (3 if (ev.get("LandingPads") or {}).get("Large") else 2
+                             if (ev.get("LandingPads") or {}).get("Medium") else 1),
                    "at": ev.get("timestamp")}
+            row["pad"] = _pad_text(row["pad_n"])
             seen[mid] = row
             order.append(row)
     return order
@@ -314,8 +340,9 @@ def sell_at(data_dir: str | None = None, jdir: str | None = None) -> dict | None
             if str(d["market_id"]) == str(want["market_id"]):
                 return d
         if want.get("station") and want.get("system"):
+            pn = _pad_n(want.get("pad_n"))
             return {"market_id": int(want["market_id"]), "station": want["station"], "system": want["system"],
-                    "faction": None, "pad": want.get("pad") or "?", "at": None}
+                    "faction": None, "pad": _pad_text(pn) if pn else "?", "pad_n": pn, "at": None}
         snap = snapshot(data_dir).get(str(want["market_id"]))
         if snap:
             return {"market_id": snap["market_id"], "station": snap["station"], "system": snap["system"],
@@ -343,7 +370,7 @@ def set_sell_at(body: dict, data_dir: str | None = None) -> dict:
     st = _clean(body.get("station"), 80)
     sy = _clean(body.get("system"), 64)
     _save_prefs(data_dir, sell_at={"market_id": mid, "station": st or None, "system": sy or None,
-                                   "pad": _clean(body.get("pad"), 2) or None})
+                                   "pad_n": _pad_n(body.get("pad_n"))})
     _reset_job()
     return {"ok": True}
 
@@ -375,7 +402,9 @@ def station_info(system: str, station: str | None = None) -> dict:
                 "allegiance": _clean(r.get("allegiance"), 30) or "Independent",
                 "government": _clean(r.get("government"), 30) or None,
                 "economy": _clean(r.get("primaryEconomy"), 30) or None,
-                "body": _clean(r.get("bodyName"), 80) or None}
+                "body": _clean(r.get("bodyName"), 80) or None,
+                "pad_n": _pad_n(r.get("maxLandingPadSize")), "type": _type_name(r.get("stationType")),
+                "surface": _is_surface(r)}
     return {}
 
 
@@ -413,18 +442,20 @@ def _alignments(pairs: list[tuple[str, str]], data_dir: str | None) -> dict[tupl
     return out
 
 
-def search_stations(q: str, data_dir: str | None = None) -> dict:
-    """Stations whose name starts with q (Ardent), nearest to you first. Fleet carriers left out."""
+def search_stations(q: str, data_dir: str | None = None, places: bool = False) -> dict:
+    """Stations whose name starts with q (Ardent), nearest to you first. Fleet
+    carriers left out. With places, also systems, planets and sectors."""
     q = (q or "").strip()
     if len(q) < 3:
-        return {"rows": [], "note": "Type at least 3 letters of the station's name."}
+        return {"rows": [], "places": [], "note": "Type at least 3 letters of a name."}
     try:
         rows = _get(f"{ARDENT}/search/station/name/{urllib.parse.quote(q)}", 3600)
     except Exception as e:
-        return {"rows": [], "error": f"Station search failed ({str(e)[:100]})."}
-    import ed_territory_map as tmap
-    here = tmap.current_route().get("here") or {}
-    hp = (here.get("x"), here.get("y"), here.get("z")) if here.get("x") is not None else None
+        rows = []
+        err = f"Station search failed ({str(e)[:100]})."
+        if not places:
+            return {"rows": [], "error": err}
+    hp = _here_pos()
     out = []
     for r in rows if isinstance(rows, list) else []:
         if _is_carrier(r.get("stationType")) or not r.get("marketId"):
@@ -432,12 +463,180 @@ def search_stations(q: str, data_dir: str | None = None) -> dict:
         d = None
         if hp and r.get("systemX") is not None:
             d = round(math.dist(hp, (r["systemX"], r["systemY"], r["systemZ"])), 1)
-        out.append({"market_id": r["marketId"], "station": _clean(r.get("stationName"), 80),
-                    "system": _clean(r.get("systemName"), 64), "type": _clean(r.get("stationType"), 30),
-                    "pad": _pad_text(r.get("maxLandingPadSize")), "ly": d,
+        out.append({"kind": "station", "market_id": r["marketId"], "station": _clean(r.get("stationName"), 80),
+                    "system": _clean(r.get("systemName"), 64), "type": _type_name(r.get("stationType")),
+                    "pad": _pad_text(r.get("maxLandingPadSize")), "pad_n": _pad_n(r.get("maxLandingPadSize")),
+                    "ly": d, "surface": _is_surface(r), "body": _clean(r.get("bodyName"), 80) or None,
                     "faction": _clean(r.get("controllingFaction")) or None})
     out.sort(key=lambda r: (r["ly"] is None, r["ly"] or 0, r["station"]))
-    return {"rows": out[:25], "more": len(out) > 25}
+    return {"rows": out[:25], "more": len(out) > 25,
+            "places": search_places(q, data_dir) if places else []}
+
+
+# -------------------------------------------- systems, planets, sectors ---
+
+SECTOR_RE = re.compile(r"^(.+? sector) [a-z]{2}-[a-z] [a-h]", re.I)
+SECTOR_MAX = 30                 # systems read for one sector's markets
+
+
+def _here_pos() -> tuple | None:
+    import ed_territory_map as tmap
+    here = tmap.current_route().get("here") or {}
+    return (here["x"], here["y"], here["z"]) if here.get("x") is not None else None
+
+
+def _local_systems(prefix: str, data_dir: str | None, limit: int = 60) -> list[dict]:
+    """Populated systems from the map data whose name starts with prefix."""
+    try:
+        import ed_territory_live as live
+        if not os.path.exists(live.db_path(data_dir)):
+            return []
+        conn = live.connect(data_dir)
+        try:
+            esc = prefix.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            rows = conn.execute("SELECT name, x, y, z FROM systems WHERE name_lc LIKE ? ESCAPE '\\' "
+                                "AND COALESCE(population, 0) > 0 ORDER BY name_lc LIMIT ?",
+                                (esc + "%", int(limit))).fetchall()
+        finally:
+            conn.close()
+    except Exception:
+        return []
+    return [{"name": r[0], "pos": (r[1], r[2], r[3]) if r[1] is not None else None} for r in rows]
+
+
+def _dist(hp: tuple | None, pos: tuple | None) -> float | None:
+    return round(math.dist(hp, pos), 1) if hp and pos and None not in pos else None
+
+
+def search_places(q: str, data_dir: str | None = None) -> list[dict]:
+    """Systems, planets and sectors whose name starts with q. Systems and
+    sectors come from the map data (populated systems) and Spansh's search,
+    planets from Spansh. Each opens the markets of its system (or sector)."""
+    q = (q or "").strip()
+    ql = q.lower()
+    if len(q) < 3:
+        return []
+    hp = _here_pos()
+    out: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(kind: str, name: str, system: str, pos: tuple | None = None, extra: dict | None = None) -> None:
+        k = (kind, name.lower())
+        if k in seen:
+            return
+        seen.add(k)
+        out.append({"kind": kind, "name": name, "system": system, "ly": _dist(hp, pos), **(extra or {})})
+
+    local = _local_systems(q, data_dir)
+    sectors: dict[str, int] = {}
+    for r in local:
+        m = SECTOR_RE.match(r["name"])
+        if m:
+            sectors[m.group(1)] = sectors.get(m.group(1), 0) + 1
+    m = re.match(r"^(.+? sector)\b", q, re.I)
+    if m:
+        name = m.group(1)
+        cnt = len(_local_systems(name + " ", data_dir, 5000))
+        sectors.setdefault(next((s for s in sectors if s.lower() == name.lower()), name.title()), cnt)
+    for name, n in sorted(sectors.items(), key=lambda kv: -kv[1])[:3]:
+        cnt = len(_local_systems(name + " ", data_dir, 5000))
+        add("sector", name, "", None, {"count": cnt})
+    try:
+        res = _get(f"{SPANSH}/search?q={urllib.parse.quote(q)}", 3600)
+    except Exception:
+        res = {}
+    for r in (res or {}).get("results") or [] if isinstance(res, dict) else []:
+        rec = r.get("record") or {}
+        name = _clean(rec.get("name"), 80)
+        if not name or not name.lower().startswith(ql):
+            continue
+        if r.get("type") == "system":
+            add("system", name, name, (rec.get("x"), rec.get("y"), rec.get("z")))
+        elif r.get("type") == "body" and rec.get("system_name") and rec.get("name") != rec.get("system_name"):
+            add("body", name, _clean(rec.get("system_name"), 64), None,
+                {"landable": bool(rec.get("is_landable")), "subtype": _clean(rec.get("subtype"), 40) or None,
+                 "star": "star" in str(rec.get("subtype") or "").lower() or "dwarf" in str(rec.get("subtype") or "").lower()})
+    for r in local[:10]:
+        add("system", r["name"], r["name"], r["pos"])
+    # Exact matches first, then sectors, systems and planets, nearest first.
+    rank = {"sector": 1, "system": 2, "body": 3}
+    out.sort(key=lambda r: (r["name"].lower() != ql, rank[r["kind"]], r["ly"] is None, r["ly"] or 0, r["name"]))
+    return out[:12]
+
+
+def _system_rows(system: str, hp: tuple | None) -> list[dict]:
+    rows = _get(f"{ARDENT}/system/name/{urllib.parse.quote(system)}/stations", STATION_TTL)
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if _is_carrier(r.get("stationType")) or not r.get("marketId"):
+            continue
+        pos = (r.get("systemX"), r.get("systemY"), r.get("systemZ"))
+        out.append({"market_id": r["marketId"], "station": _clean(r.get("stationName"), 80),
+                    "system": _clean(r.get("systemName"), 64) or system, "type": _type_name(r.get("stationType")),
+                    "surface": _is_surface(r), "body": _clean(r.get("bodyName"), 80) or None,
+                    "pad": _pad_text(r.get("maxLandingPadSize")), "pad_n": _pad_n(r.get("maxLandingPadSize")),
+                    "ls": round(float(r.get("distanceToArrival") or 0)), "ly": _dist(hp, pos),
+                    "faction": _clean(r.get("controllingFaction")) or None,
+                    "updated": str(r.get("updatedAt") or "")[:10], "age_days": _age_days(r.get("updatedAt"))})
+    out.sort(key=lambda r: (r["surface"], r["ls"], r["station"]))
+    return out
+
+
+def system_markets(system: str = "", body: str = "", sector: str = "", data_dir: str | None = None) -> dict:
+    """Every market in a system (or every populated system of a sector), split
+    into space stations and surface ones. A planet search marks the markets on
+    that planet. Fleet carriers are left out: they move."""
+    system, body, sector = (system or "").strip(), (body or "").strip(), (sector or "").strip()
+    hp = _here_pos()
+    sh = act.ship()
+    if sector:
+        local = _local_systems(sector + " ", data_dir, 5000)
+        # The nearest populated systems first, so a big sector reads the part you can reach.
+        local.sort(key=lambda r: (_dist(hp, r["pos"]) is None, _dist(hp, r["pos"]) or 0, r["name"]))
+        total = len(local)
+        names_ = [r["name"] for r in local]
+        if not names_:
+            try:
+                found = _get(f"{ARDENT}/search/system/name/{urllib.parse.quote(sector)}", 3600)
+            except Exception:
+                found = []
+            names_ = [_clean(r.get("systemName"), 64) for r in found if isinstance(r, dict)][:SECTOR_MAX + 1]
+            total = len(names_)
+        more = len(names_) > SECTOR_MAX
+        names_ = names_[:SECTOR_MAX]
+        if not names_:
+            return {"error": f"No populated systems found in {sector}.", "ship": sh}
+        with ThreadPoolExecutor(WORKERS) as ex:
+            lists = list(ex.map(lambda n: _safe_rows(n, hp), names_))
+        rows = [r for rs in lists for r in rs]
+        rows.sort(key=lambda r: (r["ly"] is None, r["ly"] or 0, r["system"], r["surface"], r["ls"]))
+        return {"kind": "sector", "name": sector, "systems": len(names_), "more": more, "total": total, "ship": sh,
+                "rows": rows, "space": sum(not r["surface"] for r in rows), "surface": sum(r["surface"] for r in rows),
+                "note": "" if rows else f"No markets known in the {len(names_)} populated systems of {sector}."}
+    if not system:
+        return {"error": "Pick a system, planet or sector.", "ship": sh}
+    try:
+        rows = _system_rows(system, hp)
+    except Exception as e:
+        return {"error": f"Market lookup for {system} failed ({str(e)[:100]}).", "ship": sh}
+    if body:
+        for r in rows:
+            r["on_body"] = bool(r["body"]) and r["body"].lower() == body.lower()
+        rows.sort(key=lambda r: (not r["on_body"], r["surface"], r["ls"]))
+    on_body = sum(1 for r in rows if r.get("on_body"))
+    note = "" if rows else f"No markets known in {system}."
+    if body and rows and not on_body:
+        note = f"No markets on {body} itself; these are the others in {system}."
+    return {"kind": "body" if body else "system", "name": body or system, "system": system, "ship": sh,
+            "rows": rows, "on_body": on_body, "space": sum(not r["surface"] for r in rows),
+            "surface": sum(r["surface"] for r in rows), "note": note}
+
+
+def _safe_rows(system: str, hp: tuple | None) -> list[dict]:
+    try:
+        return _system_rows(system, hp)
+    except Exception:
+        return []
 
 
 # ------------------------------------------------------------- sellers ---
@@ -479,7 +678,8 @@ def _buyers(system: str, key: str, pad: int, ly: int = DEFAULT_LY) -> list[dict]
 def _market_row(r: dict, price: int, stock: int | None = None, demand: int | None = None) -> dict:
     return {"market_id": r.get("marketId"), "station": _clean(r.get("stationName"), 80),
             "system": _clean(r.get("systemName"), 64), "type": _clean(r.get("stationType"), 30),
-            "pad": _pad_text(r.get("maxLandingPadSize")), "ls": round(float(r.get("distanceToArrival") or 0)),
+            "pad": _pad_text(r.get("maxLandingPadSize")), "pad_n": _pad_n(r.get("maxLandingPadSize")),
+            "ls": round(float(r.get("distanceToArrival") or 0)),
             "ly": round(float(r.get("distance") or 0), 1), "price": price, "stock": stock, "demand": demand,
             "updated": str(r.get("updatedAt") or "")[:10], "age_days": _age_days(r.get("updatedAt"))}
 
@@ -562,7 +762,10 @@ def station(market_id: Any, system: str = "", station_name: str = "", data_dir: 
     _mark(sells, goods)
     _mark(buys, goods)
     al = _alignments([(system, station_name)], data_dir).get((system, station_name), {}) if system else {}
+    info = station_info(system, station_name) if system else {}
     return {"market_id": mid, "station": station_name, "system": system, "source": source,
+            "pad_n": info.get("pad_n"), "pad": _pad_text(info["pad_n"]) if info.get("pad_n") else None,
+            "type": info.get("type"), "body": info.get("body"), "surface": info.get("surface"),
             "updated": str(when or "")[:16].replace("T", " "), "age_days": _age_days(when),
             "align": al, "sells": sells, "buys": buys, "items": items,
             "empty": len(items) - len(sells) - len(buys)}
@@ -603,7 +806,8 @@ def compare(a: dict, b: dict, data_dir: str | None = None) -> dict:
                      "ba": (a_sell - b_buy) if b_buy and a_sell else None,
                      "mission": goods.get(k) or None})
     pa, pb = act.system_pos(sa["system"], data_dir), act.system_pos(sb["system"], data_dir)
-    head = lambda s: {k: s[k] for k in ("market_id", "station", "system", "source", "updated", "age_days", "align")}
+    head = lambda s: {k: s.get(k) for k in ("market_id", "station", "system", "source", "updated", "age_days", "align",
+                                             "pad", "pad_n")}
     return {"a": head(sa), "b": head(sb), "rows": rows,
             "ly": round(math.dist(pa, pb), 1) if pa and pb else None,
             "categories": sorted({r["category"] for r in rows})}
@@ -673,12 +877,13 @@ def best(data_dir: str | None = None, refresh: bool = False) -> dict:
     target = sell_at(data_dir)
     ly = radius(data_dir)
     stations = [{"market_id": d["market_id"], "station": d["station"], "system": d["system"],
+                 "pad": d["pad"], "pad_n": d["pad_n"], "faction": d.get("faction"),
                  "label": f"{d['station']}, {d['system']}"} for d in _docked()[:25]]
     if target and not any(s["market_id"] == target["market_id"] for s in stations):
         stations.insert(0, {"market_id": target["market_id"], "station": target["station"],
                             "system": target["system"], "label": f"{target['station']}, {target['system']}"})
     if not target:
-        return {"state": "none", "stations": stations, "ly": ly, "radii": RADII,
+        return {"state": "none", "stations": stations, "ly": ly, "radii": RADII, "ship": act.ship(),
                 "compare": _prefs(data_dir).get("compare"),
                 "note": "Dock at a station or find one by name: the list is for a station you trade at."}
     with _lock:
@@ -692,7 +897,8 @@ def best(data_dir: str | None = None, refresh: bool = False) -> dict:
         out = {k: v for k, v in _job.items() if k != "result"}
         if _job.get("state") == "ready":
             out["result"] = _job["result"]
-    out.update(stations=stations, target=target, ly=ly, radii=RADII, compare=_prefs(data_dir).get("compare"))
+    out.update(stations=stations, target=target, ly=ly, radii=RADII, compare=_prefs(data_dir).get("compare"),
+               ship=act.ship())
     return out
 
 
