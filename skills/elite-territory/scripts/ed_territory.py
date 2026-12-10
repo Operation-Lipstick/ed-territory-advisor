@@ -244,6 +244,8 @@ def main() -> None:
     t.add_argument("system", nargs="?", default="")
 
     sub.add_parser("changes")
+    ac = sub.add_parser("active", help="missions you carry now, what they need, and the nearest markets for their goods")
+    ac.add_argument("--json", action="store_true")
 
     g = sub.add_parser("goal")
     g.add_argument("activity", nargs="?", default="")
@@ -350,6 +352,12 @@ def main() -> None:
             print(core.targets(a.action, a.system, data_dir))
     elif a.cmd == "changes":
         print(core.changes(data_dir))
+    elif a.cmd == "active":
+        import ed_territory_active as tactive
+        if a.json:
+            print(json.dumps(tactive.board(data_dir), indent=1, default=str))
+        else:
+            print(tactive.board_text(data_dir, limit=20))
     elif a.cmd == "scenario":
         camp = core.load_campaign(data_dir)
         scn = sim.scenario_from_system(a.system or None, camp, a.goal, a.commanders, a.hours, a.rate, data_dir)

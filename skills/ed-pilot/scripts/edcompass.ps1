@@ -8,10 +8,10 @@ Dot-source it (. edcompass.ps1 -Load) to get Get-EdCompass without a reading.
 param([switch]$Save, [switch]$Load)
 . (Join-Path $PSScriptRoot 'edloglib.ps1')
 
-if (-not ('EdCompass12' -as [type])) {
+if (-not ('EdCompass14' -as [type])) {
 Add-Type -ReferencedAssemblies System.Drawing @"
 using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
-public static class EdCompass12 {
+public static class EdCompass14 {
   [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -28,6 +28,9 @@ public static class EdCompass12 {
   static bool Orange(byte r, byte g, byte b) { return r > 130 && g > 40 && b < 110 && r > g + 35; }
   static bool Blue(byte r, byte g, byte b) { return g > 100 && g > r + 10 && b + 25 > r && b > 90; }
   static bool Dot(byte r, byte g, byte b) { return g > 195 && b > 185 && g > r + 40; }
+  // a dim dot: the hollow dot of a target behind is about G 120-185, B 115-180 (12-07). Cyan, so blue clearly
+  // above red; the green cockpit hull (B below R) and the orange HUD fail this.
+  static bool Dim(byte r, byte g, byte b) { return g > 110 && b > 100 && g > r + 25 && b > r + 15 && Math.Abs(g - b) < 35; }
   // the four static ticks of the compass cross, about 0.25 to 0.5 of the radius out on each axis
   static bool Tick(int ox, int oy, int r) { int a = Math.Abs(ox), b = Math.Abs(oy); double lo = r*0.22, hi = r*0.55, w = r*0.16;
     return (a <= w && b >= lo && b <= hi) || (b <= w && a >= lo && a <= hi); }
@@ -36,8 +39,8 @@ public static class EdCompass12 {
     int w = bmp.Width, h = bmp.Height;
     var d = bmp.LockBits(new Rectangle(0,0,w,h), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
     byte[] px = new byte[d.Stride * h]; Marshal.Copy(d.Scan0, px, 0, px.Length); bmp.UnlockBits(d);
-    bool[,] or = new bool[w,h], bl = new bool[w,h], dt = new bool[w,h];
-    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int i = y*d.Stride + x*3; byte B = px[i], G = px[i+1], R = px[i+2]; or[x,y] = Orange(R,G,B); bl[x,y] = Blue(R,G,B); dt[x,y] = Dot(R,G,B); }
+    bool[,] or = new bool[w,h], bl = new bool[w,h], dt = new bool[w,h], dm = new bool[w,h];
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int i = y*d.Stride + x*3; byte B = px[i], G = px[i+1], R = px[i+2]; or[x,y] = Orange(R,G,B); bl[x,y] = Blue(R,G,B); dt[x,y] = Dot(R,G,B); dm[x,y] = Dim(R,G,B); }
     double best = -1, bestComb = -1; int bx = 0, by = 0, br = 0;
     int rmin = (int)(14*scale), rmax = (int)(22*scale);
     for (int r = rmin; r <= rmax; r++) {
@@ -61,29 +64,49 @@ public static class EdCompass12 {
     double dx = 0, dy = 0, fill = 0;
     if (c > 0) {
       dx = sx/c; dy = sy/c;
-      int dc = 0, inside = 0; int rr = (int)(3*scale);
-      for (int y = (int)dy-rr; y <= (int)dy+rr; y++) for (int x = (int)dx-rr; x <= (int)dx+rr; x++) if (x>=0&&y>=0&&x<w&&y<h) { inside++; if (dt[x,y]) dc++; }
+      // filled vs hollow from the 3x3 at the dot's centre (12-07: a 7x7 box called a small 4 px filled dot hollow,
+      // fill 0.18, and edface pitched it away every time it neared the centre)
+      int mx = (int)Math.Round(dx), my = (int)Math.Round(dy), dc = 0, inside = 0;
+      for (int y = my-1; y <= my+1; y++) for (int x = mx-1; x <= mx+1; x++) if (x>=0&&y>=0&&x<w&&y<h) { inside++; if (dt[x,y] || dm[x,y]) dc++; }
       fill = inside > 0 ? (double)dc/inside : 0;
     }
-    return new double[] { bx, by, br, best, dx, dy, c, fill };
+    double mode = 0;
+    if (c < 2) {
+      // no bright dot: look for a dim one inside the ring, skipping the ring band itself and, while the
+      // compass is teal (FSD charging), the cross ticks. Filled vs hollow from the 3x3 at its centre.
+      double sx2 = 0, sy2 = 0; int c2 = 0; int lim2 = br - 1;
+      for (int y = Math.Max(0,by-lim2); y <= Math.Min(h-1,by+lim2); y++) for (int x = Math.Max(0,bx-lim2); x <= Math.Min(w-1,bx+lim2); x++) {
+        int ox = x-bx, oy = y-by; double dist = Math.Sqrt(ox*ox+oy*oy);
+        if (!dm[x,y] || dist > lim2 || Math.Abs(dist-br) < 2.5) continue;
+        if (tealRing && Tick(ox, oy, br)) continue;
+        sx2 += x; sy2 += y; c2++;
+      }
+      if (c2 >= 2) {
+        c = c2; dx = sx2/c2; dy = sy2/c2; mode = 1;
+        int mx = (int)Math.Round(dx), my = (int)Math.Round(dy), dc = 0, inside = 0;
+        for (int y = my-1; y <= my+1; y++) for (int x = mx-1; x <= mx+1; x++) if (x>=0&&y>=0&&x<w&&y<h) { inside++; if (dm[x,y] || dt[x,y]) dc++; }
+        fill = inside > 0 ? (double)dc/inside : 0;
+      }
+    }
+    return new double[] { bx, by, br, best, dx, dy, c, fill, mode };
   }
 }
 "@
 }
-[EdCompass12]::SetProcessDPIAware() | Out-Null
+[EdCompass14]::SetProcessDPIAware() | Out-Null
 
 function Get-EdCompass([switch]$Save) {
   $p = Get-Process EliteDangerous64 -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
   if (-not $p) { throw 'Elite is not running' }
   $cw = 0; $ch = 0
-  $bmp = [EdCompass12]::Grab($p.MainWindowHandle, [ref]$cw, [ref]$ch)
-  $a = [EdCompass12]::Analyze($bmp, $cw / 1280.0)
+  $bmp = [EdCompass14]::Grab($p.MainWindowHandle, [ref]$cw, [ref]$ch)
+  $a = [EdCompass14]::Analyze($bmp, $cw / 1280.0)
   $o = [ordered]@{ ring = [math]::Round($a[3], 2); found = ($a[6] -ge 2 -and $a[3] -ge 0.6) }
   if ($o.found) {
     $o.dx = [math]::Round(($a[4] - $a[0]) / $a[2], 2); $o.dy = [math]::Round(($a[5] - $a[1]) / $a[2], 2)
     $o.front = $a[7] -ge 0.45
   }
-  $o.dot_px = $a[6]; $o.fill = [math]::Round($a[7], 2)
+  $o.dot_px = $a[6]; $o.fill = [math]::Round($a[7], 2); $o.dim = ($a[8] -eq 1)
   if ($Save) {
     $dir = Get-EdShotDir
     $o.file = Join-Path $dir ("compass-" + (Get-Date -Format 'HHmmss-fff') + '.png'); $bmp.Save($o.file)
@@ -99,8 +122,8 @@ function Get-EdDot([switch]$Save) {
   $p = Get-Process EliteDangerous64 -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
   if (-not $p) { throw 'Elite is not running' }
   $cw = 0; $ch = 0
-  $bmp = [EdCompass12]::Grab($p.MainWindowHandle, [ref]$cw, [ref]$ch)
-  $a = [EdCompass12]::Analyze($bmp, $cw / 1280.0)
+  $bmp = [EdCompass14]::Grab($p.MainWindowHandle, [ref]$cw, [ref]$ch)
+  $a = [EdCompass14]::Analyze($bmp, $cw / 1280.0)
   $cx = [int]$a[0]; $cy = [int]$a[1]; $r = [int]$a[2]; $lim = $r + 3
   $strict = New-Object System.Collections.Generic.List[int[]]; $loose = New-Object System.Collections.Generic.List[int[]]
   for ($y = [math]::Max(0, $cy - $lim); $y -lt [math]::Min($bmp.Height, $cy + $lim); $y++) {

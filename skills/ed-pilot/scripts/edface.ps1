@@ -21,13 +21,16 @@ while (((Get-Date) - $t0).TotalSeconds -lt $Seconds) {
   $c = Get-EdCompass; if ($c.found) { $c.dy = [math]::Round($c.dy - $OffsetY, 2) }
   # a missed frame right after a filled reading is a reader miss (bright planet behind the HUD), not a lost target:
   # keep the last reading (12-06: the miss rule pitched up 1.5 s every few seconds and undid the approach)
-  if (-not $c.found -and $lastFront -and $lastFrontMiss -lt 6) { $lastFrontMiss++; $c = [pscustomobject]@{ found = $true; front = $true; fill = 'stale'; dx = 0; dy = 0 } } elseif ($c.found) { $lastFrontMiss = 0; $lastFront = $(if ($c.front) { $c } else { $null }) } else { $lastFront = $null }
+  # 12-07: the stale reading used to be dx 0, dy 0, which counted as centred and returned a false AHEAD with the
+  # dot really at dx 0.8. Keep the last real dx/dy, and never decide AHEAD on a stale reading.
+  $stale = $false
+  if (-not $c.found -and $lastFront -and $lastFrontMiss -lt 6) { $lastFrontMiss++; $stale = $true; $c = [pscustomobject]@{ found = $true; front = $true; fill = 'stale'; dx = $lastFront.dx; dy = $lastFront.dy } } elseif ($c.found) { $lastFrontMiss = 0; $lastFront = $(if ($c.front) { $c } else { $null }) } else { $lastFront = $null }
   # hysteresis: once flying, stay at speed until the dot is twice the tolerance off (12-06: 0.18/0.24 flicker toggled the throttle)
   $tolNow = if ($throttleSet) { 2 * $Tol } else { $Tol }
   $ahead = $c.found -and $c.front -and [math]::Abs($c.dx) -lt $tolNow -and [math]::Abs($c.dy) -lt $tolNow
   $k = @()
   if ($ahead) {
-    if (-not $Approach) { Write-EdLog 'face' 'ahead'; 'AHEAD'; return }
+    if (-not $Approach -and -not $stale) { Write-EdLog 'face' "ahead dx=$($c.dx) dy=$($c.dy) fill=$($c.fill)"; 'AHEAD'; return }
     if (-not $throttleSet) { $k += "action:$Throttle"; $throttleSet = $true }
   } else {
     # off target: stop flying away while turning (12-06: 75% left on during the hunt carried the ship off)

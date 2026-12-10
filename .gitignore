@@ -11,6 +11,9 @@ sync.json
 tick.json
 addresses.json
 missions_open.json
+market_cache.json
+market_snaps.json
+market_prefs.json
 outbox.jsonl
 team_log.json
 team_*.jsonl

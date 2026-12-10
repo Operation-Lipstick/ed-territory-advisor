@@ -19,10 +19,17 @@ $t0 = Get-Date; $nFront = 0
 Write-EdLog 'track' "start seconds=$Seconds stopBit=$StopBit"
 while (((Get-Date) - $t0).TotalSeconds -lt $Seconds) {
   if ($StopBit -ge 0 -and ((Get-Flags) -band ([int64]1 -shl $StopBit))) { Write-EdLog 'track' "stop bit $StopBit set"; "STOP: bit $StopBit"; return }
-  if ($UntilChargeEnds) { $cf = Get-Flags; if ($cf -band 131072) { $seenCharge = $true } elseif ($seenCharge -or ($cf -band 0x40000010)) { Write-EdLog 'track' 'charge ended, stop steering'; 'STOP: charge ended'; return } }
-  $r = Get-EdCompass   # the strict 12-04 reader; Get-EdDot misread against bright planets on 12-06
-  if (-not $r.found) { if ($lastBehind) { Write-EdLog 'track' "no dot on the rim, repeat $($lastBehind -join ' ')"; & (Join-Path $d 'edkey.ps1') -GapMs 30 @lastBehind | Out-Null; $lastBehind = $null } else { Write-EdLog 'track' 'no dot'; Start-Sleep -Milliseconds 400 }; continue }
-  $lastBehind = $null
+  # FsdJump (bit 30) is set while FsdCharging is still on: stop at once then (12-07: kept steering into the jump)
+  if ($UntilChargeEnds) { $cf = Get-Flags; if ($cf -band 0x40000000) { Write-EdLog 'track' 'jump started, stop steering'; 'STOP: jump started'; return } elseif ($cf -band 131072) { $seenCharge = $true } elseif ($seenCharge -or ($cf -band 0x40000010)) { Write-EdLog 'track' 'charge ended, stop steering'; 'STOP: charge ended'; return } }
+  $r = Get-EdCompass   # bright dot first, then a dim one (12-07: the hollow dot of a target behind is dim)
+  if (-not $r.found) {
+    $miss++
+    if ($lastBehind) { Write-EdLog 'track' "no dot on the rim, repeat $($lastBehind -join ' ')"; & (Join-Path $d 'edkey.ps1') -GapMs 30 @lastBehind | Out-Null; $lastBehind = $null } else { Write-EdLog 'track' 'no dot'; Start-Sleep -Milliseconds 400 }
+    # 12-07: 25 s of 'no dot' with nothing reported, during a jump charge. Tell the caller instead of steering blind.
+    if ($miss -ge 10) { Write-EdLog 'track' "LOST: no dot for $miss readings ring=$($r.ring)"; 'LOST: no compass dot'; exit 3 }
+    continue
+  }
+  $miss = 0; $lastBehind = $null
   $keys = @()
   if (-not $r.front) {
     # Hollow dot = target behind. Centring it would point the nose away (12-06 bug). Turn hard toward

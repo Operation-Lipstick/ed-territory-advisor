@@ -42,6 +42,7 @@ import ed_territory_live as live  # noqa: E402
 import ed_territory_dash as dash  # noqa: E402
 import ed_territory_plans as tplans  # noqa: E402
 import ed_territory_missions as tmissions  # noqa: E402
+import ed_territory_active as tactive  # noqa: E402
 
 GOAL_EVENT = "territory_goal_done"
 LIVE_EVENT = "territory_live_alert"
@@ -84,12 +85,14 @@ class IntelArgs(Lean):
 
 
 class CampaignArgs(Lean):
-    action: Literal["show", "set", "log", "missions", "best_missions", "plans", "review", "switch_plan", "auto_review",
+    action: Literal["show", "set", "log", "missions", "best_missions", "active_missions", "plans", "review", "switch_plan", "auto_review",
                     "squadron", "create", "join", "leave", "invite",
                     "new_code", "remove", "promote", "demote"] = Field(
         default="show",
         description="show: campaign and recent work. set: save fields. log: record work not auto-logged. missions: sort active missions by who they help. "
                     "best_missions: which missions to take, where and for whom, to help the campaigns most, nearest first. "
+                    "active_missions: the missions carried now, what each needs (goods, count, delivered, time left) and the nearest markets "
+                    "selling the goods, ranked by the whole trip; plot each leg after the commander picks one. "
                     "plans: the per-system campaign plans and today's missions. review: check the plans on fresh data (runs in the background, the result is announced). "
                     "switch_plan: adopt the better method the last review found, for system_name; only after the commander agrees. "
                     "auto_review: turn the review after every tick on or off with enabled. "
@@ -152,6 +155,8 @@ CACHE_PHRASES: dict[str, tuple[str, dict]] = {
     "live status": ("territory_intel", {"action": "live"}),
     "campaign plans": ("territory_campaign", {"action": "plans"}),
     "best missions": ("territory_campaign", {"action": "best_missions"}),
+    "active missions": ("territory_campaign", {"action": "active_missions"}),
+    "where can i buy the mission cargo": ("territory_campaign", {"action": "active_missions"}),
     "which missions should i take": ("territory_campaign", {"action": "best_missions"}),
     "review the campaign": ("territory_campaign", {"action": "review"}),
     "goal status": ("territory_goal", {"action": "status"}),
@@ -386,6 +391,13 @@ class EDTerritory(PluginBase):
             self.station = ev.get("StationName")
             self.station_faction = (ev.get("StationFaction") or {}).get("Name")
             self.at_carrier = ev.get("StationType") == "FleetCarrier"
+        if name == "Market":
+            # The game rewrites Market.json for every station; keep each one for the Market tab.
+            try:
+                import ed_territory_market as tmarket
+                tmarket.snapshot(self.data_dir)
+            except Exception:
+                pass
         if name == "Undocked":
             self.station = self.station_faction = None
             self.at_carrier = False
@@ -505,6 +517,8 @@ class EDTerritory(PluginBase):
             return "Saved: " + ", ".join(f"{k} {camp[k]}" for k in fields if camp.get(k)) + "." + camp.get("_sync", "")
         if args.action == "best_missions":
             return tmissions.board_text(self.data_dir, limit=5)
+        if args.action == "active_missions":
+            return tactive.board_text(self.data_dir, limit=5)
         if args.action == "plans":
             return tplans.plans_text(self.data_dir, args.system_name.strip() or None)
         if args.action == "review":

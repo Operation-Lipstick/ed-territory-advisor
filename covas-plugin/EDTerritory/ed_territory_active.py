@@ -1,0 +1,686 @@
+"""Active missions: what you carry now, what each one needs, and where to get it.
+
+Reads the game's journal (MissionAccepted, the Missions list at login,
+CargoDepot progress, completions, failures and abandons) plus Cargo.json and
+the newest Loadout, so it knows the ship's pad size, cargo space and what is
+already in the hold.
+
+For a mission that needs goods you have to find (Collect, Mining, or a wing
+delivery still short), it asks Ardent Insight (EDDN market data) for the
+nearest markets that sell the commodity and ranks them by the whole trip: you
+to the market, the market to the mission's station, the station's distance
+from its star, how many runs your hold needs, the price, how old the market
+reading is, and the threat and campaign standing of the market's system.
+Each mission comes with its legs, ready to plot one at a time (the game
+takes one destination at a time).
+
+Market data comes from players' uploads, so stock and prices can be days or
+weeks old; the age is shown on every market.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import re
+import time
+import urllib.parse
+import urllib.request
+from typing import Any
+
+import ed_territory_core as core
+
+ARDENT = "https://api.ardent-insight.com/v2"
+SEARCH_LY = 100                 # how far around you (and the destination) to look for markets
+CACHE_TTL = 15 * 60             # seconds a market lookup is reused
+MAX_SOURCES = 8
+MAX_ACTIVE = 40
+JOURNAL_DAYS = 9                # missions last at most about a week
+STALE_DAYS = 14                 # market readings older than this are marked stale
+ENEMY_THREAT = 10              # threat from "low" up: something known against you there
+SAFE_NAME = re.compile(r"^[A-Za-z0-9 '\-.+()\[\]]{1,64}$")
+
+LARGE = {"anaconda", "belugaliner", "cutter", "federation_corvette", "type7", "type9", "type9_military",
+         "orca", "panthermkii"}
+SMALL = {"sidewinder", "eagle", "hauler", "adder", "empire_eagle", "viper", "viper_mkiv", "cobramkiii",
+         "cobramkiv", "cobramkv", "dolphin", "diamondback", "diamondbackxl", "empire_courier", "vulture"}
+
+# Mission name stems to a kind. Order matters: the first match wins.
+KINDS = [
+    ("collect", "source"), ("mining", "source"), ("delivery", "deliver"), ("courier", "courier"),
+    ("salvage", "salvage"), ("passenger", "passenger"), ("sightseeing", "passenger"),
+    ("longdistanceexpedition", "passenger"), ("massacre", "combat"), ("assassinat", "combat"),
+    ("disable", "combat"), ("onfoot", "onfoot"), ("altruism", "donate"), ("rescue", "rescue"),
+    ("scan", "scan"), ("piracy", "combat"), ("smuggle", "deliver"),
+]
+
+# The mission board's own tabs. Thargoid work is matched first (Mission_TW_...), then
+# on-foot infiltration, then the rest by name stem, then by kind.
+CATEGORIES = ["combat", "transportation", "freelance", "infiltration", "support", "thargoid"]
+CAT_STEMS = [
+    ("thargoid", "thargoid"), ("missiontw", "thargoid"), ("tw_", "thargoid"),
+    ("onfootmassacre", "combat"), ("onfootassassinat", "combat"), ("onfootkill", "combat"),
+    ("onfootreboot", "support"), ("onfootreactivat", "support"), ("reboot", "support"),
+    ("onfoot", "infiltration"), ("hack", "infiltration"), ("heist", "infiltration"),
+    ("theft", "infiltration"), ("sabotage", "infiltration"), ("covert", "infiltration"),
+    ("smuggle", "transportation"), ("mining", "freelance"),
+]
+KIND_CAT = {"source": "transportation", "deliver": "transportation", "courier": "transportation",
+            "salvage": "freelance", "passenger": "transportation", "combat": "combat",
+            "onfoot": "infiltration", "donate": "support", "rescue": "support", "scan": "freelance",
+            "other": "freelance"}
+
+
+def _category(name: Any, kind: str) -> str:
+    raw = str(name or "").lower()
+    n = _norm(raw)
+    for stem, cat in CAT_STEMS:
+        if (stem in raw) if "_" in stem else (stem in n):
+            return cat
+    return KIND_CAT.get(kind, "freelance")
+KIND_TEXT = {
+    "source": "Buy (or mine) the goods and bring them in",
+    "deliver": "Carry the cargo you were given to the destination",
+    "courier": "Fly the data to the destination",
+    "salvage": "Find the salvage and bring it in",
+    "passenger": "Fly the passengers to the destination",
+    "combat": "Combat",
+    "onfoot": "On-foot mission",
+    "donate": "Donate credits at the mission giver",
+    "rescue": "Rescue",
+    "scan": "Scan",
+    "other": "Mission",
+}
+
+
+def _norm(s: Any) -> str:
+    return "".join(c for c in str(s or "").lower() if c.isalnum())
+
+
+def _clean(v: Any, n: int = 80) -> str:
+    if not isinstance(v, str):
+        return ""
+    return "".join(c for c in v if c.isprintable() and c not in "<>")[:n].strip()
+
+
+def _kind(name: str) -> str:
+    n = _norm(name)
+    for stem, kind in KINDS:
+        if stem in n:
+            return kind
+    return "other"
+
+
+def _ts(s: Any) -> float:
+    try:
+        return time.mktime(time.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _commodity_key(sym: Any) -> str:
+    """'$AgronomicTreatment_Name;' -> 'agronomictreatment' (the market symbol)."""
+    s = str(sym or "")
+    if s.startswith("$"):
+        s = s[1:]
+    s = s.split(";")[0]
+    if s.lower().endswith("_name"):   # Market.json writes '$indium_name;', missions '$Indium_Name;'
+        s = s[:-5]
+    return _norm(s)
+
+
+# ------------------------------------------------------------- journal ---
+
+PLACE_EVENTS = ("Location", "FSDJump", "CarrierJump", "Docked", "Undocked", "ApproachBody", "LeaveBody",
+                "Touchdown", "ApproachSettlement")
+
+
+def _track_place(place: dict, ev: dict) -> None:
+    """Keep where you are (system, body, station or settlement) as the journal moves you.
+
+    The journal never names where a mission came from, so the place at the
+    moment of MissionAccepted is the best record of it.
+    """
+    name = ev.get("event")
+    if name in ("FSDJump", "CarrierJump", "Location"):
+        if ev.get("StarSystem"):
+            place["system"] = str(ev["StarSystem"])
+        body = ev.get("Body") if name != "FSDJump" else None
+        if body != place.get("body"):
+            place["settlement"] = None
+        place["body"] = str(body) if body and ev.get("BodyType") != "Star" else None
+        place["station"] = str(ev["StationName"]) if ev.get("Docked") and ev.get("StationName") else None
+    elif name == "Docked":
+        if ev.get("StarSystem"):
+            place["system"] = str(ev["StarSystem"])
+        place["station"] = str(ev.get("StationName") or "") or None
+    elif name == "Undocked":
+        place["station"] = None
+    elif name in ("ApproachBody", "Touchdown"):
+        if ev.get("StarSystem"):
+            place["system"] = str(ev["StarSystem"])
+        if ev.get("Body") and ev.get("Body") != place.get("body"):
+            place["body"], place["settlement"] = str(ev["Body"]), None
+    elif name == "ApproachSettlement":
+        place["settlement"] = str(ev.get("Name_Localised") or ev.get("Name") or "") or None
+        if ev.get("BodyName"):
+            place["body"] = str(ev["BodyName"])
+    elif name == "LeaveBody":
+        place["body"] = place["settlement"] = None
+
+
+def _place_text(p: dict | None) -> str | None:
+    """'Station, System', 'Settlement on Body, System', 'Body, System' or 'System'."""
+    if not p or not p.get("system"):
+        return None
+    sysname = _clean(p["system"], 64)
+    if p.get("station"):
+        return f"{_clean(p['station'], 80)}, {sysname}"
+    if p.get("settlement") and p.get("body"):
+        return f"{_clean(p['settlement'], 80)} on {_clean(p['body'], 80)}, {sysname}"
+    if p.get("body"):
+        return f"{_clean(p['body'], 80)}, {sysname}"
+    return sysname
+
+
+def _journal_lines(jdir: str, days: int = JOURNAL_DAYS) -> list[str]:
+    files = sorted(glob.glob(os.path.join(jdir, "Journal.*.log")), key=os.path.getmtime)
+    cutoff = time.time() - days * 86400
+    want = ('"event":"MissionAccepted"', '"event":"MissionCompleted"', '"event":"MissionFailed"',
+            '"event":"MissionAbandoned"', '"event":"MissionRedirected"', '"event":"Missions"',
+            '"event":"CargoDepot"') + tuple(f'"event":"{n}"' for n in PLACE_EVENTS)
+    out = []
+    for path in files:
+        try:
+            if os.path.getmtime(path) < cutoff:
+                continue
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                out.extend(line for line in fh if any(w in line for w in want))
+        except OSError:
+            continue
+    return out
+
+
+def _read_json(path: str) -> Any:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def ship(jdir: str | None = None) -> dict:
+    """Pad size, cargo space and jump range from the newest Loadout."""
+    try:
+        ev = core.last_event({"Loadout"}, max_files=8) or {}
+    except Exception:
+        ev = {}
+    model = str(ev.get("Ship") or "").lower()
+    # Newer hulls add a suffix (anaconda_mkii and so on), so match the start.
+    big = any(model == s or model.startswith(s + "_") or model.startswith(s + "mk") for s in LARGE)
+    small = model in SMALL
+    pad = 3 if big else 1 if small else 2 if model else 3
+    try:
+        jump = float(ev.get("MaxJumpRange") or 0) or None
+    except (TypeError, ValueError):
+        jump = None
+    try:
+        cap = int(ev.get("CargoCapacity") or 0)
+    except (TypeError, ValueError):
+        cap = 0
+    return {"model": _clean(ev.get("Ship_Localised") or ev.get("Ship"), 40) or None, "pad": pad,
+            "pad_text": "SML"[pad - 1], "cargo": cap, "jump": round(jump, 1) if jump else None,
+            "known": bool(model)}
+
+
+def hold(jdir: str | None = None) -> dict[str, int]:
+    """Commodity key -> units in the ship's hold now, from Cargo.json."""
+    d = _read_json(os.path.join(jdir or core.journal_dir(), "Cargo.json")) or {}
+    out: dict[str, int] = {}
+    if d.get("Vessel", "Ship") != "Ship":
+        return out
+    for it in d.get("Inventory") or []:
+        if isinstance(it, dict):
+            k = _commodity_key(it.get("Name"))
+            try:
+                out[k] = out.get(k, 0) + int(it.get("Count") or 0)
+            except (TypeError, ValueError):
+                pass
+    return out
+
+
+def active(jdir: str | None = None, now: float | None = None) -> list[dict]:
+    """Missions you carry now, oldest first, from the journal."""
+    jdir = jdir or core.journal_dir()
+    now = now or time.time()
+    missions: dict[str, dict] = {}
+    login_active: set[str] | None = None
+    login_t = 0.0
+    place: dict = {"system": None, "body": None, "station": None, "settlement": None}
+    for line in _journal_lines(jdir):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        name = ev.get("event")
+        mid = str(ev.get("MissionID") or "")
+        if name in PLACE_EVENTS:
+            _track_place(place, ev)
+        elif name == "MissionAccepted" and mid:
+            missions[mid] = {"id": mid, "accepted": ev.get("timestamp"), "ev": ev, "delivered": 0, "collected": 0,
+                             "total": None, "from": dict(place) if place["system"] else None}
+        elif name in ("MissionCompleted", "MissionFailed", "MissionAbandoned") and mid:
+            missions.pop(mid, None)
+        elif name == "MissionRedirected" and mid in missions:
+            e = missions[mid]["ev"]
+            e["DestinationSystem"] = ev.get("NewDestinationSystem") or e.get("DestinationSystem")
+            e["DestinationStation"] = ev.get("NewDestinationStation") or e.get("DestinationStation")
+        elif name == "CargoDepot" and mid in missions:
+            m = missions[mid]
+            for k_src, k_dst in (("ItemsDelivered", "delivered"), ("ItemsCollected", "collected"),
+                                 ("TotalItemsToDeliver", "total")):
+                try:
+                    if ev.get(k_src) is not None:
+                        m[k_dst] = int(ev[k_src])
+                except (TypeError, ValueError):
+                    pass
+        elif name == "Missions":
+            login_active = {str(a.get("MissionID")) for a in ev.get("Active") or [] if isinstance(a, dict)}
+            login_t = _ts(ev.get("timestamp"))
+            for a in ev.get("Active") or []:
+                k = str(a.get("MissionID") or "")
+                if k and k not in missions:
+                    missions[k] = {"id": k, "accepted": None, "delivered": 0, "collected": 0, "total": None,
+                                   "ev": {"Name": a.get("Name"), "_expires_in": a.get("Expires"),
+                                          "_login": ev.get("timestamp")}}
+    if login_active is not None:
+        # The login list is the game's own word: drop what it did not carry then,
+        # unless accepted after that login.
+        for k in list(missions):
+            acc = _ts(missions[k].get("accepted"))
+            if k not in login_active and acc and acc < login_t:
+                missions.pop(k)
+    carry = hold(jdir)
+    out = []
+    for m in missions.values():
+        e = m["ev"]
+        exp = _ts(e.get("Expiry"))
+        if not exp and e.get("_expires_in") is not None:
+            exp = _ts(e.get("_login")) + float(e.get("_expires_in") or 0)
+        if exp and exp < now:
+            continue
+        kind = _kind(e.get("Name"))
+        ckey = _commodity_key(e.get("Commodity")) if e.get("Commodity") else ""
+        try:
+            count = int(e.get("Count") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        total = m["total"] or count
+        delivered = m["delivered"]
+        in_hold = carry.get(ckey, 0) if ckey else 0
+        need = max(0, total - delivered - (in_hold if kind in ("source", "deliver") else 0)) if total else 0
+        title = _clean(e.get("LocalisedName") or str(e.get("Name") or "").replace("_name", "")
+                       .replace("Mission_", "").replace("MISSION_", "").replace("_", " "), 100)
+        out.append({
+            "id": m["id"], "title": title or "Mission", "kind": kind, "what": KIND_TEXT[kind],
+            "category": _category(e.get("Name"), kind),
+            "faction": _clean(e.get("Faction")), "target_faction": _clean(e.get("TargetFaction")),
+            "commodity": _clean(e.get("Commodity_Localised")) or None, "commodity_key": ckey or None,
+            "count": total or None, "delivered": delivered, "in_hold": in_hold, "need": need,
+            "dest_system": _clean(e.get("DestinationSystem"), 64) or None,
+            "dest_station": _clean(e.get("DestinationStation"), 80) or None,
+            "expires": e.get("Expiry") or None, "left_s": int(exp - now) if exp else None,
+            "reward": e.get("Reward"), "wing": bool(e.get("Wing")),
+            "influence": _clean(e.get("Influence"), 8), "reputation": _clean(e.get("Reputation"), 8),
+            "kills": e.get("KillCount"), "passengers": e.get("PassengerCount"),
+            "accepted": m.get("accepted"), "partial": not e.get("Faction"),
+            "from_system": _clean((m.get("from") or {}).get("system"), 64) or None,
+            "from_body": _clean((m.get("from") or {}).get("body"), 80) or None,
+            "from_station": _clean((m.get("from") or {}).get("station")
+                                   or (m.get("from") or {}).get("settlement"), 80) or None,
+            "from_place": _place_text(m.get("from")),
+        })
+    out.sort(key=lambda r: (r["left_s"] is None, r["left_s"] or 0))
+    return out[:MAX_ACTIVE]
+
+
+# -------------------------------------------------------------- markets ---
+
+def _cache_path(data_dir: str | None) -> str:
+    return core._side_file(data_dir, "market_cache.json")
+
+
+def _http_json(url: str, timeout: float = 20.0) -> Any:
+    req = urllib.request.Request(url, headers={"User-Agent": core.USER_AGENT, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read(8_000_000).decode("utf-8"))
+
+
+def _cached(data_dir: str | None, key: str, fetch) -> Any:
+    path = _cache_path(data_dir)
+    cache = _read_json(path) or {}
+    hit = cache.get(key)
+    if isinstance(hit, dict) and time.time() - hit.get("t", 0) < CACHE_TTL:
+        return hit["v"]
+    v = fetch()
+    cache = {k: c for k, c in cache.items() if isinstance(c, dict) and time.time() - c.get("t", 0) < CACHE_TTL}
+    cache[key] = {"t": time.time(), "v": v}
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(cache, fh)
+    except OSError:
+        pass
+    return v
+
+
+def sellers_near(system: str, commodity_key: str, data_dir: str | None = None, ly: int = SEARCH_LY) -> list[dict]:
+    """Markets selling the commodity within ly of a system (Ardent Insight)."""
+    if not system or not commodity_key:
+        return []
+    url = (f"{ARDENT}/system/name/{urllib.parse.quote(system)}/commodity/name/"
+           f"{urllib.parse.quote(commodity_key)}/nearby/exports?maxDistance={int(ly)}")
+    got = _cached(data_dir, f"sell|{system.lower()}|{commodity_key}|{ly}", lambda: _http_json(url))
+    return got if isinstance(got, list) else []
+
+
+def system_pos(name: str, data_dir: str | None = None) -> tuple | None:
+    """A system's position: the map data first, then Ardent."""
+    if not name:
+        return None
+    try:
+        import ed_territory_live as live
+        if os.path.exists(live.db_path(data_dir)):
+            conn = live.connect(data_dir)
+            try:
+                p = conn.execute("SELECT x, y, z FROM systems WHERE name_lc = ?", (name.lower(),)).fetchone()
+            finally:
+                conn.close()
+            if p and p[0] is not None:
+                return tuple(float(v) for v in p)
+    except Exception:
+        pass
+    try:
+        d = _cached(data_dir, f"sys|{name.lower()}",
+                    lambda: _http_json(f"{ARDENT}/system/name/{urllib.parse.quote(name)}"))
+        if isinstance(d, dict) and d.get("systemX") is not None:
+            return (float(d["systemX"]), float(d["systemY"]), float(d["systemZ"]))
+    except Exception:
+        pass
+    return None
+
+
+def _sc_minutes(ls: Any) -> float:
+    """Rough supercruise time to a station this far from the star."""
+    try:
+        ls = float(ls or 0)
+    except (TypeError, ValueError):
+        ls = 0.0
+    return 0.5 + math.sqrt(max(0.0, ls)) / 40.0
+
+
+def _jumps(ly: float, jump: float) -> int:
+    return 0 if ly < 0.05 else max(1, math.ceil(ly / max(jump, 5.0)))
+
+
+def _alignment(systems: list[str], data_dir: str | None) -> dict:
+    """Campaign view of each market's system: our faction there, the target
+    in control, and the route threat."""
+    out = {s: {"notes": [], "penalty": 0.0, "threat": None, "enemy": []} for s in systems}
+    try:
+        camp = core.load_campaign(data_dir)
+    except Exception:
+        camp = {}
+    ours = str(camp.get("our_faction") or "").lower()
+    target = str(camp.get("target_faction") or "").lower()
+    try:
+        import ed_territory_live as live
+        if os.path.exists(live.db_path(data_dir)):
+            conn = live.connect(data_dir)
+            try:
+                for s in systems:
+                    rows = conn.execute("SELECT faction, influence FROM presence WHERE system_lc = ? "
+                                        "ORDER BY influence DESC", (s.lower(),)).fetchall()
+                    names = [str(f or "") for f, _ in rows]
+                    if not names:
+                        continue
+                    ctrl = names[0].lower()
+                    if target and ctrl == target:
+                        out[s]["notes"].append(f"Controlled by {names[0]}, the campaign target: its markets earn it trade influence.")
+                        out[s]["penalty"] += 6.0
+                        out[s]["enemy"].append(f"controlled by {names[0]}, the campaign target")
+                    if ours and ours in (n.lower() for n in names):
+                        out[s]["notes"].append(f"{camp.get('our_faction')} is here: buying at its stations helps it a little.")
+                        out[s]["penalty"] -= 1.0
+            finally:
+                conn.close()
+    except Exception:
+        pass
+    try:
+        import ed_territory_route as troute
+        th = troute.threat_of(systems, data_dir)
+        for s, t in th.items():
+            out[s]["threat"] = t
+            out[s]["penalty"] += float(t.get("threat") or 0) / 10.0
+            if float(t.get("threat") or 0) >= ENEMY_THREAT:
+                out[s]["enemy"].extend(str(w) for w in (t.get("why") or [])[:3])
+    except Exception:
+        pass
+    return out
+
+
+def sources(m: dict, here: dict | None, data_dir: str | None = None, sh: dict | None = None) -> dict:
+    """Ranked markets for one mission that needs goods."""
+    sh = sh or ship()
+    key = m.get("commodity_key")
+    if not key:
+        return {"rows": [], "note": "This mission does not name a commodity."}
+    need = m.get("need") or 0
+    dest = m.get("dest_system")
+    pos = (here["x"], here["y"], here["z"]) if here and all(isinstance(here.get(k), (int, float)) for k in "xyz") else None
+    dpos = system_pos(dest, data_dir) if dest else None
+    found: dict[Any, dict] = {}
+    errs = []
+    for origin in [o for o in ((here or {}).get("name"), dest) if o]:
+        if origin == dest and pos and dpos and math.dist(pos, dpos) < SEARCH_LY / 2 and found:
+            continue
+        try:
+            for r in sellers_near(origin, key, data_dir):
+                if isinstance(r, dict) and r.get("marketId") is not None:
+                    found[r["marketId"]] = r
+        except Exception as e:
+            errs.append(f"{origin}: {e}")
+    if not found:
+        msg = "No market data could be fetched." if errs else f"No market within {SEARCH_LY} ly sells {m.get('commodity')}."
+        return {"rows": [], "note": msg + (" " + "; ".join(errs)[:200] if errs else "")}
+
+    jump = sh.get("jump") or 25.0
+    cap = sh.get("cargo") or 0
+    now = time.time()
+    rows = []
+    for r in found.values():
+        st = str(r.get("stationType") or "")
+        if st.lower() in ("fleetcarrier", "carrier") or "carrier" in st.lower():
+            continue
+        try:
+            pad = int(r.get("maxLandingPadSize") or 0)
+            stock = int(r.get("stock") or 0)
+            price = int(r.get("buyPrice") or 0)
+        except (TypeError, ValueError):
+            continue
+        if stock <= 0 or pad < sh["pad"]:
+            continue
+        sys_name = _clean(r.get("systemName"), 64)
+        spos = (r.get("systemX"), r.get("systemY"), r.get("systemZ"))
+        if not all(isinstance(v, (int, float)) for v in spos):
+            continue
+        d_here = math.dist(pos, spos) if pos else None
+        d_dest = math.dist(spos, dpos) if dpos else None
+        runs = max(1, math.ceil(need / cap)) if cap and need else 1
+        buy = min(need, stock) if need else stock
+        age_d = (now - _ts(r.get("updatedAt"))) / 86400 if r.get("updatedAt") else None
+        minutes = (_jumps(d_here or 0, jump) + _sc_minutes(r.get("distanceToArrival"))
+                   + (runs * 2 - 1) * (_jumps(d_dest or 0, jump) + 1.0)
+                   + (runs - 1) * _sc_minutes(r.get("distanceToArrival")))
+        cost = buy * price
+        score = minutes + cost / 100_000.0
+        notes = []
+        if need and stock < need:
+            score += 15
+            notes.append(f"Only {stock:,} in stock; you need {need:,}.")
+        if age_d is not None and age_d > STALE_DAYS:
+            score += min(5.0, age_d / 14)
+            notes.append(f"Market reading is {int(age_d)} days old.")
+        rows.append({
+            "system": sys_name, "station": _clean(r.get("stationName"), 80), "type": _clean(st, 30),
+            "body": _clean(r.get("bodyName"), 80) or None,
+            "pad": "SML"[max(1, min(3, pad)) - 1], "ls": round(float(r.get("distanceToArrival") or 0)),
+            "stock": stock, "price": price, "cost": cost, "runs": runs,
+            "dist_here": round(d_here, 1) if d_here is not None else None,
+            "dist_dest": round(d_dest, 1) if d_dest is not None else None,
+            "jumps": (_jumps(d_here or 0, jump), _jumps(d_dest or 0, jump)) if pos and dpos else None,
+            "minutes": round(minutes), "updated": str(r.get("updatedAt") or "")[:10],
+            "age_days": round(age_d, 1) if age_d is not None else None, "notes": notes,
+            "_score": score, "x": spos[0], "y": spos[1], "z": spos[2],
+        })
+    rows.sort(key=lambda r: r["_score"])
+    rows = rows[:MAX_SOURCES * 2]
+    al = _alignment(sorted({r["system"] for r in rows}), data_dir)
+    for r in rows:
+        a = al.get(r["system"]) or {}
+        r["_score"] += a.get("penalty", 0.0)
+        r["notes"] = list(a.get("notes") or []) + r["notes"]
+        r["threat"] = a.get("threat")
+        r["enemy"] = "; ".join(dict.fromkeys(a.get("enemy") or [])) or None
+    rows.sort(key=lambda r: r["_score"])
+    for r in rows:
+        r.pop("_score", None)
+    return {"rows": rows[:MAX_SOURCES], "note": None,
+            "searched": f"Markets within {SEARCH_LY} ly of you" + (" and the destination" if dest else "")}
+
+
+# ---------------------------------------------------------------- board ---
+
+def _legs(m: dict, best: dict | None, here_name: str | None) -> list[dict]:
+    legs = []
+    if best:
+        legs.append({"to": best["system"], "station": best["station"], "enemy": best.get("enemy"),
+                     "why": f"Buy {min(m['need'], best['stock']):,} {m['commodity']}"
+                            + (f" ({best['runs']} runs with your hold)" if best.get("runs", 1) > 1 else "")})
+    if m.get("dest_system"):
+        legs.append({"to": m["dest_system"], "station": m.get("dest_station"),
+                     "why": "Hand in" if m["kind"] in ("source", "deliver", "courier", "salvage", "passenger")
+                     else "Mission destination"})
+    for lg in legs:
+        lg["here"] = bool(here_name and lg["to"].lower() == here_name.lower())
+        lg["plottable"] = bool(SAFE_NAME.match(lg["to"] or ""))
+    return legs
+
+
+def _verdict(m: dict, data_dir: str | None) -> tuple[str, str]:
+    try:
+        camp = core.load_campaign(data_dir)
+    except Exception:
+        camp = {}
+    ours = str(camp.get("our_faction") or "")
+    target = str(camp.get("target_faction") or "")
+    fac = m.get("faction") or ""
+    if target and fac.lower() == target.lower():
+        return "hurts", f"Completing it helps {fac}, the campaign target. Consider abandoning it."
+    if ours and fac.lower() == ours.lower():
+        return "helps", f"For {fac}, our faction."
+    if ours and m.get("target_faction") and m["target_faction"].lower() == ours.lower():
+        return "helps", f"Its effects land on {ours}, our faction."
+    return "neutral", f"For {fac or 'an unknown faction'}; neither ours nor the target."
+
+
+_last: dict[str, Any] = {"names": set(), "t": 0.0}
+
+
+def board(data_dir: str | None = None, jdir: str | None = None, here: dict | None = None,
+          markets: bool = True) -> dict:
+    """Every active mission with its requirements, goal verdict, legs and,
+    for goods to find, the ranked markets."""
+    import ed_territory_map as tmap
+    if here is None:
+        here = tmap.current_route(jdir).get("here")
+    sh = ship(jdir)
+    ms = active(jdir)
+    names: set[str] = set()
+    for m in ms:
+        m["verdict"], m["why"] = _verdict(m, data_dir)
+        m["sources"] = None
+        best = None
+        if markets and m["kind"] in ("source", "deliver") and m.get("commodity_key") and m.get("need"):
+            if m["kind"] == "source" or m["delivered"] < (m.get("count") or 0):
+                m["sources"] = sources(m, here, data_dir, sh)
+                rows = m["sources"].get("rows") or []
+                best = next((r for r in rows if not r.get("enemy")), rows[0] if rows else None)
+                for r in m["sources"].get("rows") or []:
+                    names.add(r["system"].lower())
+        m["legs"] = _legs(m, best, (here or {}).get("name"))
+        for lg in m["legs"]:
+            names.add(lg["to"].lower())
+        if m.get("dest_system"):
+            dp = system_pos(m["dest_system"], data_dir)
+            m["dest_dist"] = round(math.dist((here["x"], here["y"], here["z"]), dp), 1) \
+                if dp and here and here.get("x") is not None else None
+    _last["names"] = names
+    _last["t"] = time.time()
+    return {"missions": ms, "ship": sh, "here": (here or {}).get("name"),
+            "note": "Market stock and prices come from players' uploads to EDDN (via Ardent Insight); "
+                    "check the age on each market. The game plots one destination at a time, so plot each leg in turn."}
+
+
+def known_name(name: Any) -> str | None:
+    """A name from the last board, safe to put in a plot message."""
+    if not isinstance(name, str):
+        return None
+    n = name.strip()
+    if n.lower() in _last["names"] and SAFE_NAME.match(n) and time.time() - _last["t"] < 3600:
+        return n
+    return None
+
+
+def _left(s: int | None) -> str:
+    if s is None:
+        return "no expiry known"
+    h, mnt = divmod(max(0, s) // 60, 60)
+    return f"{h} h {mnt} min left" if h else f"{mnt} min left"
+
+
+def board_text(data_dir: str | None = None, limit: int = 6) -> str:
+    """Active missions as plain text, for COVAS:NEXT and the command line."""
+    b = board(data_dir)
+    if not b["missions"]:
+        return "No active missions found in the journal."
+    L = [f"{len(b['missions'])} active mission{'s' if len(b['missions']) != 1 else ''}"
+         + (f", from {b['here']}" if b.get("here") else "") + ":"]
+    for m in b["missions"][:limit]:
+        line = f"- {m['title']} for {m['faction'] or '?'} ({_left(m['left_s'])}"
+        if m.get("reward"):
+            line += f", {int(m['reward']):,} cr"
+        line += ")."
+        if m.get("commodity") and m.get("count"):
+            line += f" Needs {m['count']:,} {m['commodity']}; delivered {m['delivered']:,}, in hold {m['in_hold']:,}, still to get {m['need']:,}."
+        if m.get("dest_system"):
+            line += f" To {m.get('dest_station') or '?'} in {m['dest_system']}."
+        elif m.get("from_place"):
+            line += f" Hand in where you took it: {m['from_place']}."
+        if m["verdict"] == "hurts":
+            line += " " + m["why"]
+        L.append(line)
+        src = (m.get("sources") or {}).get("rows") or []
+        if m.get("commodity") and m.get("need"):
+            L.append(f"  Needs {m['need']:,} more {m['commodity']}.")
+        safe = [r for r in src if not r.get("enemy")]
+        for r in (safe or src)[:3]:
+            L.append(f"  Buy at {r['station']}" + (f" on {r['body']}" if r.get("body") else "") + f", {r['system']} ({r['dist_here']} ly from you, {r['ls']:,} ls, pad {r['pad']}): "
+                     f"{r['stock']:,} in stock at {r['price']:,} cr, data {r['updated']}."
+                     + (f" ENEMY ground, avoid: {r['enemy']}." if r.get("enemy") else ""))
+        bad = [r for r in src if r.get("enemy")]
+        if bad and safe:
+            L.append("  Avoid (enemy): " + "; ".join(f"{r['station']}, {r['system']} ({r['enemy']})" for r in bad[:4]) + ".")
+        if m.get("sources") and not src:
+            L.append(f"  {m['sources'].get('note')}")
+    return "\n".join(L)

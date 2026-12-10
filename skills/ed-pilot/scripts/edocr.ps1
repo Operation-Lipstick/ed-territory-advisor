@@ -49,14 +49,27 @@ function Find-EdWord([string]$Pattern, [int]$X = 0, [int]$Y = 40, [int]$W = 1280
   } } }
   $null
 }
+# Get-EdBlueCount: bright blue-white pixels in a client region (every second pixel each way).
+function Get-EdBlueCount([int]$X = 440, [int]$Y = 484, [int]$W = 400, [int]$H = 44) {
+  $p = Get-Process EliteDangerous64 -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
+  if (-not $p) { return 0 }
+  $pt = New-Object EdOcr.W+POINT; [EdOcr.W]::ClientToScreen($p.MainWindowHandle, [ref]$pt) | Out-Null
+  $b = New-Object System.Drawing.Bitmap $W, $H; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($pt.X + $X, $pt.Y + $Y, 0, 0, $b.Size); $g.Dispose()
+  $n = 0
+  for ($yy = 0; $yy -lt $H; $yy += 2) { for ($xx = 0; $xx -lt $W; $xx += 2) {
+    $c = $b.GetPixel($xx, $yy); if ($c.B -gt 170 -and $c.G -gt 120 -and $c.R -lt 140 -and ($c.B - $c.R) -gt 60) { $n++ } } }
+  $b.Dispose(); $n
+}
 # Test-EdDisengage: the "PRESS [J] TO DISENGAGE" prompt is small blue text just above the compass
-# (about y 505 of 720, seen in a recording of the player on 2026-12-06). A wide box at 1.5x missed it,
-# so read that narrow band at 3x first, then the wide centre box. Returns the text when it matches, else $null.
-function Test-EdDisengage {
+# (about y 505 of 720). Windows OCR returned empty text for every HUD region on 2026-12-07, so the
+# main test counts the prompt's blue pixels in that band: about 8 without it, 77 with it at Laconia.
+# OCR of the band stays as a fallback. Returns a description when the prompt shows, else $null.
+function Test-EdDisengage([int]$Threshold = 60) {
+  $n = Get-EdBlueCount 440 484 400 44
+  # the callers match 'DISENG', so say it in the result
+  if ($n -gt $Threshold) { return "DISENGAGE (blue pixels $n)" }
   $t = Read-EdText 440 486 400 40 3
   if ($t -match 'DISENG|DlSENG|ENGAGE') { return $t }
-  $t = Read-EdText 340 140 600 380 1.5
-  if ($t -match 'DISENG') { return $t }
   $null
 }
 if (-not $Load) { Read-EdText $X $Y $W $H $Scale }

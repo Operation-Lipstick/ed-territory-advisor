@@ -9,13 +9,14 @@ Safety built in (lessons 12-05/12-06): hardpoints retracted before the charge, t
 starts so the ship arrives slow, and an arrival drop next to the star is recorded and reported.
 Stops (does not jump) on overheating that will not clear, an interdiction, no target, or low fuel at an unscoopable star.
 #>
-param([switch]$NoScoop, [switch]$NoJump, [double]$MinFuelToJump = 30)
+param([switch]$NoScoop, [switch]$NoJump, [switch]$FromNormal, [double]$MinFuelToJump = 30)
 
 $d = $PSScriptRoot
 . (Join-Path $d 'edloglib.ps1')
 $ed = Join-Path $env:USERPROFILE 'Saved Games\Frontier Developments\Elite Dangerous'
 $statusFile = Join-Path $ed 'Status.json'
-function Get-Status { try { Get-Content $statusFile -Raw | ConvertFrom-Json } catch { $null } }
+# retry: a read while the game rewrites the file gives no flags (12-07: read as "left supercruise" mid-scoop)
+function Get-Status { for ($i = 0; $i -lt 5; $i++) { try { $o = Get-Content $statusFile -Raw | ConvertFrom-Json; if ($o -and $o.Flags) { return $o } } catch { }; Start-Sleep -Milliseconds 150 }; $null }
 function Has($s, $bit) { [bool]([int64]$s.Flags -band ([int64]1 -shl $bit)) }
 function Key { $k = @($args | ForEach-Object { $_ }); & (Join-Path $d 'edkey.ps1') -GapMs 40 @k | Out-Null }
 function Journal { Get-Content (Get-ChildItem (Join-Path $ed 'Journal.*.log') | Sort-Object LastWriteTime | Select-Object -Last 1).FullName }
@@ -24,11 +25,16 @@ function Stop-Hop($why) { Write-EdLog 'hop' "STOP $why"; "STOP $why"; exit 2 }
 $last = Journal | Where-Object { $_ -match '"event":"(FSDJump|Location)"' } | Select-Object -Last 1 | ConvertFrom-Json
 $star = Journal | Where-Object { $_ -match '"event":"Scan"' -and $_ -match '"DistanceFromArrivalLS":0\.0' } | Select-Object -Last 1 | ConvertFrom-Json
 $cls = if ($star -and $star.StarSystem -eq $last.StarSystem) { $star.StarType } else { '?' }
+# 12-07: no Scan of the arrival star (VV-I b11-0) gave '?', no scoop, then a stop on low fuel. Fall back to the route's class.
+if ($cls -eq '?') {
+  try { $nr = (Get-Content (Join-Path $ed 'NavRoute.json') -Raw | ConvertFrom-Json).Route | Where-Object { $_.StarSystem -eq $last.StarSystem } | Select-Object -First 1; if ($nr.StarClass) { $cls = $nr.StarClass } } catch { }
+}
 $scoopable = $cls -match '^(O|B|A|F|G|K|M)'
 Write-EdLog 'hop' "start in $($last.StarSystem) class=$cls scoopable=$scoopable"
 
 $s = Get-Status
-if (-not (Has $s 4)) { Stop-Hop 'not in supercruise' }
+if (-not (Has $s 4) -and -not $FromNormal) { Stop-Hop 'not in supercruise (after a launch use -FromNormal)' }
+if ($FromNormal) { $NoScoop = $true }
 
 # scoop
 if ($scoopable -and -not $NoScoop -and $s.Fuel.FuelMain -lt 63.5) {
@@ -52,9 +58,16 @@ $t0 = Get-Date; while ((Has (Get-Status) 20) -and ((Get-Date) - $t0).TotalSecond
 if (Has (Get-Status) 20) { Stop-Hop 'still overheating' }
 
 # pull away from the star and align
-Key action:PitchUpButton@3000 action:SetSpeed75
-Start-Sleep 8
-& (Join-Path $d 'edtrack.ps1') -Seconds 14 -OffsetY -0.1 | Out-Null
+# 12-07: 8 s was not enough; the next target lay behind the star, edface turned back into it and the charge cooked the ship
+if (-not $FromNormal) { Key action:PitchUpButton@3000 action:SetSpeed75; Start-Sleep 20 }
+# gate: J only with the target dot filled (ahead) and centred on the compass. On 12-07 a jump was charged with the
+# target straight behind: edtrack steered blind for 25 s because the reader missed the dim hollow dot.
+$face = & (Join-Path $d 'edface.ps1') -Seconds 45 -OffsetY -0.1
+if ("$face" -notmatch 'AHEAD') { Key action:SetSpeedZero; Stop-Hop "target not ahead on the compass after 45 s ($face)" }
+# facing the target with the Overheating flag on means the star is in the way: turn off it and stop, no charge
+Start-Sleep 2
+if (Has (Get-Status) 20) { Key action:PitchUpButton@3000 action:SetSpeed100; Stop-Hop 'overheating while facing the target: the star is in the way, flew off it' }
+if ($FromNormal) { Key action:SetSpeed100 }
 if (Journal | Select-Object -Last 15 | Where-Object { $_ -match '"event":"Interdicted"|"event":"Interdiction"' }) { Stop-Hop 'interdiction' }
 
 # deployed hardpoints give "FSD disrupted"; they deploy on their own after some arrivals (12-05, 12-06)

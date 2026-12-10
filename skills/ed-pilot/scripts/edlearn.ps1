@@ -41,7 +41,7 @@ function Load-Outcomes {
   @(Get-Content $outFile -Encoding utf8 | Where-Object { $_.Trim() } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
 }
 # The conditions that change which method works. Star class is compared by its first letter (G, K, M ...).
-$keys = 'place', 'star', 'hardpoints', 'overheating', 'in_danger', 'mass_locked', 'last_drop_body', 'damaged', 'obstructed', 'body', 'station_type'
+$keys = 'place', 'star', 'hardpoints', 'overheating', 'in_danger', 'mass_locked', 'last_drop_body', 'damaged', 'obstructed', 'body', 'station_type', 'sca'
 function Norm($k, $v) { if ($v -eq $null) { return $null }; if ($k -eq 'star') { return ([string]$v).Substring(0, 1).ToUpper() }; [string]$v }
 function Similarity($a, $b) {
   $n = 0; $m = 0

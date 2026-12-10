@@ -28,13 +28,13 @@ PILOT_OUT = os.path.join(DIST, "ed-pilot")
 PRIVATE = ("__pycache__", "*.pyc", "campaign.json", "snapshot.json", "report.txt", "sync.json",
            "outbox.jsonl", "team_*", "create_key.txt", "tick.json", "live.db", "live.db-wal", "live.db-shm", "no_live.txt", "no_dashboard.txt", "dash_token.txt", "dash_port.txt", "addresses.json", "missions_open.json", "model.json", "observations.jsonl", "outcomes.jsonl", "scenarios",
            "sim_history.jsonl", "stations.json", "pp_seen.json", "merits_log.json", "seen_events.json",
-           "covas_alive.txt", "map_colors.json", "map_bookmarks.json", "seed_stage.db*", "seed_*.json.gz*", "*.tmp", "node_modules", ".wrangler")
+           "covas_alive.txt", "map_colors.json", "map_bookmarks.json", "market_cache.json", "seed_stage.db*", "seed_*.json.gz*", "*.tmp", "node_modules", ".wrangler")
 IGNORE = shutil.ignore_patterns(*PRIVATE)
 EDMC_SRC = os.path.join(ROOT, "edmc-plugin", "EDTerritory")
 EDMC_OUT = os.path.join(DIST, "EDMC", "EDTerritory")
 # Shared modules the EDMC plugin needs next to its load.py.
 EDMC_SHARED = ("ed_territory_core.py", "ed_territory_sim.py", "ed_territory_sync.py",
-               "ed_territory_live.py", "ed_territory_dash.py", "ed_territory_plans.py", "ed_territory_sweep.py", "ed_territory_update.py", "ed_territory_map.py", "ed_territory_seed.py", "ed_territory_missions.py", "ed_territory_route.py", "playbook.md", "dashboard")
+               "ed_territory_live.py", "ed_territory_dash.py", "ed_territory_plans.py", "ed_territory_sweep.py", "ed_territory_update.py", "ed_territory_map.py", "ed_territory_seed.py", "ed_territory_missions.py", "ed_territory_route.py", "ed_territory_active.py", "ed_territory_focus.py", "playbook.md", "dashboard")
 
 
 def build_edmc() -> None:

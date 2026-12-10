@@ -368,3 +368,72 @@ ul.plain li::before { content: ""; position: absolute; left: 2px; top: 12px; wid
 .ms-threat.lv-moderate, .ms-threat-why.lv-moderate { color: #e8f06a; }
 .ms-threat.lv-high, .ms-threat-why.lv-high { color: #ffcf40; }
 .ms-threat.lv-extreme, .ms-threat-why.lv-extreme { color: #ff7060; }
+
+/* Active missions */
+.plans .p-state.hurt { color: var(--red); }
+.ac-rows .ac-urgent { color: #ffcf40; }
+.ac-rows .ac-leg .btn { margin-left: 4px; }
+.ac-mk { width: 100%; border-collapse: collapse; margin: 6px 0 0; font-size: 12px; }
+.ac-mk th { text-align: left; font-weight: normal; color: var(--text-dim); letter-spacing: 0.08em; text-transform: uppercase; font-size: 10px; padding: 4px 6px; border-bottom: 1px solid var(--line-faint); }
+.ac-mk td { padding: 4px 6px; border-bottom: 1px solid var(--line-faint); color: var(--text); vertical-align: middle; }
+.ac-mk tbody tr:hover td { color: var(--text-hi); }
+.ac-mk .ac-low { color: var(--red); }
+.ac-mk .ac-old { color: #ffcf40; }
+.ac-mk .ac-notes td { color: var(--text-dim); font-size: 11px; padding-top: 0; }
+.ac-mk .ac-body { color: var(--text-dim); font-size: 11px; }
+
+/* Mission board style type buttons with counts */
+.ac-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.ac-cat { display: inline-flex; align-items: center; gap: 8px; }
+.ac-cat .ac-n { min-width: 1.6em; padding: 0 5px; text-align: center; border: 1px solid currentColor; font-size: 11px; }
+.ac-cat.btn.ghost[aria-selected="true"] { background: var(--line); color: var(--ink); }
+.ac-cat.zero { opacity: 0.45; }
+.ac-mk tr.ac-enemy td { color: var(--red); }
+.ac-enemy-tag { display: inline-block; margin-right: 6px; padding: 0 5px; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink); background: var(--red); }
+.ac-mk tr.ac-enemy-why td { color: var(--red); }
+
+/* ------------------------------------------------------------- market --- */
+.mk-search { display: flex; gap: 10px; margin: 6px 0 4px; }
+.mk-search input { flex: 1; font-size: 16px; padding: 10px 14px; letter-spacing: 0.04em; }
+.mk-filter { width: 220px; }
+h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; padding: 4px 8px; }
+.mk-grid td { vertical-align: top; }
+.mk-grid .num { text-align: right; white-space: nowrap; }
+.mk-sub { display: block; color: var(--text-dim); font-size: 12px; letter-spacing: 0.02em; }
+.mk-good { color: var(--text-hi); }
+.mk-profit { color: var(--green); }
+.mk-profit.neg { color: var(--red); }
+.mk-loss td { opacity: 0.55; }
+.mk-alt td { background: rgba(255, 122, 18, 0.025); border-bottom-color: transparent; }
+.mk-link {
+  font: inherit; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer;
+  text-align: left; text-decoration: underline; text-decoration-color: var(--blue-dim); text-underline-offset: 3px;
+}
+.mk-link:hover { color: var(--text-hi); text-decoration-color: var(--text-hi); }
+.mk-align { display: flex; flex-direction: column; gap: 1px; }
+.mk-fac { color: var(--text-hi); }
+.mk-stance {
+  align-self: flex-start; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase;
+  padding: 1px 7px; margin-bottom: 2px; border: 1px solid currentColor;
+  clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 0 100%);
+}
+.mk-ours { color: var(--green); }
+.mk-enemy { color: var(--red); }
+.mk-neutral { color: var(--text-dim); }
+.mk-two { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.mk-two h3, .mk-rates h3 { margin: 14px 0 6px; font-weight: 400; font-size: 12px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--line); }
+.mk-close { margin-left: auto; }
+.mk-drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 92vw); z-index: 50; overflow: auto;
+  padding: 18px 22px; background: rgba(6, 3, 0, 0.97); border-left: 2px solid var(--line);
+  box-shadow: -18px 0 40px rgba(0, 0, 0, 0.6);
+}
+.mk-drawer h2 { margin-bottom: 2px; }
+.mk-dhead { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+.mk-dhead > div { flex: 1; }
+.mk-drawer .mk-filter { width: 100%; margin: 8px 0 2px; }
+@media (max-width: 900px) { .mk-two { grid-template-columns: 1fr; } }
+#v-market .block { overflow-x: auto; }
+.mk-place { min-width: 210px; }
+.mk-align { min-width: 160px; }
+.mk-good { min-width: 120px; }

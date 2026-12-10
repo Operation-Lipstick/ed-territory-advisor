@@ -86,7 +86,39 @@ function Get-EdConditions {
       if ($drop) { $dj = $drop | ConvertFrom-Json; if ($dj.StarSystem -eq $c.system) { $c.last_drop_body = [string]$dj.BodyType } }
     }
   } catch { }
+  $a = Get-EdAssists
+  if ($a) { $c.sca = $a.supercruise_assist; $c.docking_computer = $a.docking_computer }
   $c
+}
+
+# The flight assists the current ship has, from the newest Loadout in the journals.
+# A module counts only when it is fitted, switched on and above 0% health.
+# Returns $null when no Loadout is found.
+function Get-EdAssists {
+  $load = $null
+  $journals = Get-ChildItem $script:EdDir -Filter 'Journal.*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 5
+  foreach ($j in $journals) {
+    $line = Get-Content $j.FullName -ErrorAction SilentlyContinue | Where-Object { $_ -match '"event":"Loadout"' } | Select-Object -Last 1
+    if ($line) { try { $load = $line | ConvertFrom-Json } catch { }; if ($load) { break } }
+  }
+  if (-not $load) { return $null }
+  $mods = @($load.Modules)
+  $works = { param($m) $m -and $m.On -ne $false -and ($null -eq $m.Health -or [double]$m.Health -gt 0) }
+  $find = { param($pattern) $mods | Where-Object { $_.Item -match $pattern } | Select-Object -First 1 }
+  $sca = & $find 'int_supercruiseassist'
+  $adc = & $find 'int_dockingcomputer_advanced'
+  $sdc = & $find 'int_dockingcomputer_standard'
+  $afmu = & $find 'int_repairer'
+  $scoop = & $find 'int_fuelscoop'
+  $dc = if (& $works $adc) { 'advanced' } elseif (& $works $sdc) { 'standard' } else { 'none' }
+  [ordered]@{
+    ship = "$($load.Ship) (ShipID $($load.ShipID))"
+    loadout_time = $load.timestamp
+    supercruise_assist = [bool](& $works $sca)
+    docking_computer = $dc
+    afmu = [bool](& $works $afmu)
+    fuel_scoop = [bool](& $works $scoop)
+  }
 }
 
 # Record one attempt in the outcome memory. Scripts call this at the end of each manoeuvre;

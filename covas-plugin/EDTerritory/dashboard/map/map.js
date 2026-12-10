@@ -1843,7 +1843,7 @@ function createMap(root, opts) {
     try {
       const d = await api('/api/map/plot', { system: name });
       if (d.mode === 'covas') {
-        note(`Sent to COVAS:NEXT: "Plot a route to ${d.system}." The route shows here once the game has plotted it.`);
+        note(`Sent to COVAS:NEXT: "Plot a route to ${d.system}." The route shows here once the game has plotted it.${d.note ? ' ' + d.note : ''}`);
         for (const ms of [4000, 10000, 20000]) setTimeout(loadRoute, ms);   // the game writes NavRoute.json a few seconds later
         return;
       }

@@ -24,12 +24,13 @@ After a game restart the ship can appear in space outside the station (journal L
 
 1. Not mass locked, or the target is unobscured (a hyperspace jump works while mass locked; Supercruise does not).
 2. Hardpoints retracted (Status flag 6 off). They deploy on their own after some arrivals and give "FSD disrupted".
-3. Throttle up first (`SetSpeed100`). A charge from a standstill does not engage, and cutting the throttle during a charge stalls it with "Throttle up to engage".
-4. `HyperSuperCombination` (J). Keep the target centred through the whole charge until the jump starts: `edtrack.ps1 -Seconds 25 -UntilChargeEnds`. Never steer once the charge ends.
-5. The moment the jump starts, `SetSpeedZero`, so the ship arrives slow.
-6. `edstate.ps1 -WaitFor FSDJump -TimeoutSec 90`. Report the system, star class and fuel.
+3. Face the target by the HUD compass, never by an on-screen marker: the target is the cyan dot in the small compass ring left of the radar. Filled = ahead, hollow = behind (it is dim then; the reader handles it since 12-07). Run `edface.ps1 -Seconds 45` and go on only when it prints AHEAD. On 12-07 a charge started with the target straight behind because an orange HUD marker looked centred.
+4. Throttle up first (`SetSpeed100`). A charge from a standstill does not engage, and cutting the throttle during a charge stalls it with "Throttle up to engage".
+5. `HyperSuperCombination` (J). Keep the target centred through the whole charge until the jump starts: `edtrack.ps1 -Seconds 25 -UntilChargeEnds`. Never steer once the charge ends. edtrack prints LOST and exits 3 when it sees no dot for 10 readings.
+6. The moment the jump starts, `SetSpeedZero`, so the ship arrives slow.
+7. `edstate.ps1 -WaitFor FSDJump -TimeoutSec 90`. Report the system, star class and fuel.
 
-`edhop.ps1` does all of this after scooping. `edhop.ps1 -NoJump` stops before the charge so you can check the target is centred and unobscured first.
+`edhop.ps1` does all of this after scooping, and will not press J unless edface reports AHEAD. Right after a launch (normal space, no star to scoop) use `edhop.ps1 -FromNormal`. `edhop.ps1 -NoJump` stops before the charge so you can check the target is centred and unobscured first.
 
 ## Arrival and fuel scoop
 
@@ -52,8 +53,11 @@ The charge puts a NEW cyan dot on the compass: the escape vector. It is not the 
 ## Supercruise approach and drop
 
 - `edface.ps1 -Approach -Throttle SetSpeed50` keeps the target ahead and presses J when DISENGAGE shows. Read the HUD label with `edfollow.ps1 -Name '<label start>'` when the compass reader struggles against a bright planet.
-- With the station locked and centred at 75%, supercruise assist drops the ship at the station by itself (journal SupercruiseDestinationDrop). This is how the player flies it, and it worked for Claude on 2026-12-06.
-- "PRESS [J] TO DISENGAGE" is small blue text just above the compass (about y 505 of the 720 client), not mid-screen. `Test-EdDisengage` in edocr.ps1 reads that band at 3x.
+- Check the `assists` line of `edstate.ps1` first. Without supercruise assist fitted, the ship never drops by itself: press J at DISENGAGE. The journal writes SupercruiseDestinationDrop for every drop at a targeted station, manual ones too, so that event never proves an assist flew.
+- Speed falls with distance (the player's rule). 75% only for long cruises; 50% from a few kLs; 25% (`SetSpeed25`) inside about 1,800 Ls. 44c at 872 Ls overshot twice; 50% then 25% brought the ship from 38c down to 72 km/s at 2 Mm and the prompt came at 936 km.
+- One loop for the whole final approach: it steers the compass dot, watches for DISENGAGE and screenshots. A gap in steering in the last minute flew the ship past. The compass is the truth for alignment: with head look drift the station marker sits off centre while the dot is centred.
+- A station close to its planet moves fast: under 3 Mm it can slide 90 degrees off the nose. Keep the loop running and turn with it; do not stop at zero throttle out there.
+- "PRESS [J] TO DISENGAGE" is small blue text just above the compass (about y 505 of the 720 client), not mid-screen. Windows OCR of the HUD returned empty text on 2026-12-07, so `Test-EdDisengage` now counts bright blue pixels in the band x 440 to 840, y 484 to 528 (`Get-EdBlueCount`): baseline about 8, the prompt gave 77, the test fires above 60. OCR of the band is only the fallback. Call it every 0.5 s.
 - J with no locked destination in range drops the ship in open space ("No destination lock"). Check the target panel shows the station first.
 - Press J for DISENGAGE in the same command that watches for it. A screenshot round trip takes 16 to 19 s and overshoots by hundreds of km. What worked from 185 km: one command that presses SetSpeed100 and J, waits for the supercruise flag, sets zero, waits 2.5 s, presses J.
 - A dotted target circle means the target is behind the planet. Climb away to 1 to 2 Ls and arc round the limb until the circle is solid. Never steer at the compass dot while it is dotted: the dot points through the planet.
@@ -64,7 +68,7 @@ The charge puts a NEW cyan dot on the compass: the escape vector. It is not the 
 
 ## Dock
 
-1. Within 7.5 km, request docking: left panel CONTACTS tab, the station row, REQUEST DOCKING (or COVAS). DockingDenied with Reason Distance just after the drop is normal: fly at the station about 20 s and ask again. Sometimes the request goes out by itself after the drop (COVAS or EDCoPilot); check the journal before asking twice. Once granted: `SetSpeedZero` and hands off; the Advanced Docking Computer flies.
+1. Throttle to zero the moment the ship is inside 7.5 km (the player's rule), then request docking: `FocusLeftPanel`, `CycleNextPanel` twice to CONTACTS, the station is the first row, `UI_Right` to REQUEST DOCKING, `UI_Select` (or COVAS). Keeping 50% on through the request carried the ship from 6.75 km back out to 7.84 km. DockingDenied with Reason Distance just after the drop is normal: fly at the station about 20 s and ask again. Sometimes the request goes out by itself after the drop (COVAS or EDCoPilot); check the journal before asking twice. Once granted: `SetSpeedZero` and hands off; the Advanced Docking Computer flies.
 2. Journal Music "DockingComputer" means auto dock engaged. Nothing within 10 s: check the docking computer's health in the right panel MODULES; at 0% Reboot/Repair revives it.
 3. Distance to the station growing means it is not docking: `SetSpeedZero` at once.
 4. Settlements: hardpoints retracted and confirmed first, request before getting close, never hover over a pad without permission. Weapons detected makes the settlement hostile and its turrets fire.

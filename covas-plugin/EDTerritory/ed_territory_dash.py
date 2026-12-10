@@ -44,6 +44,9 @@ import ed_territory_seed as tseed
 import ed_territory_plans as tplans
 import ed_territory_update as tupdate
 import ed_territory_missions as tmissions
+import ed_territory_active as tactive
+import ed_territory_market as tmarket
+import ed_territory_focus as tfocus
 import ed_territory_route as troute
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -129,6 +132,7 @@ DASH_COMMANDS = [   # in the order a session runs: where am I, the campaign, goa
     ("/target add|remove NAME", "Edit the target list", "/target add "),
     ("/plans", "Campaign plans and today's missions", "/plans"),
     ("/missions", "The best missions to take for the campaigns, nearest first", "/missions"),
+    ("/active", "Missions you carry now, what they need and the nearest markets for their goods", "/active"),
     ("/review [system]", "Review the campaign plans on fresh data", "/review"),
     ("/goal", "Goal status", "/goal"),
     ("/goal start COUNT ACTIVITY", "Start a personal goal (missions, trade, data, organic, bounties)", "/goal start "),
@@ -155,6 +159,7 @@ COVAS_COMMANDS = [
     ("check my missions", "Review your missions against the campaign", "check my missions"),
     ("campaign plans", "Today's missions for the active plans", "campaign plans"),
     ("best missions", "The best missions to take for the campaigns", "best missions"),
+    ("active missions", "What your missions need and where to buy it", "active missions"),
     ("review the campaign", "Review the plans on fresh data", "review the campaign"),
     ("goal status", "How the goal is going", "goal status"),
     ("run the simulator", "BGS simulator for this system", "run the simulator"),
@@ -169,6 +174,8 @@ CLAUDE_COMMANDS = [   # the elite-territory skill's commands (ed_territory.py), 
     ("changes", "What moved since the last check"),
     ("campaign", "Show or set campaign fields"), ("targets [add|remove|clear|next]", "The target list"),
     ("log SYSTEM FACTION ACTIVITY", "Log manual work"),
+    ("active", "Missions you carry now, what they need and the nearest markets for their goods"),
+    ("sweep [--power P]", "Rank every rival system on a power's border"),
     ("plans [apply|review|switch|auto on|off]", "Campaign plans from a sweep, and the daily review"), ("goal [ACTIVITY COUNT]", "Personal or squadron goals"),
     ("simulate [system]", "Run strategies against a system or scenario"), ("scenario [system]", "Export a scenario from live data"),
     ("strategies", "List built-in strategies"), ("powerplay [system]", "Simulate Powerplay weeks"),
@@ -575,13 +582,37 @@ class Dashboard:
         name = tmap.check_plot_name(body.get("system"), self.data_dir)
         if not name:
             return {"ok": False, "error": "Refused: not a known system name."}
+        return self._plot_via_covas(name)
+
+    def _plot_via_covas(self, name: str) -> dict:
+        """Hand one plot to COVAS:NEXT. It types into the galaxy map, so Elite
+        has to be in front: bring it forward first, because Windows refuses
+        COVAS:NEXT the switch while the dashboard window is in use."""
         if not self.send_to_covas:
             return {"ok": True, "mode": "copy", "system": name}
+        try:
+            focus = tfocus.focus_game()
+        except Exception:
+            focus = "refused"
         try:
             self.send_to_covas(tmap.plot_message(name))
         except Exception as e:
             return {"ok": True, "mode": "copy", "system": name, "note": f"Could not reach COVAS:NEXT ({e})."}
-        return {"ok": True, "mode": "covas", "system": name}
+        out = {"ok": True, "mode": "covas", "system": name, "focus": focus}
+        if focus == "refused":
+            out["note"] = "Windows would not bring Elite to the front. Click into the game now so COVAS:NEXT can type the route."
+        elif focus == "not running":
+            out["note"] = "Elite is not running, so COVAS:NEXT cannot plot in game."
+        return out
+
+    def active_plot(self, body: dict) -> dict:
+        """Plot one leg of an active mission: a market or a mission station
+        from the last active board (Ardent can name systems the map data
+        lacks), else any name the map check passes. One route per click."""
+        name = tactive.known_name(body.get("system")) or tmap.check_plot_name(body.get("system"), self.data_dir)
+        if not name:
+            return {"ok": False, "error": "Refused: not a system from your active missions."}
+        return self._plot_via_covas(name)
 
     def map_ask(self, body: dict) -> dict:
         """Ask the advisor about the sector around a system: one chat message
@@ -698,6 +729,8 @@ class Dashboard:
                 return tplans.plans_text(self.data_dir, arg or None)
             if cmd == "missions":
                 return tmissions.board_text(self.data_dir, limit=10)
+            if cmd == "active":
+                return tactive.board_text(self.data_dir, limit=10)
             if cmd == "review":
                 return tplans.run_review(self.data_dir, arg or None)
             if cmd == "squadron":
@@ -890,6 +923,17 @@ def _make_handler(dash: Dashboard):
                 return dict(tmap.current_route(), covas=bool(dash.send_to_covas))
             if path == "/api/missions":
                 return tmissions.board(dash.data_dir)
+            if path == "/api/active":
+                return tactive.board(dash.data_dir, markets=q.get("markets") != "0")
+            if path == "/api/market/best":
+                return tmarket.best(dash.data_dir, refresh=q.get("refresh") == "1")
+            if path == "/api/market/station":
+                return tmarket.station(_num(q.get("id"), 1, 1e13, 0), _clean(q.get("system"), 64),
+                                       _clean(q.get("station"), 80), dash.data_dir)
+            if path == "/api/market/commodities":
+                return {"rows": tmarket.commodities(dash.data_dir)}
+            if path == "/api/market/commodity":
+                return tmarket.commodity(_clean(q.get("key"), 60), dash.data_dir, _clean(q.get("near"), 64) or None)
             if path == "/api/map/saferoute":
                 pw = _clean(q.get("powers"), 10) or "rivals"
                 fac = q.get("factions") not in ("0", "false")
@@ -941,6 +985,10 @@ def _make_handler(dash: Dashboard):
                 return {"text": core.changes(dash.data_dir)}
             if path == "/api/map/plot":
                 return dash.map_plot(body)
+            if path == "/api/active/plot":
+                return dash.active_plot(body)
+            if path == "/api/market/sell_at":
+                return tmarket.set_sell_at(body.get("market_id"), dash.data_dir)
             if path == "/api/map/color":
                 return dash.map_color(body)
             if path == "/api/map/saferoute":

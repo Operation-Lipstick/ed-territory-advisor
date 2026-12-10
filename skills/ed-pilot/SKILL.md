@@ -9,6 +9,7 @@ Fly Elite Dangerous for the player when asked, by keyboard, confirming every ste
 
 ## Rules
 
+- **Check the ship's assists first.** Every time the skill is called, run `edstate.ps1` and read its `assists` line (supercruise assist, docking computer, AFMU, fuel scoop, from the newest journal Loadout). Plan only with what is fitted, switched on and working: without supercruise assist the ship never drops by itself, and without a docking computer you fly the docking yourself. Read it again after a ship swap or a game restart. SupercruiseDestinationDrop in the journal does not mean an assist flew; it is written for manual drops too.
 - **One controller.** Either COVAS:NEXT flies or Claude flies, never both. COVAS by default for routine route following; Claude when COVAS is stuck or the player asks. Before sending keys make sure COVAS is not flying (ask, or tell it to stop with `edcovas.ps1 "..."`). If the screen, a menu or the ship does something you did not send, someone else is driving: stop at once and ask.
 - **Only while the player is present.** Ask before bringing Elite to the front in a new session: Elite takes input only while its window is in front. With the player at the PC, chain as many steps as the request needs without asking between them, and stop if they say stop or leave.
 - **edkey for every game key.** `edkey.ps1 action:<Name>` (held scan-code keys, looked up in the live binds file). Never raw letters, never cua-driver key presses (they drop silently).
@@ -64,7 +65,7 @@ Older steering scripts kept for comparison: `edmarker.ps1` (centres the on-scree
 
 ## Flying loop
 
-1. `edstate.ps1`: system, GUI, flags, fuel, target.
+1. `edstate.ps1`: system, GUI, flags, fuel, target, and the assists fitted.
 2. `edlearn.ps1 advise <action>` for the next manoeuvre; pick the method.
 3. Send it (a script, or `edkey.ps1` keys from procedures.md).
 4. Confirm from the files (`edstate.ps1 -WaitFor ...`). The game can lag a few seconds; wait before a retry, or a key lands twice.

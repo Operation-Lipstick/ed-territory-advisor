@@ -49,6 +49,33 @@ STATE_TIPS = {
 CONFLICT_STATES = {"war", "civilwar"}
 
 
+# The game's mission board tabs, and which of them each suggested kind of work falls under.
+CATEGORIES = ["combat", "transportation", "freelance", "infiltration", "support", "thargoid"]
+CAT_WORDS = [
+    (("thargoid",), ["thargoid"]),
+    (("any missions", "missions for", "missions,", "every mission"), ["combat", "transportation", "freelance",
+                                                                     "infiltration", "support"]),
+    (("hack", "settlement", "infiltrat", "sabotage", "theft", "heist"), ["infiltration"]),
+    (("conflict", "massacre", "assassin", "combat", "bount", "kill"), ["combat"]),
+    (("salvage", "exploration", "organic", "mining", "scan"), ["freelance"]),
+    (("courier", "cargo", "delivery", "source and return", "passenger", "hauling", "trade", "goods", "smuggl"),
+     ["transportation"]),
+    (("rescue", "donat", "evacuat", "reboot"), ["support"]),
+]
+
+
+def categories(take: list[str]) -> list[str]:
+    """Board tabs that the suggested work of one row falls under, in tab order."""
+    got: set[str] = set()
+    for t in take or []:
+        low = str(t).lower()
+        for words, cats in CAT_WORDS:
+            if any(w in low for w in words):
+                got.update(cats)
+                break
+    return [c for c in CATEGORIES if c in got]
+
+
 def _norm(s: str) -> str:
     return "".join(c for c in (s or "").lower() if c.isalnum())
 
@@ -216,6 +243,8 @@ def board(data_dir: str | None = None, here: dict | None = None) -> dict:
         th = {}
     for r in out_rows:
         r["threat"] = th.get(r["system"])
+        r["categories"] = categories(r.get("take") or [])
+        r["take_cats"] = [categories([t]) for t in r.get("take") or []]
     return {"rows": out_rows, "never": list(never.values()), "open": _review_open(data_dir, ours, never),
             "here": here.get("name") if here else None, "basis": rec.get("basis") or [], "hint": None,
             "note": "Map data includes unverified feed and dump data. Brief a system before a big push."}

@@ -905,7 +905,7 @@
     if (safeCfg().on) { withMap((m) => { m.routeTo(system); return true; }); return; }
     try {
       const d = await api("/api/map/plot", { system });
-      if (d.mode === "covas") { note("#ms-note", `Sent to COVAS:NEXT: plot a route to ${d.system}.`); return; }
+      if (d.mode === "covas") { note("#ms-note", `Sent to COVAS:NEXT: plot a route to ${d.system}.${d.note ? " " + d.note : ""}`, d.focus === "refused" || d.focus === "not running"); return; }
       try { await navigator.clipboard.writeText(d.system); note("#ms-note", `COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
       catch (e) { note("#ms-note", `COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
     } catch (e) { note("#ms-note", e.message, true); }
@@ -913,6 +913,7 @@
 
   async function loadMissions() {
     setSafe(!!safeCfg().on);
+    loadActive();             // on top of the tab, and its market lookup is the slow part
     let b;
     try { b = await api("/api/missions"); } catch (e) { note("#ms-note", e.message, true); return; }
     note("#ms-note", "");
@@ -921,9 +922,20 @@
     const nv = clear($("#ms-never"));
     if (!b.never.length) nv.append(el("li", { class: "empty" }, "No enemy faction set."));
     b.never.forEach((t) => nv.append(el("li", {}, t)));
+    msData = b;
+    renderBest();
+  }
+  let msData = null, msCat = "all";
+  function renderBest() {
+    const b = msData || { rows: [] };
+    const inCat = (r, k) => (r.categories || []).includes(k);
+    catButtons($("#ms-cats"), b.rows, msCat, inCat, (k) => { msCat = k; renderBest(); });
     const ol = clear($("#ms-rows"));
     if (!b.rows.length) ol.append(el("li", { class: "empty" }, b.hint || "Nothing to recommend right now."));
-    for (const r of b.rows) {
+    const list = msCat === "all" ? b.rows : b.rows.filter((r) => inCat(r, msCat));
+    if (b.rows.length && !list.length) ol.append(el("li", { class: "empty" }, `No ${catName(msCat)} work suggested near you right now.`));
+    for (const r of list) {
+      const take = msCat === "all" ? (r.take || []) : (r.take || []).filter((t, i) => ((r.take_cats || [])[i] || []).includes(msCat));
       const dist = r.dist === null || r.dist === undefined ? "" : r.dist < 0.05 ? "you are here" : `${r.dist.toLocaleString()} ly`;
       const li = el("li", {},
         el("div", { class: "p-head" },
@@ -940,23 +952,323 @@
         el("p", { class: "p-line ms-who" }, r.work_for
           ? `Work for ${r.work_for}${r.work_for_inf != null ? ` (${pct(r.work_for_inf)})` : ""}.`
           : r.verb === "ACQUIRE" || r.verb === "UNDERMINE" ? "Powerplay work: any faction." : "No faction to back is known here yet."),
-        r.take && r.take.length ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Take "), r.take.join(", ")) : null,
+        take.length ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Take "), take.join(", ")) : null,
         r.skip && r.skip.length ? el("p", { class: "p-line ms-skip" }, el("b", { class: "ms-k" }, "Skip "), r.skip.join(", ")) : null,
         r.stations && r.stations.length ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Stations "), `${r.stations.join(", ")} (where you docked before)`) : null,
         (r.states || []).map((t) => el("p", { class: "p-line ms-state" }, t)),
         r.quota && r.quota.length ? [el("p", { class: "p-line" }, "Today, for the whole squadron:"), el("ul", { class: "p-today" }, r.quota.map((t) => el("li", {}, t)))] : null);
       ol.append(li);
     }
+  }
+
+  // Active missions: what each needs, progress, time left, and for goods to find the nearest
+  // markets ranked by the whole trip. Legs plot one at a time (the game takes one destination).
+  async function activePlot(system) {
+    if (safeCfg().on) { withMap((m) => { m.routeTo(system); return true; }); return; }
+    const say = (t, bad) => { note("#ac-note", t, bad); toast(t, bad); };
+    try {
+      const d = await api("/api/active/plot", { system });
+      if (d.mode === "covas") { say(`Sent to COVAS:NEXT: plot a route to ${d.system}.${d.note ? " " + d.note : ""}`, d.focus === "refused" || d.focus === "not running"); return; }
+      try { await navigator.clipboard.writeText(d.system); say(`COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
+      catch (e) { say(`COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
+    } catch (e) { say(e.message, true); }
+  }
+  function leftText(s) {
+    if (s === null || s === undefined) return "";
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return h ? `${h} h ${m} min left` : `${m} min left`;
+  }
+  const fmt = (n) => Number(n || 0).toLocaleString();
+  async function loadActive() {
     const op = clear($("#ms-open"));
-    if (!b.open.length) op.append(el("li", { class: "empty" }, "No open missions recorded. They show here after you accept missions with the advisor running."));
-    for (const m of b.open) {
-      op.append(el("li", { class: "ms-" + m.verdict },
-        el("b", {}, m.verdict === "hurts" ? "Hurts " : m.verdict === "helps" ? "Helps " : "Neutral "),
-        `${m.mission}${m.system ? " from " + m.system : ""}. ${m.why}`));
+    op.append(el("li", { class: "empty" }, "Reading your missions and looking up markets."));
+    let b;
+    try { b = await api("/api/active"); } catch (e) { clear(op); note("#ac-note", e.message, true); return; }
+    clear(op);
+    const sh = b.ship || {};
+    note("#ac-note", sh.known ? `Ship: ${sh.model}, pad ${sh.pad_text}, ${sh.cargo || 0} t cargo, ${sh.jump || "?"} ly jump.` : "Ship not known yet: markets assume a large pad.");
+    $("#ac-basis").textContent = b.note || "";
+    acData = b;
+    renderCats();
+    renderActive();
+  }
+  // The game's mission board tabs. Each shows how many of your missions are of that type.
+  const AC_CATS = [["all", "All"], ["combat", "Combat"], ["transportation", "Transportation"], ["freelance", "Freelance"],
+    ["infiltration", "Infiltration"], ["support", "Support"], ["thargoid", "Thargoid"]];
+  let acData = null, acCat = "all";
+  // One row of type buttons: `has(item, k)` says whether an item belongs to type k.
+  function catButtons(box, items, cur, has, pick) {
+    clear(box);
+    for (const [k, label] of AC_CATS) {
+      const n = k === "all" ? items.length : items.filter((x) => has(x, k)).length;
+      box.append(el("button", { class: "btn small ghost ac-cat" + (n ? "" : " zero"), type: "button", role: "tab",
+        "aria-selected": String(cur === k), onclick: () => pick(k) }, label, el("span", { class: "ac-n" }, String(n))));
     }
   }
+  const catName = (k) => AC_CATS.find((c) => c[0] === k)[1].toLowerCase();
+  function renderCats() {
+    catButtons($("#ac-cats"), (acData && acData.missions) || [], acCat, (m, k) => m.category === k,
+      (k) => { acCat = k; renderCats(); renderActive(); });
+  }
+  function renderActive() {
+    const op = clear($("#ms-open"));
+    const all = (acData && acData.missions) || [];
+    if (!all.length) { op.append(el("li", { class: "empty" }, "No active missions in the journal.")); return; }
+    const list = acCat === "all" ? all : all.filter((m) => m.category === acCat);
+    if (!list.length) { op.append(el("li", { class: "empty" }, `No ${catName(acCat)} missions right now.`)); return; }
+    for (const m of list) {
+      const urgent = m.left_s !== null && m.left_s < 3 * 3600;
+      const meta = [leftText(m.left_s), m.reward ? `${fmt(m.reward)} cr` : "", m.wing ? "wing" : ""].filter(Boolean).join(", ");
+      const li = el("li", { class: "ms-" + m.verdict },
+        el("div", { class: "p-head" },
+          el("span", { class: "p-name" }, m.title),
+          el("span", { class: "p-state " + (m.verdict === "helps" ? "won" : m.verdict === "hurts" ? "hurt" : "") }, m.verdict),
+          el("span", { class: "p-meta" + (urgent ? " ac-urgent" : "") }, meta)),
+        el("p", { class: "p-line" }, `${m.what}. ${m.why}${m.target_faction && m.target_faction !== m.faction ? ` Its effects also land on ${m.target_faction}.` : ""}`),
+        m.commodity && m.count ? el("p", { class: "p-line ms-who" },
+          el("b", { class: "ms-k" }, "Needs "),
+          `${fmt(m.count)} ${m.commodity}: ${fmt(m.delivered)} delivered, ${fmt(m.in_hold)} in your hold, ${fmt(m.need)} still to get.`) : null,
+        m.kills ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Kills "), String(m.kills)) : null,
+        m.passengers ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Passengers "), String(m.passengers)) : null,
+        m.dest_system ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Hand in "),
+          `${m.dest_station ? m.dest_station + ", " : ""}${m.dest_system}`
+          + (m.dest_dist === null || m.dest_dist === undefined ? "" : m.dest_dist < 0.05 ? " (you are here)" : ` (${m.dest_dist} ly)`))
+          : m.from_place ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Hand in "),
+            `${m.from_place} (where you took it)`) : null,
+        m.dest_system && m.from_place && !(m.from_station && m.from_station === m.dest_station)
+          ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Taken at "), m.from_place) : null);
+      if (m.legs && m.legs.length) {
+        li.append(el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Route "),
+          m.legs.map((lg, i) => el("span", { class: "ac-leg" },
+            `${i ? " then " : ""}${lg.why} at ${lg.station ? lg.station + ", " : ""}${lg.to} `,
+            lg.enemy ? el("span", { class: "ac-enemy-tag", title: lg.enemy }, "Enemy") : null,
+            lg.here ? el("span", { class: "p-meta" }, "(here)") :
+              lg.plottable ? el("button", { class: "btn small", type: "button", onclick: () => activePlot(lg.to) }, safeCfg().on ? "Safe route" : "Plot") : null))));
+      }
+      const src = m.sources;
+      if (src) {
+        if (!src.rows.length) li.append(el("p", { class: "p-line ms-skip" }, src.note || "No market found."));
+        else {
+          li.append(el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Where to buy "), `${src.searched}, fitting your pad, best trip first.`,
+            src.rows.some((r) => r.enemy) ? " Markets marked Enemy are in hostile space or held by the target: avoid them." : ""));
+          const heads = ["Station", "System", "From you", "To hand-in", "From star", "Stock", "Price", "Runs", "Data", "Threat", ""];
+          const tb = el("table", { class: "ac-mk" }, el("thead", {}, el("tr", {}, heads.map((h) => el("th", {}, h)))));
+          const body = el("tbody");
+          for (const r of src.rows) {
+            body.append(el("tr", { class: r.enemy ? "ac-enemy" : "" },
+              el("td", {}, r.enemy ? el("span", { class: "ac-enemy-tag", title: r.enemy }, "Enemy") : null, `${r.station} (${r.pad})`, r.body ? el("div", { class: "ac-body" }, `on ${r.body}`) : null), el("td", {}, r.system),
+              el("td", {}, r.dist_here !== null ? `${r.dist_here} ly` : "?"),
+              el("td", {}, r.dist_dest !== null ? `${r.dist_dest} ly` : "?"),
+              el("td", {}, `${fmt(r.ls)} ls`),
+              el("td", { class: r.stock < (m.need || 0) ? "ac-low" : "" }, fmt(r.stock)),
+              el("td", {}, `${fmt(r.price)} cr`), el("td", {}, String(r.runs)),
+              el("td", { class: r.age_days > 14 ? "ac-old" : "" }, r.updated),
+              el("td", {}, r.threat ? el("span", { class: `ms-threat lv-${r.threat.level}`, title: (r.threat.why || []).join("; ") || "Nothing known against you here" }, r.threat.level) : ""),
+              el("td", {}, el("button", { class: "btn small ghost", type: "button", onclick: () => activePlot(r.system) }, "Plot"))));
+            if (r.enemy) body.append(el("tr", { class: "ac-notes ac-enemy-why" }, el("td", { colspan: "11" }, `Enemy ground, avoid: ${r.enemy}.`)));
+            const rest = (r.notes || []).filter((t) => !/campaign target/.test(t) || !r.enemy);
+            if (rest.length) body.append(el("tr", { class: "ac-notes" }, el("td", { colspan: "11" }, rest.join(" "))));
+          }
+          tb.append(body);
+          li.append(tb);
+        }
+      }
+      op.append(li);
+    }
+  }
+
   loaders.missions = loadMissions;
   $("#ms-refresh").addEventListener("click", loadMissions);
+  $("#ac-refresh").addEventListener("click", loadActive);
+
+  // ------------------------------------------------------------ market ---
+  // Best goods to sell at your station (nearest seller and its alignment for each),
+  // a commodity search, and any station's full rates in a side panel.
+  const MK = { best: null, poll: 0, names: [], open: {} };
+  const cr = (v) => (v === null || v === undefined) ? "" : fmtNum(v);
+  const ageText = (d, day) => d === null || d === undefined ? "" : d < 1 ? "today" : `${Math.round(d)} d old` + (day ? ` (${day})` : "");
+
+  function stanceTag(a) {
+    a = a || {};
+    const cls = a.stance === "ours" ? "mk-ours" : a.stance === "enemy" ? "mk-enemy" : "mk-neutral";
+    const word = a.stance === "ours" ? "Ours" : a.stance === "enemy" ? "Enemy" : "Neutral";
+    return el("span", { class: "mk-stance " + cls, title: a.stance_text || "" }, word);
+  }
+
+  function alignCell(a) {
+    a = a || {};
+    return el("div", { class: "mk-align" },
+      stanceTag(a),
+      el("span", { class: "mk-fac" }, a.faction || "Unknown faction"),
+      el("span", { class: "mk-sub" }, [a.allegiance, a.government].filter(Boolean).join(", ")));
+  }
+
+  function stationLink(r) {
+    return el("button", { class: "mk-link", type: "button", title: "Show this station's rates",
+      onclick: () => openStation(r.market_id, r.system, r.station) }, r.station);
+  }
+
+  function placeCell(r) {
+    return el("div", { class: "mk-place" }, stationLink(r),
+      el("span", { class: "mk-sub" }, `${r.system}, ${r.ly} ly, ${fmtNum(r.ls)} ls, pad ${r.pad}`));
+  }
+
+  async function loadMarket(refresh) {
+    clearTimeout(MK.poll);
+    let j;
+    try { j = await api("/api/market/best" + (refresh ? "?refresh=1" : "")); }
+    catch (e) { note("#mk-note", e.message, true); return; }
+    const sel = $("#mk-at");
+    clear(sel);
+    for (const s of j.stations || []) sel.append(el("option", { value: s.market_id }, s.label));
+    if (j.target) sel.value = String(j.target.market_id);
+    if (j.state === "none") { note("#mk-note", j.note || ""); return; }
+    if (j.state === "working") {
+      note("#mk-note", `Checking markets near ${j.target.station}: ${j.done || 0} of ${j.total || "?"} goods`);
+      MK.poll = setTimeout(() => loadMarket(false), 2000);
+      if (!MK.best) return;
+    } else if (j.state === "error") {
+      note("#mk-note", j.error || "Market lookup failed.", true);
+      return;
+    } else {
+      note("#mk-note", "");
+      MK.best = j.result;
+    }
+    renderBest();
+    if (!MK.names.length) loadNames();
+  }
+
+  function renderBest() {
+    const res = MK.best;
+    if (!res) return;
+    const f = ($("#mk-filter").value || "").toLowerCase();
+    $("#mk-basis").textContent =
+      `${res.target.station} prices from ${res.target_source}, ${res.target_updated} UTC. ` +
+      `Sellers within ${res.searched_ly} ly that fit your ${res.ship.model || "ship"} (pad ${res.ship.pad_text}), ` +
+      `fleet carriers left out, nearest first. Their prices come from players' uploads; the age is on each. ` +
+      (res.skipped ? `${res.skipped} goods it buys have no seller in range.` : "");
+    const tb = clear($("#mk-best tbody"));
+    for (const r of res.rows) {
+      if (f && !(r.name.toLowerCase().includes(f) || r.category.toLowerCase().includes(f)
+        || r.sources.some((s) => s.station.toLowerCase().includes(f) || s.system.toLowerCase().includes(f)))) continue;
+      const n = r.nearest;
+      const open = !!MK.open[r.key];
+      const tr = el("tr", { class: r.profit > 0 ? "" : "mk-loss" },
+        el("td", {}, el("div", { class: "mk-good" }, r.name), el("span", { class: "mk-sub" }, r.category)),
+        el("td", { class: "num" }, cr(r.sell), el("span", { class: "mk-sub" }, `wants ${cr(r.demand)}`)),
+        el("td", { class: "num mk-profit" + (r.profit > 0 ? "" : " neg") }, (r.profit > 0 ? "+" : "") + cr(r.profit),
+          r.hold_profit ? el("span", { class: "mk-sub" }, `${cr(r.hold_profit)} a hold`) : null),
+        el("td", {}, placeCell(n)),
+        el("td", { class: "num" }, cr(n.price), el("span", { class: "mk-sub" }, ageText(n.age_days, n.updated))),
+        el("td", { class: "num" }, cr(n.stock)),
+        el("td", {}, alignCell(n.align)),
+        el("td", {}, r.sources.length > 1 ? el("button", { class: "btn ghost small", type: "button",
+          onclick: () => { MK.open[r.key] = !open; renderBest(); } }, open ? "Less" : `${r.sources.length - 1} more`) : null));
+      tb.append(tr);
+      if (open) {
+        for (const s of r.sources.slice(1)) {
+          tb.append(el("tr", { class: "mk-alt" },
+            el("td", {}, ""), el("td", {}, ""),
+            el("td", { class: "num mk-profit" + (r.sell - s.price > 0 ? "" : " neg") }, (r.sell - s.price > 0 ? "+" : "") + cr(r.sell - s.price)),
+            el("td", {}, placeCell(s)),
+            el("td", { class: "num" }, cr(s.price), el("span", { class: "mk-sub" }, ageText(s.age_days, s.updated))),
+            el("td", { class: "num" }, cr(s.stock)),
+            el("td", {}, alignCell(s.align)), el("td", {}, "")));
+        }
+      }
+    }
+  }
+
+  async function loadNames() {
+    try { MK.names = (await api("/api/market/commodities")).rows || []; } catch (e) { return; }
+    const dl = clear($("#mk-names"));
+    for (const c of MK.names) dl.append(el("option", { value: c.name }));
+  }
+
+  async function searchCommodity(text) {
+    const t = (text || "").trim().toLowerCase();
+    if (!t) return;
+    const hit = MK.names.find((c) => c.name.toLowerCase() === t)
+      || MK.names.find((c) => c.name.toLowerCase().startsWith(t))
+      || MK.names.find((c) => c.name.toLowerCase().includes(t));
+    const key = hit ? hit.key : t.replace(/[^a-z0-9]/g, "");
+    const box = $("#mk-found");
+    box.hidden = false;
+    clear(box).append(el("p", { class: "note" }, `Looking up ${hit ? hit.name : text}...`));
+    let j;
+    try { j = await api("/api/market/commodity?key=" + encodeURIComponent(key)); }
+    catch (e) { clear(box).append(el("p", { class: "note err" }, e.message)); return; }
+    clear(box);
+    box.append(el("h2", {}, j.name, el("small", {}, ` around ${j.origin}, within ${j.ly} ly`),
+      el("button", { class: "btn ghost small mk-close", type: "button", onclick: () => { box.hidden = true; } }, "Close")));
+    if (j.at_target) {
+      box.append(el("p", { class: "plans-status" },
+        `${j.at_target.station}: ` + (j.at_target.sell ? `buys at ${cr(j.at_target.sell)} (wants ${cr(j.at_target.demand)})` : "does not buy it")
+        + (j.at_target.stock ? `, sells at ${cr(j.at_target.buy)} (${cr(j.at_target.stock)} in stock)` : "") + "."));
+    }
+    const table = (rows, head, priceKey, qtyKey, qtyHead) => {
+      if (!rows.length) return el("p", { class: "empty" }, "None in range that fits your ship.");
+      return el("table", { class: "grid mk-grid" },
+        el("thead", {}, el("tr", {}, el("th", {}, head), el("th", { class: "num" }, "Price"), el("th", { class: "num" }, qtyHead),
+          el("th", { class: "num" }, "Distance"), el("th", {}, "Alignment"))),
+        el("tbody", {}, rows.map((r) => el("tr", {},
+          el("td", {}, placeCell(r)),
+          el("td", { class: "num" }, cr(r[priceKey] || r.price), el("span", { class: "mk-sub" }, ageText(r.age_days, r.updated))),
+          el("td", { class: "num" }, cr(r[qtyKey])),
+          el("td", { class: "num" }, `${r.ly} ly`),
+          el("td", {}, alignCell(r.align))))));
+    };
+    box.append(el("div", { class: "mk-two" },
+      el("div", {}, el("h3", {}, "Buy from"), table(j.buy_from, "Station", "price", "stock", "Stock")),
+      el("div", {}, el("h3", {}, "Sell to"), table(j.sell_to, "Station", "price", "demand", "Demand"))));
+  }
+
+  async function openStation(id, system, station) {
+    const d = $("#mk-station");
+    d.hidden = false;
+    clear(d).append(el("p", { class: "note" }, `Loading ${station}...`));
+    let j;
+    try {
+      j = await api(`/api/market/station?id=${encodeURIComponent(id)}&system=${encodeURIComponent(system || "")}&station=${encodeURIComponent(station || "")}`);
+    } catch (e) { clear(d).append(el("p", { class: "note err" }, e.message)); return; }
+    clear(d);
+    const a = j.align || {};
+    const filter = el("input", { class: "mk-filter", placeholder: "Filter goods", maxlength: "40" });
+    const body = el("div", { class: "mk-rates" });
+    const draw = () => {
+      const f = (filter.value || "").toLowerCase();
+      const keep = (i) => !f || i.name.toLowerCase().includes(f) || i.category.toLowerCase().includes(f);
+      const tbl = (rows, sells) => el("table", { class: "grid mk-grid" },
+        el("thead", {}, el("tr", {}, el("th", {}, "Commodity"), el("th", {}, "Type"),
+          el("th", { class: "num" }, sells ? "Buy price" : "Sell price"), el("th", { class: "num" }, sells ? "Stock" : "Demand"))),
+        el("tbody", {}, rows.filter(keep).map((i) => el("tr", {},
+          el("td", {}, i.name), el("td", { class: "mk-sub" }, i.category),
+          el("td", { class: "num" }, cr(sells ? i.buy : i.sell)), el("td", { class: "num" }, cr(sells ? i.stock : i.demand))))));
+      clear(body).append(
+        el("h3", {}, `It sells (${j.sells.length})`), tbl(j.sells, true),
+        el("h3", {}, `It buys (${j.buys.length})`), tbl(j.buys, false));
+    };
+    filter.addEventListener("input", draw);
+    d.append(
+      el("div", { class: "mk-dhead" },
+        el("div", {}, el("h2", {}, j.station), el("p", { class: "mk-sub" }, j.system)),
+        el("button", { class: "btn ghost small", type: "button", onclick: () => { d.hidden = true; } }, "Close")),
+      alignCell(a),
+      a.stance_text ? el("p", { class: "mk-sub" }, a.stance_text) : null,
+      el("p", { class: "plans-status" }, `Prices from ${j.source}, ${j.updated} UTC` + (j.age_days !== null ? ` (${ageText(j.age_days)})` : "") + "."),
+      filter, body);
+    draw();
+  }
+
+  loaders.market = () => loadMarket(false);
+  $("#mk-refresh").addEventListener("click", () => { MK.best = null; loadMarket(true); });
+  $("#mk-filter").addEventListener("input", renderBest);
+  $("#mk-search").addEventListener("submit", (e) => { e.preventDefault(); searchCommodity($("#mk-q").value); });
+  $("#mk-at").addEventListener("change", async (e) => {
+    try { await api("/api/market/sell_at", { market_id: Number(e.target.value) }); } catch (err) { note("#mk-note", err.message, true); return; }
+    MK.best = null; MK.open = {}; loadMarket(false);
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#mk-station").hidden = true; });
 
   // --------------------------------------------------------------- map ---
   // The map is an ES module loaded on first open; it reads the same key.

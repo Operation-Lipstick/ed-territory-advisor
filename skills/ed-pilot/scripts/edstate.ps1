@@ -1,6 +1,6 @@
 ﻿<#
 Read where the ship is and what it is doing, from Status.json, the newest journal and NavRoute.json.
-  edstate.ps1                          summary: status flags, fuel, target, last journal events, route left
+  edstate.ps1                          summary: status flags, fuel, target, flight assists fitted, last journal events, route left
   edstate.ps1 -Events 20               show more journal events
   edstate.ps1 -WaitFor FSDJump -TimeoutSec 90
                                        wait until that journal event appears after now, then print the summary
@@ -67,7 +67,6 @@ if ($j) {
   if ($dock) { $out.last_dock_event = "$($dock.event) $($dock.StationName) at $($dock.timestamp)" }
   if ($load) {
     $out.ship = "$($load.Ship) tank $($load.FuelCapacity.Main) t, max jump $([math]::Round($load.MaxJumpRange,1)) ly"
-    $out.fuel_scoop = [bool]($load.Modules | Where-Object { $_.Item -match 'fuelscoop' })
   }
   $skip = 'Music', 'ReceiveText', 'Friends', 'FSSSignalDiscovered', 'NavBeaconScan', 'Scan', 'ShipLocker', 'Backpack', 'Cargo', 'Materials', 'Missions', 'SuitLoadout', 'Loadout', 'Statistics', 'Reputation', 'EngineerProgress', 'Progress', 'Rank', 'Fileheader', 'Commander', 'Powerplay', 'Squadron', 'SquadronStartup', 'LoadGame'
   $out.recent_events = @($parsed | Where-Object { $skip -notcontains $_.event } | Select-Object -Last $Events | ForEach-Object {
@@ -75,6 +74,13 @@ if ($j) {
         if ($null -ne $_.$k -and "$($_.$k)" -ne '') { "$k=$($_.$k)" } }
       "$($_.timestamp) $($_.event) $($bits -join ' ')" })
 }
+
+. (Join-Path $PSScriptRoot 'edloglib.ps1')
+$as = Get-EdAssists
+if ($as) {
+  $sc = if ($as.supercruise_assist) { 'YES' } else { 'NO (press J at DISENGAGE yourself)' }
+  $out.assists = "supercruise assist $sc; docking computer $($as.docking_computer); AFMU $(if ($as.afmu) { 'yes' } else { 'no' }); fuel scoop $(if ($as.fuel_scoop) { 'yes' } else { 'no' }) (Loadout $($as.loadout_time), $($as.ship))"
+} else { $out.assists = 'unknown: no Loadout in the recent journals' }
 
 $nr = Read-Json (Join-Path $dir 'NavRoute.json')
 if ($nr -and $nr.Route) {
@@ -96,7 +102,6 @@ if ($WaitFor) {
   else { $out.waited_for = "timed out after $TimeoutSec s waiting for $($WaitFor -join '/')" }
 }
 
-. (Join-Path $PSScriptRoot 'edloglib.ps1')
 $logText = if ($WaitFor) { "wait $($WaitFor -join '/') -> $($out.waited_for)" } else { 'read' }
 if ($out.target) { $logText += " target=$($out.target)" }
 if ($out.recent_events) { $logText += ' | last: ' + (($out.recent_events | Select-Object -Last 3) -join ' ; ') }
