@@ -159,40 +159,53 @@
     <!-- MARKET -->
     <section class="view" id="v-market">
       <h1 class="vh">Market</h1>
-      <form id="mk-search" class="mk-search" autocomplete="off" role="search">
-        <input name="q" id="mk-q" list="mk-names" placeholder="Search a commodity: where to buy it and where to sell it" maxlength="60">
-        <datalist id="mk-names"></datalist>
-        <button class="btn" type="submit">Search</button>
-      </form>
-      <div class="block" id="mk-found" hidden></div>
-      <div class="block">
-        <h2>Best to sell at <select id="mk-at" aria-label="Station to sell at"></select></h2>
-        <div class="mk-controls">
-          <div class="mk-pick" id="mk-find"></div>
-          <label>Range <select id="mk-ly" aria-label="Search range"></select></label>
-          <label>Type <select id="mk-cat" aria-label="Commodity type"><option value="">All types</option></select></label>
-          <label>Sort <select id="mk-sort" aria-label="Sort order">
-            <option value="desc">Profit, high to low</option><option value="asc">Profit, low to high</option></select></label>
-          <label class="mk-check"><input type="checkbox" id="mk-mis"> Mission goods only</label>
-          <input id="mk-filter" class="mk-filter" placeholder="Filter this list" maxlength="40">
-          <button class="btn small" type="button" id="mk-refresh">Refresh</button>
-        </div>
-        <p class="note" id="mk-note"></p>
-        <p class="plans-status" id="mk-basis"></p>
-        <table class="grid mk-grid" id="mk-best">
-          <thead><tr>
-            <th>Commodity</th><th class="num">Sells for</th><th class="num">Profit / t</th>
-            <th>Nearest to buy</th><th class="num">Buy at</th><th class="num">Stock</th><th>Alignment</th><th></th>
-          </tr></thead>
-          <tbody></tbody>
-        </table>
+      <div class="ac-cats mk-subtabs" role="tablist" aria-label="Market views">
+        <button class="btn small ghost ac-cat" type="button" role="tab" data-mk="location" aria-selected="true">Location</button>
+        <button class="btn small ghost ac-cat" type="button" role="tab" data-mk="compare" aria-selected="false">Compare two markets</button>
+        <button class="btn small ghost ac-cat" type="button" role="tab" data-mk="commodity" aria-selected="false">Find a commodity</button>
       </div>
-      <div class="block" id="mk-compare">
+
+      <div class="block" id="mk-pane-location" role="tabpanel">
+        <h2>Choose a location to view market data</h2>
+        <div class="mk-pick mk-pick-wide" id="mk-find"></div>
+
+        <div class="mk-lists" id="mk-lists" hidden>
+          <div class="ac-cats" role="tablist" aria-label="Market lists">
+            <button class="btn small ghost ac-cat" type="button" role="tab" data-list="bring" aria-selected="true">Bring here <span class="ac-n" id="mk-n-bring"></span></button>
+            <button class="btn small ghost ac-cat" type="button" role="tab" data-list="buy" aria-selected="false">Buy here <span class="ac-n" id="mk-n-buy"></span></button>
+          </div>
+          <p class="mk-explain" id="mk-explain"></p>
+          <div class="mk-controls">
+            <label id="mk-ly-wrap">Range <select id="mk-ly" aria-label="Search range"></select></label>
+            <label>Type <select id="mk-cat" aria-label="Commodity type"><option value="">All types</option></select></label>
+            <label>Sort <select id="mk-sort" aria-label="Sort order">
+              <option value="desc">High to low</option><option value="asc">Low to high</option></select></label>
+            <label class="mk-check"><input type="checkbox" id="mk-mis"> Mission goods only</label>
+            <input id="mk-filter" class="mk-filter" placeholder="Filter goods or stations" maxlength="40">
+            <button class="btn small ghost" type="button" id="mk-refresh">Refresh</button>
+          </div>
+          <p class="note" id="mk-note"></p>
+          <table class="grid mk-grid" id="mk-best">
+            <thead><tr>
+              <th>Commodity</th><th class="num">It pays</th><th class="num">Profit / t</th>
+              <th>Nearest seller</th><th class="num">Seller price</th><th class="num">Stock</th><th>Seller alignment</th><th></th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+          <table class="grid mk-grid" id="mk-sells" hidden>
+            <thead><tr><th>Commodity</th><th>Type</th><th class="num">Price</th><th class="num">Stock</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="note" id="mk-none"></p>
+      </div>
+
+      <div class="block" id="mk-compare" role="tabpanel" hidden>
         <h2>Compare two markets</h2>
         <div class="mk-sides">
           <div><span class="mk-side">A</span><div class="mk-pick" id="cmp-a"></div></div>
-          <button class="btn ghost small" type="button" id="cmp-swap" title="Swap A and B">Swap</button>
           <div><span class="mk-side">B</span><div class="mk-pick" id="cmp-b"></div></div>
+          <button class="btn ghost small" type="button" id="cmp-swap" title="Swap A and B">Swap A and B</button>
         </div>
         <div class="mk-controls">
           <label>Trade <select id="cmp-dir" aria-label="Trade direction">
@@ -207,6 +220,17 @@
         <p class="note" id="cmp-note"></p>
         <div id="cmp-out"></div>
       </div>
+
+      <div class="block" id="mk-pane-commodity" role="tabpanel" hidden>
+        <h2>Find a commodity</h2>
+        <form id="mk-search" class="mk-search" autocomplete="off" role="search">
+          <input name="q" id="mk-q" list="mk-names" placeholder="Commodity name: where to buy it and where to sell it near you" maxlength="60">
+          <datalist id="mk-names"></datalist>
+          <button class="btn" type="submit">Search</button>
+        </form>
+        <div id="mk-found"></div>
+      </div>
+
       <div class="mk-drawer" id="mk-station" hidden role="dialog" aria-label="Station rates"></div>
     </section>
 
