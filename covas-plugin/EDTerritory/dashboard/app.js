@@ -986,7 +986,7 @@
     try { b = await api("/api/active"); } catch (e) { clear(op); note("#ac-note", e.message, true); return; }
     clear(op);
     const sh = b.ship || {};
-    note("#ac-note", sh.known ? `Ship: ${sh.model}, pad ${sh.pad_text}, ${sh.cargo || 0} t cargo, ${sh.jump || "?"} ly jump.` : "Ship not known yet: markets assume a large pad.");
+    note("#ac-note", sh.known ? `Ship: ${sh.model}, Pad: ${sh.pad_text}, ${sh.cargo || 0} t cargo, ${sh.jump || "?"} ly jump.` : "Ship not known yet: markets assume a large pad.");
     $("#ac-basis").textContent = b.note || "";
     acData = b;
     renderCats();
@@ -1056,7 +1056,7 @@
           const body = el("tbody");
           for (const r of src.rows) {
             body.append(el("tr", { class: r.enemy ? "ac-enemy" : "" },
-              el("td", {}, r.enemy ? el("span", { class: "ac-enemy-tag", title: r.enemy }, "Enemy") : null, `${r.station} (${r.pad})`, r.body ? el("div", { class: "ac-body" }, `on ${r.body}`) : null), el("td", {}, r.system),
+              el("td", {}, r.enemy ? el("span", { class: "ac-enemy-tag", title: r.enemy }, "Enemy") : null, `${r.station} (Pad: ${r.pad})`, r.body ? el("div", { class: "ac-body" }, `on ${r.body}`) : null), el("td", {}, r.system),
               el("td", {}, r.dist_here !== null ? `${r.dist_here} ly` : "?"),
               el("td", {}, r.dist_dest !== null ? `${r.dist_dest} ly` : "?"),
               el("td", {}, `${fmt(r.ls)} ls`),
@@ -1086,7 +1086,7 @@
   // nearest seller, and goods it sells), Compare two markets, and Find a
   // commodity. Any station name opens its full rates in a side panel.
   const MK = { best: null, loc: null, poll: 0, names: [], open: {}, docked: [], cmp: null, a: null, b: null,
-    list: "bring", target: null };
+    list: "bring", target: null, ship: null, place: null, sys: null };
   const cr = (v) => (v === null || v === undefined) ? "" : fmtNum(v);
   const ageText = (d, day) => d === null || d === undefined ? "" : d < 1 ? "today" : `${Math.round(d)} d old` + (day ? ` (${day})` : "");
   const signed = (v) => v === null || v === undefined ? "" : (v > 0 ? "+" : "") + cr(v);
@@ -1124,9 +1124,25 @@
       onclick: () => openStation(r.market_id, r.system, r.station) }, r.station);
   }
 
+  // Pad sizes are written out (Pad: Large), with a warning when the pad is
+  // too small for the ship you fly now (from the game's Loadout).
+  const PADS = ["Small", "Medium", "Large"];
+  const padWord = (n) => PADS[n - 1] || "";
+  function padWarn(n) {
+    const s = MK.ship;
+    if (!s || !s.known || !n || n >= s.pad) return null;
+    return el("span", { class: "mk-padwarn", title: `Your ${s.model} needs a ${padWord(s.pad)} landing pad; this station's largest is ${padWord(n)}.` },
+      `Pad too small for your ${s.model} (needs ${padWord(s.pad)})`);
+  }
+  function padText(r) {
+    const w = r.pad_n ? padWord(r.pad_n) : (r.pad && r.pad !== "?" ? r.pad : "");
+    return w ? `Pad: ${w}` : "";
+  }
+
   function placeCell(r) {
     return el("div", { class: "mk-place" }, stationLink(r),
-      el("span", { class: "mk-sub" }, `${r.system}, ${r.ly} ly, ${fmtNum(r.ls)} ls, pad ${r.pad}`));
+      el("span", { class: "mk-sub" }, [r.system, `${r.ly} ly`, `${fmtNum(r.ls)} ls`, padText(r)].filter(Boolean).join(", ")),
+      padWarn(r.pad_n));
   }
 
   function fillCats(sel, cats) {
@@ -1143,7 +1159,7 @@
   // A station picker: type 3+ letters to search every station with a market,
   // or focus it empty to pick one you docked at. The chosen station is shown
   // once, under it, with its price source and alignment when known.
-  function makePicker(box, placeholder, onPick, hideId) {
+  function makePicker(box, placeholder, onPick, hideId, onPlace) {
     const input = el("input", { class: "mk-pick-in", placeholder, maxlength: "60", autocomplete: "off" });
     const list = el("ul", { class: "mk-pick-list", hidden: true });
     const chosen = el("div", { class: "mk-pick-chosen" });
@@ -1155,31 +1171,44 @@
       ctl.setChosen(r);
       onPick(r);
     };
-    const show = (rows, msg) => {
+    const placeLine = (p) => p.kind === "sector" ? `Sector, ${p.count} populated systems: markets in the nearest ${Math.min(30, p.count)}`
+      : p.kind === "body" ? [`${p.star ? "Star" : "Planet"} in ${p.system}`, p.subtype, p.landable ? "landable" : null].filter(Boolean).join(", ") + ": markets in its system"
+      : ["System", p.ly !== null && p.ly !== undefined ? `${p.ly} ly` : null].filter(Boolean).join(", ") + ": every market in it";
+    const show = (rows, msg, places) => {
       clear(list);
       if (msg) list.append(el("li", { class: "mk-sub" }, msg));
+      for (const p of places || []) {
+        list.append(el("li", {}, el("button", { type: "button", class: "mk-pick-place",
+          onmousedown: (e) => { e.preventDefault(); list.hidden = true; input.value = ""; input.blur(); onPlace(p); } },
+          el("span", { class: "mk-fac" }, el("span", { class: "mk-kind" }, p.kind === "body" ? (p.star ? "Star" : "Planet") : p.kind === "sector" ? "Sector" : "System"), p.name),
+          el("span", { class: "mk-sub" }, placeLine(p)))));
+      }
       // The other side of a comparison is never offered: a station cannot be compared with itself.
       const hide = hideId ? String(hideId() || "") : "";
       for (const r of rows.filter((x) => !hide || String(x.market_id) !== hide)) {
         list.append(el("li", {}, el("button", { type: "button", onmousedown: (e) => { e.preventDefault(); pick(r); } },
-          el("span", { class: "mk-fac" }, r.station),
+          el("span", { class: "mk-fac" }, onPlace ? el("span", { class: "mk-kind" }, "Station") : null, r.station),
           el("span", { class: "mk-sub" }, [r.system, r.ly !== null && r.ly !== undefined ? `${r.ly} ly` : null,
-            r.pad ? `pad ${r.pad}` : null, r.faction].filter(Boolean).join(", ")))));
+            r.body ? `on ${r.body}` : r.surface ? "surface" : null, padText(r), r.faction].filter(Boolean).join(", ")),
+          padWarn(r.pad_n))));
       }
-      list.hidden = !rows.length && !msg;
+      list.hidden = !rows.length && !msg && !(places || []).length;
     };
     const search = async () => {
       const q = input.value.trim();
       if (q.length < 3) {
-        show(MK.docked.slice(0, 15), MK.docked.length ? "Stations you docked at, or type a name to search all" : "Type 3 letters of a station's name");
+        show(MK.docked.slice(0, 15), MK.docked.length ? "Stations you docked at, or type a name to search all"
+          : onPlace ? "Type 3 letters of a station, system, planet or sector" : "Type 3 letters of a station's name");
         return;
       }
       const my = ++seq;
       show([], "Searching...");
       let j;
-      try { j = await api("/api/market/stations?q=" + encodeURIComponent(q)); } catch (e) { if (my === seq) show([], e.message); return; }
+      try { j = await api("/api/market/stations?q=" + encodeURIComponent(q) + (onPlace ? "&places=1" : "")); } catch (e) { if (my === seq) show([], e.message); return; }
       if (my !== seq) return;
-      show(j.rows || [], j.error || j.note || (!(j.rows || []).length ? "No station by that name has a market." : j.more ? "Nearest 25 shown; type more of the name." : ""));
+      const none = !(j.rows || []).length && !(j.places || []).length;
+      show(j.rows || [], j.error || j.note || (none ? (onPlace ? "Nothing by that name has a market." : "No station by that name has a market.")
+        : j.more ? "Nearest 25 stations shown; type more of the name." : ""), onPlace ? j.places : null);
     };
     input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 300); });
     input.addEventListener("focus", search);
@@ -1190,8 +1219,11 @@
       setChosen(r, detail) {
         clear(chosen);
         if (!r) return;
+        const pn = (detail && detail.pad_n) || r.pad_n;
+        const where = detail ? [detail.system, detail.body ? `on ${detail.body}` : null, detail.type, padText({ pad_n: pn })].filter(Boolean).join(", ")
+          : [r.system, padText(r)].filter(Boolean).join(", ");
         const left = el("div", {}, el("div", { class: "mk-chosen-name" }, stationLink(r)), el("span", { class: "mk-sub" },
-          detail ? `${detail.system}. Prices from ${detail.source}, ${ageText(detail.age_days, detail.updated)}.` : r.system));
+          detail ? `${where}. Prices from ${detail.source}, ${ageText(detail.age_days, detail.updated)}.` : where), padWarn(pn));
         chosen.append(left);
         if (detail) chosen.append(alignCell(detail.align));
       },
@@ -1206,6 +1238,7 @@
     try { j = await api("/api/market/best" + (refresh ? "?refresh=1" : "")); }
     catch (e) { note("#mk-note", e.message, true); return; }
     MK.docked = (j.stations || []).map((s) => ({ ...s, ly: null }));
+    if (j.ship) MK.ship = j.ship;
     const ly = $("#mk-ly");
     if (!ly.options.length) for (const r of j.radii || []) ly.append(el("option", { value: r }, `${r} ly`));
     ly.value = String(j.ly || 60);
@@ -1336,7 +1369,7 @@
 
   async function setLocation(r) {
     showMk("location");
-    try { await api("/api/market/sell_at", { market_id: Number(r.market_id), station: r.station, system: r.system, pad: r.pad || "" }); }
+    try { await api("/api/market/sell_at", { market_id: Number(r.market_id), station: r.station, system: r.system, pad_n: r.pad_n || null }); }
     catch (err) { note("#mk-note", err.message, true); return; }
     MK.best = null; MK.loc = null; MK.open = {}; MK.target = null;
     loadMarket(false);
@@ -1419,11 +1452,13 @@
         el("h3", {}, `It buys (${j.buys.length})`), tbl(j.buys, false));
     };
     filter.addEventListener("input", draw);
-    const side = { market_id: j.market_id, station: j.station, system: j.system };
+    const side = { market_id: j.market_id, station: j.station, system: j.system, pad_n: j.pad_n };
     // DOM append() prints null as the word "null", so leave the line out instead.
     d.append(
       el("div", { class: "mk-dhead" }, el("div", {}, el("h2", {}, j.station), el("p", { class: "mk-sub" }, j.system)), closeBtn),
       alignCell(a),
+      ...(j.pad_n || j.type ? [el("p", { class: "mk-sub" }, [j.type, j.body ? `on ${j.body}` : null, padText(j)].filter(Boolean).join(", "))] : []),
+      ...(padWarn(j.pad_n) ? [padWarn(j.pad_n)] : []),
       ...(a.stance_text ? [el("p", { class: "mk-sub" }, a.stance_text)] : []),
       el("p", { class: "plans-status" }, `Prices from ${j.source}, ${j.updated} UTC` + (j.age_days !== null ? ` (${ageText(j.age_days)})` : "") + "."),
       el("div", { class: "inline" },
@@ -1509,6 +1544,69 @@
       tb));
   }
 
+  // ---------------------------------------------- system, planet, sector ---
+  // Every market in a system (a planet search opens its system with that
+  // planet's markets first; a sector opens every populated system in it),
+  // split into stations in space and on the surface.
+  async function openPlace(p) {
+    showMk("location");
+    MK.place = p;
+    const box = $("#mk-system");
+    box.hidden = false;
+    clear(box).append(el("p", { class: "note" }, `Looking up the markets in ${p.name}...`));
+    const q = p.kind === "sector" ? `sector=${encodeURIComponent(p.name)}`
+      : `system=${encodeURIComponent(p.system)}` + (p.kind === "body" ? `&body=${encodeURIComponent(p.name)}` : "");
+    let j;
+    try { j = await api("/api/market/system?" + q); } catch (e) { clear(box).append(el("p", { class: "note err" }, e.message)); return; }
+    if (MK.place !== p) return;
+    if (j.ship) MK.ship = j.ship;
+    MK.sys = j;
+    renderPlace();
+  }
+
+  function renderPlace() {
+    const j = MK.sys, p = MK.place, box = clear($("#mk-system"));
+    if (!j || !p) { box.hidden = true; return; }
+    const closeBtn = el("button", { class: "btn ghost small", type: "button", onclick: () => { MK.place = null; MK.sys = null; box.hidden = true; } }, "Close");
+    const kind = p.kind === "sector" ? "Sector" : p.kind === "body" ? `${p.star ? "Star" : "Planet"} in ${p.system}` : "System";
+    box.append(el("div", { class: "mk-dhead" }, el("div", {}, el("h3", { class: "mk-sys-h" }, p.name), el("span", { class: "mk-sub" }, kind)), closeBtn));
+    if (j.error) { box.append(el("p", { class: "note err" }, j.error)); return; }
+    const all = j.rows || [];
+    const fit = (r) => !r.pad_n || !MK.ship || !MK.ship.known || r.pad_n >= MK.ship.pad;
+    const fits = MK.ship && MK.ship.known ? all.filter(fit).length : null;
+    const rows = MK.sysFit ? all.filter(fit) : all;
+    const rowsN = all.length;
+    box.append(el("p", { class: "mk-explain" },
+      (j.kind === "sector" ? (j.more ? `The nearest ${j.systems} of its ${j.total} populated systems read. ` : `All ${j.systems} populated systems read. `) : "")
+      + `${rowsN} markets: ${j.space} in space, ${j.surface} on the surface.`
+      + (fits !== null && fits < rowsN ? ` ${rowsN - fits} ${rowsN - fits === 1 ? "has a pad" : "have pads"} too small for your ${MK.ship.model}.` : "")
+      + (j.kind === "body" && j.on_body ? ` ${j.on_body} ${j.on_body === 1 ? "is" : "are"} on ${p.name}, marked green on the left.` : "")
+      + " Fleet carriers are left out. Pick one to view its market as your location."));
+    if (fits !== null && fits < rowsN) {
+      const cb = el("input", { type: "checkbox" });
+      cb.checked = !!MK.sysFit;
+      cb.addEventListener("change", () => { MK.sysFit = cb.checked; renderPlace(); });
+      box.append(el("label", { class: "mk-check mk-fitonly" }, cb, ` Only pads that fit my ${MK.ship.model}`));
+    }
+    if (j.note) box.append(el("p", { class: "note" }, j.note));
+    const sector = j.kind === "sector";
+    const table = (list) => el("table", { class: "grid mk-grid" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Station"), sector ? el("th", {}, "System") : null, el("th", {}, "Type"),
+        el("th", {}, "Where"), el("th", {}, "Pad"), el("th", { class: "num" }, "From star"), el("th", {}, "Faction"), el("th", {}, ""))),
+      el("tbody", {}, list.map((r) => el("tr", { class: (r.on_body ? "mk-on-body" : "") + (padWarn(r.pad_n) ? " mk-nofit" : "") },
+        el("td", {}, stationLink(r)),
+        sector ? el("td", {}, r.system, r.ly !== null && r.ly !== undefined ? el("span", { class: "mk-sub" }, `${r.ly} ly from you`) : null) : null,
+        el("td", {}, r.type),
+        el("td", {}, r.body ? `on ${r.body}` : r.surface ? "surface" : "in space"),
+        el("td", {}, padText(r) || "Pad: not known", padWarn(r.pad_n)),
+        el("td", { class: "num" }, `${fmtNum(r.ls)} ls`),
+        el("td", {}, r.faction || el("span", { class: "mk-sub" }, "not known")),
+        el("td", {}, el("button", { class: "btn small", type: "button", onclick: () => setLocation(r) }, "View market"))))));
+    const space = rows.filter((r) => !r.surface), surf = rows.filter((r) => r.surface);
+    if (space.length) box.append(el("h3", {}, `In space (${space.length})`), table(space));
+    if (surf.length) box.append(el("h3", {}, `On the surface (${surf.length})`), table(surf));
+  }
+
   // ------------------------------------------------------------- sub tabs ---
   function showMk(which) {
     setTabs($(".mk-subtabs"), "data-mk", which);
@@ -1522,7 +1620,8 @@
   for (const b of $$("#mk-lists [data-list]")) b.addEventListener("click", () => { MK.list = b.dataset.list; renderLists(); });
 
   loaders.market = () => loadMarket(false);
-  MK.find = makePicker($("#mk-find"), "Type a station's name, or pick one you docked at", (r) => setLocation(r));
+  MK.find = makePicker($("#mk-find"), "Type a station, system, planet or sector, or pick one you docked at",
+    (r) => setLocation(r), null, openPlace);
   $("#mk-refresh").addEventListener("click", () => { MK.best = null; MK.target = null; loadMarket(true); });
   for (const id of ["#mk-filter", "#mk-cat", "#mk-sort", "#mk-mis"]) $(id).addEventListener(id === "#mk-filter" ? "input" : "change", renderLists);
   for (const id of ["#cmp-filter", "#cmp-cat", "#cmp-sort", "#cmp-mis", "#cmp-all", "#cmp-dir"]) $(id).addEventListener(id === "#cmp-filter" ? "input" : "change", renderCompare);

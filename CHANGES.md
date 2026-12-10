@@ -2,8 +2,11 @@
 
 What changed in each version and why. Newest first.
 
-## Unreleased: security review
+## 2.11.3: Market search by system, planet and sector, pad sizes, security review
 
+- **Location search finds systems, planets and sectors.** The Location box now matches stations, systems, planets (and stars) and sectors as you type. A system opens every market in it; a planet opens its system's markets with the ones on that planet marked; a sector opens the markets of its nearest 30 populated systems, with the total count shown. Each list is split into In space and On the surface (settlements, surface ports and outposts), with type, where it is, pad, distance from the star and controlling faction, and a View market button that makes it the location. Fleet carriers are left out. Systems and sectors come from the map data and Spansh's search; stations in a system from Ardent Insight. New route GET `/api/market/system` (system, body or sector) and `places=1` on `/api/market/stations`. Why: a player knew the planet or sector they were flying to but not the station names.
+- **Pad sizes written out.** Every pad shows as Pad: Small, Medium or Large instead of a single letter, in the Market tab, the active missions list, the station panel and what COVAS:NEXT reads.
+- **Warning when the pad is too small for your ship.** Any station whose largest pad is smaller than your current ship needs (from the journal Loadout) shows "Pad too small for your <ship> (needs Large)" in the search list, the chosen location, the station panel and the system lists, and the system lists can hide those stations. Why: medium-pad outposts were offered to a large ship with no word of it.
 - **Size caps on every download.** Replies from EDSM and from the squadron server were read whole, so a broken or hostile server could fill memory; they now stop at 4 MB, and a squadron server's error text is cleaned and cut to 200 characters before it is shown. An update zip is refused when its files would unpack to more than 400 MB, before anything is written.
 - **Simulator cache bounded.** The dashboard kept every scenario it built, one per system name asked for; it now keeps the 40 newest.
 - **Sync server refuses oversize bodies up front.** A request that declares more than 256 KB is turned away before it is read.

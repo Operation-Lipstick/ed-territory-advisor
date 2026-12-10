@@ -72,7 +72,7 @@ MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
 SCENARIO_KEEP = 40   # cached scenarios, so many different system names cannot grow memory without end
-VERSION = "2.11.2"
+VERSION = "2.11.3"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -934,7 +934,10 @@ def _make_handler(dash: Dashboard):
                 return tmarket.station(_num(q.get("id"), 1, 1e13, 0), _clean(q.get("system"), 64),
                                        _clean(q.get("station"), 80), dash.data_dir)
             if path == "/api/market/stations":
-                return tmarket.search_stations(_clean(q.get("q"), 60), dash.data_dir)
+                return tmarket.search_stations(_clean(q.get("q"), 60), dash.data_dir, places=q.get("places") == "1")
+            if path == "/api/market/system":
+                return tmarket.system_markets(_clean(q.get("system"), 64), _clean(q.get("body"), 80),
+                                              _clean(q.get("sector"), 64), dash.data_dir)
             if path == "/api/market/commodities":
                 return {"rows": tmarket.commodities(dash.data_dir)}
             if path == "/api/market/commodity":

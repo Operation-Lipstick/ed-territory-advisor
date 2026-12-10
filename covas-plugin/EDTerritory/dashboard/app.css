@@ -488,3 +488,13 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
 #mk-compare .mk-controls { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-faint); }
 .mk-risk { display: block; margin-top: 2px; color: var(--red); font-size: 12px; opacity: 0.85; }
 .mk-grid .mk-more { padding: 4px 10px; white-space: nowrap; }
+.mk-padwarn { display: block; margin-top: 2px; color: var(--red); font-size: 12px; }
+.mk-kind {
+  display: inline-block; min-width: 58px; margin-right: 8px; font-size: 10px; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--line);
+}
+.mk-system { margin-top: 14px; padding: 12px 0; border-bottom: 1px solid var(--line-faint); }
+.mk-system h3 { margin: 14px 0 6px; font-weight: 400; font-size: 12px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--line); }
+.mk-system .mk-sys-h { margin: 0; font-size: 20px; letter-spacing: 0.03em; text-transform: none; color: var(--text-hi); }
+.mk-on-body td:first-child { box-shadow: inset 3px 0 0 var(--green); }
+.mk-fitonly { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-dim); margin-bottom: 4px; }
