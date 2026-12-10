@@ -36,6 +36,7 @@ SHARED_FIELDS = ("our_faction", "target_faction", "our_power", "target_power", "
                  "home_system", "targets", "strategy", "strategy_started", "squad_goal")
 PULL_EVERY = 60          # seconds between automatic pulls
 TIMEOUT = 8
+MAX_REPLY = 4_000_000   # bytes read from the squadron server, which may be anyone's
 MAX_PAGES = 40           # pages per kind in one pull, so a bad server cannot loop forever
 MAX_TEAM_ROWS = 20000    # teammates' observations or outcomes kept on this PC
 _lock = threading.Lock()
@@ -164,10 +165,10 @@ def _request(method: str, server: str, path: str, token: str | None = None,
         req.add_header(k, v)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return json.loads(r.read().decode() or "{}")
+            return json.loads(r.read(MAX_REPLY).decode() or "{}")
     except urllib.error.HTTPError as e:
         try:
-            msg = json.loads(e.read().decode()).get("error")
+            msg = clean_text(json.loads(e.read(4000).decode()).get("error"), 200)
         except Exception:
             msg = None
         raise SyncError(msg or f"server said {e.code}") from None

@@ -2,6 +2,13 @@
 
 What changed in each version and why. Newest first.
 
+## Unreleased: security review
+
+- **Size caps on every download.** Replies from EDSM and from the squadron server were read whole, so a broken or hostile server could fill memory; they now stop at 4 MB, and a squadron server's error text is cleaned and cut to 200 characters before it is shown. An update zip is refused when its files would unpack to more than 400 MB, before anything is written.
+- **Simulator cache bounded.** The dashboard kept every scenario it built, one per system name asked for; it now keeps the 40 newest.
+- **Sync server refuses oversize bodies up front.** A request that declares more than 256 KB is turned away before it is read.
+- Reviewed and found sound: the dashboard only listens on this PC and checks the Host, the Origin and a secret key on every call; every SQL query uses placeholders; the pages put outside text in with textContent only under a strict CSP; names from the live feed, Ardent or teammates reach COVAS:NEXT only after a strict system-name check, and squadron data is marked as data; the sync server scopes every read and write to the caller's own campaign; no key or token is in the repository, the share zip, the dashboard's replies or the AI's messages.
+
 ## 2.11.2: active missions, the Market tab and a project page
 
 - **Missions you carry now, in full.** The top of the Missions tab, `/active` in the dashboard, `active` in the Claude skill and "active missions" in COVAS:NEXT now read every active mission straight from the journal: what it asks for (goods and count, kills, passengers), wing progress from CargoDepot, what is already in your hold, how much is still to get, the hand-in station and its distance, time left, reward, and whether it helps our faction or the campaign target. The game's own mission list at login prunes anything finished while the advisor was not running. Why: the old list only said who a mission helped, so working out what a delivery still needed meant opening the game's transactions panel.

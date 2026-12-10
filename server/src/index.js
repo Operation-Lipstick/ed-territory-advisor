@@ -158,6 +158,9 @@ function isNameClash(e) {
 }
 
 async function readBody(request) {
+  // Refuse a declared oversize body before reading it into memory.
+  const declared = parseInt(request.headers.get("content-length") || "0");
+  if (declared > MAX_BODY) throw new HttpError(413, "Request too large.");
   const text = await request.text();
   if (text.length > MAX_BODY) throw new HttpError(413, "Request too large.");
   if (!text) return {};

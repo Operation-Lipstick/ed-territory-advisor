@@ -147,10 +147,14 @@ def system_from_journal(event: dict) -> dict:
 
 # ------------------------------------------------------------------- EDSM ---
 
+EDSM_MAX = 4_000_000
+
+
 def _get_json(url: str, timeout: float = 15.0) -> Any:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        # EDSM replies are a few kilobytes; the cap keeps a broken or hostile reply from filling memory.
+        return json.loads(resp.read(EDSM_MAX).decode("utf-8"))
 
 
 def system_from_edsm(name: str) -> dict | None:
