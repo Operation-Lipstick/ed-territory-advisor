@@ -116,7 +116,9 @@ h2 {
   text-transform: uppercase; letter-spacing: 0.22em;
   display: flex; align-items: baseline; gap: 12px;
 }
-h2::before { content: ""; width: 8px; height: 8px; background: var(--line); transform: rotate(45deg); flex: none; align-self: center; }
+/* Centred on the capitals, not the whole line: uppercase text sits above the
+   line's middle because the line keeps room for descenders. */
+h2::before { content: ""; width: 8px; height: 8px; background: var(--line); transform: translateY(-0.12em) rotate(45deg); flex: none; align-self: center; }
 h2::after { content: ""; flex: 1; height: 1px; background: var(--line-faint); align-self: center; }
 h2 small { color: var(--text-dim); font-size: 11px; letter-spacing: 0.12em; }
 
