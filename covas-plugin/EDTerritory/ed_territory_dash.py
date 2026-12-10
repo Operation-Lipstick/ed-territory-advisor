@@ -71,7 +71,7 @@ DEFAULT_PORT = 47715
 MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
-VERSION = "2.11.1"
+VERSION = "2.11.2"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")

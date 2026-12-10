@@ -39,7 +39,7 @@ import ed_territory_core as core  # noqa: E402
 import ed_territory_sim as sim  # noqa: E402
 
 PLUGIN_NAME = "ED Territory"
-VERSION = "2.11.1"
+VERSION = "2.11.2"
 COVAS_FRESH_S = 180          # COVAS:NEXT writes a heartbeat every minute while the game runs
 CONFIG_KEY = "edterritory_data_dir"
 CONTEXT_EVENTS = {"Docked", "Location", "FSDJump", "CarrierJump", "SupercruiseEntry",

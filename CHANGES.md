@@ -2,7 +2,7 @@
 
 What changed in each version and why. Newest first.
 
-## Unreleased: active missions, what they need and where to buy it
+## 2.11.2: active missions, the Market tab and a project page
 
 - **Missions you carry now, in full.** The top of the Missions tab, `/active` in the dashboard, `active` in the Claude skill and "active missions" in COVAS:NEXT now read every active mission straight from the journal: what it asks for (goods and count, kills, passengers), wing progress from CargoDepot, what is already in your hold, how much is still to get, the hand-in station and its distance, time left, reward, and whether it helps our faction or the campaign target. The game's own mission list at login prunes anything finished while the advisor was not running. Why: the old list only said who a mission helped, so working out what a delivery still needed meant opening the game's transactions panel.
 - **Where to buy the goods.** For a mission that needs goods you have to find (collect and mining missions, or a delivery still short), the advisor asks Ardent Insight for markets selling them within 100 ly of you and of the hand-in. It keeps only stations your ship can land at (pad size from the journal Loadout; fleet carriers left out) and ranks them by the whole trip: jumps to the market and on to the hand-in, distance from the star, how many runs your hold needs, the price, how old the market reading is, and the market system's threat and campaign standing (a market held by the campaign target ranks lower). Every market shows its stock, price, data date and threat. Lookups are cached for 15 minutes in `market_cache.json`.
@@ -25,7 +25,7 @@ What changed in each version and why. Newest first.
 - **Dashboard's Claude command list** now includes `active` and `sweep`, which was missing.
 - **Plot from the dashboard reaches the game.** Clicking Plot in the dashboard or the map now brings Elite to the front before COVAS:NEXT plots (new `ed_territory_focus.py`). Why: COVAS:NEXT plots by typing into the galaxy map, and Windows refuses a background program the switch to the game while you are using another window, so the keys and the typed system name went to the dashboard and the route never appeared (COVAS:NEXT log on 2026-12-08: "Failed to set game window as active", then "Failed to plot a route"). If Windows still refuses, the dashboard says to click into the game.
 
-## Unreleased: the pilot checks which flight assists the ship has
+### Also: the pilot checks which flight assists the ship has
 
 - **Assists read from the ship.** `edstate.ps1` now prints an `assists` line from the newest journal Loadout: supercruise assist, docking computer (advanced, standard or none), AFMU and fuel scoop, each counted only when fitted, switched on and above 0%. The skill reads it every time it is called and plans only with what is there, and the outcome memory records `sca` as a condition so advice matches the ship. Why: the pilot assumed supercruise assist on an Anaconda Mk II that has none.
 - **Wrong rule removed.** The 2.11.1 procedures line "supercruise assist drops at a locked, centred station by itself" is gone. SupercruiseDestinationDrop is written for manual drops too, so it never proved an assist flew.
