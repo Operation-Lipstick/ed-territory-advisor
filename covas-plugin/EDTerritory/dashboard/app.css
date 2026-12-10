@@ -437,3 +437,35 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
 .mk-place { min-width: 210px; }
 .mk-align { min-width: 160px; }
 .mk-good { min-width: 120px; }
+.mk-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 4px 0 8px; }
+.mk-controls label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-dim); }
+.mk-controls select { font-size: 13px; padding: 5px 8px; text-transform: none; letter-spacing: 0.02em; }
+.mk-check input { margin: 0; }
+.mk-pick { position: relative; min-width: 280px; flex: 1 1 280px; }
+.mk-pick-in { width: 100%; }
+.mk-pick-list {
+  position: absolute; left: 0; right: 0; top: 100%; z-index: 40; margin: 2px 0 0; padding: 4px 0; list-style: none;
+  max-height: 320px; overflow: auto; background: rgba(8, 4, 0, 0.98); border: 1px solid var(--line-dim);
+}
+.mk-pick-list li { padding: 0; }
+.mk-pick-list li.mk-sub { padding: 6px 12px; }
+.mk-pick-list button {
+  display: block; width: 100%; text-align: left; font: inherit; background: none; border: 0; cursor: pointer;
+  padding: 6px 12px; color: var(--text-hi);
+}
+.mk-pick-list button:hover, .mk-pick-list button:focus { background: var(--glass); outline: none; }
+.mk-pick-chosen { margin-top: 4px; min-height: 1.2em; }
+.mk-sides { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; margin-bottom: 8px; }
+.mk-sides > div { display: flex; align-items: flex-start; gap: 8px; flex: 1 1 300px; }
+.mk-side {
+  flex: none; display: inline-block; width: 24px; text-align: center; padding: 6px 0; font-size: 13px;
+  color: var(--ink); background: var(--line);
+  clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 0 100%);
+}
+.mk-cmp-head { display: flex; align-items: flex-start; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line-faint); }
+.mk-cmp-head > div:nth-child(2) { flex: 1; }
+.mk-mission {
+  display: inline-block; margin-left: 8px; padding: 0 6px; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--ink); background: var(--blue); vertical-align: 2px; cursor: help;
+}
+.mk-has-mission td:first-child { box-shadow: inset 3px 0 0 var(--blue); }

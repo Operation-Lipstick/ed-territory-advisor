@@ -930,6 +930,8 @@ def _make_handler(dash: Dashboard):
             if path == "/api/market/station":
                 return tmarket.station(_num(q.get("id"), 1, 1e13, 0), _clean(q.get("system"), 64),
                                        _clean(q.get("station"), 80), dash.data_dir)
+            if path == "/api/market/stations":
+                return tmarket.search_stations(_clean(q.get("q"), 60), dash.data_dir)
             if path == "/api/market/commodities":
                 return {"rows": tmarket.commodities(dash.data_dir)}
             if path == "/api/market/commodity":
@@ -988,7 +990,12 @@ def _make_handler(dash: Dashboard):
             if path == "/api/active/plot":
                 return dash.active_plot(body)
             if path == "/api/market/sell_at":
-                return tmarket.set_sell_at(body.get("market_id"), dash.data_dir)
+                return tmarket.set_sell_at(body, dash.data_dir)
+            if path == "/api/market/radius":
+                return tmarket.set_radius(body.get("ly"), dash.data_dir)
+            if path == "/api/market/compare":
+                side = lambda v: v if isinstance(v, dict) else {}
+                return tmarket.compare(side(body.get("a")), side(body.get("b")), dash.data_dir)
             if path == "/api/map/color":
                 return dash.map_color(body)
             if path == "/api/map/saferoute":

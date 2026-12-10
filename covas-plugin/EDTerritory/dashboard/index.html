@@ -167,11 +167,17 @@
       <div class="block" id="mk-found" hidden></div>
       <div class="block">
         <h2>Best to sell at <select id="mk-at" aria-label="Station to sell at"></select></h2>
-        <div class="inline">
-          <button class="btn small" type="button" id="mk-refresh">Refresh</button>
+        <div class="mk-controls">
+          <div class="mk-pick" id="mk-find"></div>
+          <label>Range <select id="mk-ly" aria-label="Search range"></select></label>
+          <label>Type <select id="mk-cat" aria-label="Commodity type"><option value="">All types</option></select></label>
+          <label>Sort <select id="mk-sort" aria-label="Sort order">
+            <option value="desc">Profit, high to low</option><option value="asc">Profit, low to high</option></select></label>
+          <label class="mk-check"><input type="checkbox" id="mk-mis"> Mission goods only</label>
           <input id="mk-filter" class="mk-filter" placeholder="Filter this list" maxlength="40">
-          <span class="note" id="mk-note"></span>
+          <button class="btn small" type="button" id="mk-refresh">Refresh</button>
         </div>
+        <p class="note" id="mk-note"></p>
         <p class="plans-status" id="mk-basis"></p>
         <table class="grid mk-grid" id="mk-best">
           <thead><tr>
@@ -180,6 +186,26 @@
           </tr></thead>
           <tbody></tbody>
         </table>
+      </div>
+      <div class="block" id="mk-compare">
+        <h2>Compare two markets</h2>
+        <div class="mk-sides">
+          <div><span class="mk-side">A</span><div class="mk-pick" id="cmp-a"></div></div>
+          <button class="btn ghost small" type="button" id="cmp-swap" title="Swap A and B">Swap</button>
+          <div><span class="mk-side">B</span><div class="mk-pick" id="cmp-b"></div></div>
+        </div>
+        <div class="mk-controls">
+          <label>Trade <select id="cmp-dir" aria-label="Trade direction">
+            <option value="ab">Buy at A, sell at B</option><option value="ba">Buy at B, sell at A</option></select></label>
+          <label>Type <select id="cmp-cat" aria-label="Commodity type"><option value="">All types</option></select></label>
+          <label>Sort <select id="cmp-sort" aria-label="Sort order">
+            <option value="desc">Profit, high to low</option><option value="asc">Profit, low to high</option></select></label>
+          <label class="mk-check"><input type="checkbox" id="cmp-mis"> Mission goods only</label>
+          <label class="mk-check"><input type="checkbox" id="cmp-all"> Goods with no trade too</label>
+          <input id="cmp-filter" class="mk-filter" placeholder="Filter goods" maxlength="40">
+        </div>
+        <p class="note" id="cmp-note"></p>
+        <div id="cmp-out"></div>
       </div>
       <div class="mk-drawer" id="mk-station" hidden role="dialog" aria-label="Station rates"></div>
     </section>

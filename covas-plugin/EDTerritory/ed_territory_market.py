@@ -1,29 +1,38 @@
-"""Market tab: where to buy, what sells best at your station, and every station's rates.
+"""Market tab: where to buy, what sells best at a station, two markets side by side,
+and every station's rates.
 
-Three views, all for the dashboard:
+Views, all for the dashboard:
 
-- Best to sell at a station (by default the last station you docked at that
-  your campaign faction controls, Laconia Reclamation for FFMF): every good it
-  buys, ranked by profit per ton against the nearest market that sells it, with
-  that market's alignment (controlling faction, allegiance, government and the
-  campaign's view of it: ours, enemy or neutral).
+- Best to sell at a station: any station, found by name, or one you docked at
+  (by default the last one your campaign faction runs, Laconia Reclamation for
+  FFMF). Every good it buys, ranked by profit per ton against the nearest
+  market that sells it, with that market's alignment (controlling faction,
+  allegiance, government and the campaign's view of it: ours, enemy or neutral).
 - Commodity search: the nearest places to buy and to sell one good.
+- Compare: two stations' markets side by side, with the profit each way.
 - Station rates: everything one station buys and sells.
+
+Goods that an active mission still needs are marked in every view.
 
 Prices for stations you have docked at come from the game's own Market.json,
 saved per station each time it changes (`market_snaps.json`), so they are as
 fresh as your last visit. Everything else comes from players' uploads through
-EDDN (Ardent Insight) and can be days or weeks old; every row says how old.
+EDDN, read from Ardent Insight, with Spansh for stations Ardent lacks or has
+older. They can be days or weeks old; every row says how old. Proper names and
+categories of goods come from the game, else EDCD's FDevIDs list.
 """
 from __future__ import annotations
 
+import csv
 import glob
+import io
 import json
 import math
 import os
 import threading
 import time
 import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -31,17 +40,22 @@ import ed_territory_core as core
 import ed_territory_active as act
 
 ARDENT = act.ARDENT
-SEARCH_LY = 60                  # how far around the sell station to look for sellers
+SPANSH = "https://spansh.co.uk/api"
+FDEVIDS = "https://raw.githubusercontent.com/EDCD/FDevIDs/master"
+RADII = (30, 60, 100, 150, 200)  # ly choices for the seller search
+DEFAULT_LY = 60
 SELLERS_PER_GOOD = 5            # sellers kept per good (nearest first)
 BEST_TTL = 20 * 60              # seconds a best-to-sell result is reused
-LOOKUP_TTL = 30 * 60            # seconds one Ardent lookup is reused
+LOOKUP_TTL = 30 * 60            # seconds one market lookup is reused
 STATION_TTL = 6 * 3600          # station facts (faction, allegiance) change slowly
+NAMES_TTL = 7 * 86400           # the commodity name list changes with game updates only
 WORKERS = 4                     # parallel lookups, kept low to be kind to Ardent
 JOURNAL_DAYS = 30
 
 _lock = threading.Lock()
 _mem: dict[str, tuple[float, Any]] = {}       # url -> (time, value)
 _job: dict[str, Any] = {"state": "idle"}
+_names: dict[str, Any] = {"t": 0.0, "map": {}, "by_name": {}}
 
 
 # ------------------------------------------------------------- helpers ---
@@ -50,14 +64,18 @@ def _clean(v: Any, n: int = 80) -> str:
     return act._clean(v, n)
 
 
+def _http_json(url: str) -> Any:
+    return act._http_json(url)
+
+
 def _get(url: str, ttl: float = LOOKUP_TTL) -> Any:
-    """Ardent lookup with an in-memory cache shared by every view."""
+    """Web lookup with an in-memory cache shared by every view."""
     now = time.time()
     with _lock:
         hit = _mem.get(url)
         if hit and now - hit[0] < ttl:
             return hit[1]
-    v = act._http_json(url)
+    v = _http_json(url)
     with _lock:
         _mem[url] = (time.time(), v)
         if len(_mem) > 3000:
@@ -82,6 +100,20 @@ def _is_carrier(station_type: Any) -> bool:
     return "carrier" in str(station_type or "").lower()
 
 
+def _cat(v: Any) -> str:
+    """One spelling per category: the game writes 'Consumer items', EDCD 'Consumer Items'."""
+    c = _clean(v, 40)
+    return (c[:1].upper() + c[1:].lower()) if c else "Other"
+
+
+def _ly(v: Any) -> int:
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return DEFAULT_LY
+    return min(RADII, key=lambda r: abs(r - v))
+
+
 # ------------------------------------------------------ own snapshots ---
 
 def _snaps_path(data_dir: str | None) -> str:
@@ -90,6 +122,17 @@ def _snaps_path(data_dir: str | None) -> str:
 
 def _prefs_path(data_dir: str | None) -> str:
     return core._side_file(data_dir, "market_prefs.json")
+
+
+def _prefs(data_dir: str | None) -> dict:
+    p = core._read_json(_prefs_path(data_dir), {})
+    return p if isinstance(p, dict) else {}
+
+
+def _save_prefs(data_dir: str | None, **kw) -> None:
+    p = _prefs(data_dir)
+    p.update(kw)
+    core._write_json(_prefs_path(data_dir), p)
 
 
 def snapshot(data_dir: str | None = None, jdir: str | None = None) -> dict:
@@ -110,7 +153,7 @@ def snapshot(data_dir: str | None = None, jdir: str | None = None) -> dict:
                 if not key:
                     continue
                 items.append({"key": key, "name": _clean(it.get("Name_Localised") or key, 60),
-                              "category": _clean(it.get("Category_Localised"), 40) or "Other",
+                              "category": _cat(it.get("Category_Localised")),
                               "buy": int(it.get("BuyPrice") or 0), "sell": int(it.get("SellPrice") or 0),
                               "stock": int(it.get("Stock") or 0), "demand": int(it.get("Demand") or 0)})
             snaps[mid] = {"market_id": int(mj["MarketID"]), "station": _clean(mj.get("StationName"), 80),
@@ -123,14 +166,102 @@ def snapshot(data_dir: str | None = None, jdir: str | None = None) -> dict:
     return snaps
 
 
+# -------------------------------------------------------- commodity names ---
+
+def _fdev_rows(data_dir: str | None) -> list[dict]:
+    """EDCD FDevIDs commodity and rare commodity lists (symbol, category, name), cached a week."""
+    path = core._side_file(data_dir, "commodity_names.json")
+    cached = core._read_json(path, {})
+    if isinstance(cached, dict) and time.time() - cached.get("t", 0) < NAMES_TTL and cached.get("rows"):
+        return cached["rows"]
+    rows: list[dict] = []
+    for f in ("commodity.csv", "rare_commodity.csv"):
+        try:
+            req = urllib.request.Request(f"{FDEVIDS}/{f}", headers={"User-Agent": core.USER_AGENT})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                text = resp.read(2_000_000).decode("utf-8", "replace")
+            for r in csv.DictReader(io.StringIO(text)):
+                if r.get("symbol") and r.get("name"):
+                    rows.append({"key": act._norm(r["symbol"]), "name": _clean(r["name"], 60),
+                                 "category": _cat(r.get("category"))})
+        except Exception:
+            continue
+    if rows:
+        try:
+            core._write_json(path, {"t": time.time(), "rows": rows})
+        except OSError:
+            pass
+        return rows
+    return (cached or {}).get("rows") or []
+
+
 def names(data_dir: str | None = None) -> dict[str, dict]:
-    """Commodity key -> display name and category, from every saved market."""
+    """Commodity key -> proper name and category. The game's own names first,
+    then EDCD's list, then Ardent's spaced names; rebuilt hourly."""
+    with _lock:
+        if time.time() - _names["t"] < 3600 and _names["map"]:
+            return _names["map"]
     out: dict[str, dict] = {}
+    try:
+        rows = _get(f"{ARDENT}/commodities", 24 * 3600)
+    except Exception:
+        rows = []
+    for r in rows if isinstance(rows, list) else []:
+        n = str(r.get("commodityName") or "")
+        if " " in n:
+            out.setdefault(act._norm(n), {"name": _clean(n, 60).capitalize(), "category": "Other"})
+    for r in _fdev_rows(data_dir):
+        out[r["key"]] = {"name": r["name"], "category": _cat(r["category"])}
     for s in snapshot(data_dir).values():
         for it in s.get("items") or []:
-            out.setdefault(it["key"], {"name": it["name"], "category": it["category"]})
+            out[it["key"]] = {"name": it["name"], "category": _cat(it["category"])}
+    by_name = {v["name"].lower(): k for k, v in out.items()}
+    with _lock:
+        _names.update(t=time.time(), map=out, by_name=by_name)
     return out
 
+
+def _key_for(name: Any) -> str:
+    """Market symbol for a display name ('Agri-Medicines' -> 'agriculturalmedicines')."""
+    names()
+    n = str(name or "").strip().lower()
+    return _names["by_name"].get(n) or act._norm(n)
+
+
+def display(key: str, data_dir: str | None = None) -> dict:
+    info = names(data_dir).get(key)
+    if info:
+        return info
+    return {"name": key.capitalize(), "category": "Other"}
+
+
+# ------------------------------------------------------ mission goods ---
+
+def mission_goods(jdir: str | None = None) -> dict[str, list[dict]]:
+    """Commodity key -> the active missions that still need it."""
+    out: dict[str, list[dict]] = {}
+    try:
+        ms = act.active(jdir)
+    except Exception:
+        return out
+    for m in ms:
+        k = m.get("commodity_key")
+        if not k or m.get("kind") not in ("source", "deliver"):
+            continue
+        need = m.get("need") or 0
+        if m.get("kind") == "deliver" and (m.get("delivered") or 0) >= (m.get("count") or 0):
+            continue
+        out.setdefault(k, []).append({"title": m.get("title"), "need": need, "faction": m.get("faction"),
+                                      "to": m.get("dest_station") or m.get("dest_system")})
+    return out
+
+
+def _mark(rows: list[dict], goods: dict) -> None:
+    for r in rows:
+        r["mission"] = goods.get(r["key"]) or None
+
+
+# -------------------------------------------------------- docked / prefs ---
 
 def _docked(jdir: str | None = None) -> list[dict]:
     """Stations you docked at, newest first: market id, names, controlling faction."""
@@ -144,7 +275,7 @@ def _docked(jdir: str | None = None) -> list[dict]:
             if os.path.getmtime(path) < cutoff:
                 break
             with open(path, encoding="utf-8", errors="replace") as fh:
-                lines = [ln for ln in fh if '"Docked"' in ln or ('"Location"' in ln and '"Docked"' in ln)]
+                lines = [ln for ln in fh if '"Docked"' in ln]
         except OSError:
             continue
         for ln in reversed(lines):
@@ -161,6 +292,8 @@ def _docked(jdir: str | None = None) -> list[dict]:
             row = {"market_id": int(mid), "station": _clean(ev.get("StationName"), 80),
                    "system": _clean(ev.get("StarSystem"), 64),
                    "faction": _clean(fac.get("Name") if isinstance(fac, dict) else fac),
+                   "allegiance": _clean(ev.get("StationAllegiance"), 30) or None,
+                   "government": _clean(ev.get("StationGovernment_Localised"), 30) or None,
                    "pad": _pad_text(3 if (ev.get("LandingPads") or {}).get("Large") else 2
                                     if (ev.get("LandingPads") or {}).get("Medium") else 1),
                    "at": ev.get("timestamp")}
@@ -170,16 +303,20 @@ def _docked(jdir: str | None = None) -> list[dict]:
 
 
 def sell_at(data_dir: str | None = None, jdir: str | None = None) -> dict | None:
-    """The station the best-to-sell list is for: the saved choice, else the last
-    docked station your campaign faction controls, else the last docked one."""
+    """The station the best-to-sell list is for: the saved choice (any station),
+    else the last docked station your campaign faction runs, else the last docked one."""
     docked = _docked(jdir)
-    pref = core._read_json(_prefs_path(data_dir), {})
-    want = str((pref or {}).get("sell_at") or "")
-    if want:
+    want = _prefs(data_dir).get("sell_at")
+    if isinstance(want, str):                   # older saved form: just the id
+        want = {"market_id": want}
+    if isinstance(want, dict) and want.get("market_id"):
         for d in docked:
-            if str(d["market_id"]) == want:
+            if str(d["market_id"]) == str(want["market_id"]):
                 return d
-        snap = snapshot(data_dir).get(want)
+        if want.get("station") and want.get("system"):
+            return {"market_id": int(want["market_id"]), "station": want["station"], "system": want["system"],
+                    "faction": None, "pad": want.get("pad") or "?", "at": None}
+        snap = snapshot(data_dir).get(str(want["market_id"]))
         if snap:
             return {"market_id": snap["market_id"], "station": snap["station"], "system": snap["system"],
                     "faction": None, "pad": "?", "at": snap.get("timestamp")}
@@ -191,16 +328,34 @@ def sell_at(data_dir: str | None = None, jdir: str | None = None) -> dict | None
     return docked[0] if docked else None
 
 
-def set_sell_at(market_id: Any, data_dir: str | None = None) -> dict:
-    try:
-        mid = int(market_id)
-    except (TypeError, ValueError):
-        return {"error": "Pick a station from the list."}
-    core._write_json(_prefs_path(data_dir), {"sell_at": str(mid)})
+def _reset_job() -> None:
     with _lock:
         _job.clear()
         _job["state"] = "idle"
+
+
+def set_sell_at(body: dict, data_dir: str | None = None) -> dict:
+    """Pick the best-to-sell station: a docked one by id, or any station found by search."""
+    try:
+        mid = int(body.get("market_id"))
+    except (TypeError, ValueError):
+        return {"error": "Pick a station from the list."}
+    st = _clean(body.get("station"), 80)
+    sy = _clean(body.get("system"), 64)
+    _save_prefs(data_dir, sell_at={"market_id": mid, "station": st or None, "system": sy or None,
+                                   "pad": _clean(body.get("pad"), 2) or None})
+    _reset_job()
     return {"ok": True}
+
+
+def set_radius(ly: Any, data_dir: str | None = None) -> dict:
+    _save_prefs(data_dir, ly=_ly(ly))
+    _reset_job()
+    return {"ok": True, "ly": _ly(ly)}
+
+
+def radius(data_dir: str | None = None) -> int:
+    return _ly(_prefs(data_dir).get("ly") or DEFAULT_LY)
 
 
 # --------------------------------------------------------- station facts ---
@@ -233,9 +388,14 @@ def _alignments(pairs: list[tuple[str, str]], data_dir: str | None) -> dict[tupl
     view = act._alignment(systems, data_dir)
     with ThreadPoolExecutor(WORKERS) as ex:
         facts = dict(zip(pairs, ex.map(lambda p: station_info(*p), pairs)))
+    docked = {(d["system"].lower(), d["station"].lower()): d for d in _docked()}
     out = {}
     for p in pairs:
         f = dict(facts.get(p) or {})
+        d = docked.get((p[0].lower(), (p[1] or "").lower()))
+        if d and not f.get("faction"):        # the web has no record; the game told us when you docked
+            f.update(faction=d.get("faction"), allegiance=d.get("allegiance") or "Independent",
+                     government=d.get("government"))
         v = view.get(p[0]) or {}
         why = list(dict.fromkeys(v.get("enemy") or []))
         fac = (f.get("faction") or "").lower()
@@ -247,15 +407,41 @@ def _alignments(pairs: list[tuple[str, str]], data_dir: str | None) -> dict[tupl
             f["stance"], f["stance_text"] = "enemy", "Enemy: " + "; ".join(dict.fromkeys(why))[:200]
         else:
             f["stance"], f["stance_text"] = "neutral", "Neutral to the campaign."
-        th = v.get("threat") or {}
-        f["threat"] = th.get("threat")
+        f["threat"] = (v.get("threat") or {}).get("threat")
         out[p] = f
     return out
 
 
+def search_stations(q: str, data_dir: str | None = None) -> dict:
+    """Stations whose name starts with q (Ardent), nearest to you first. Fleet carriers left out."""
+    q = (q or "").strip()
+    if len(q) < 3:
+        return {"rows": [], "note": "Type at least 3 letters of the station's name."}
+    try:
+        rows = _get(f"{ARDENT}/search/station/name/{urllib.parse.quote(q)}", 3600)
+    except Exception as e:
+        return {"rows": [], "error": f"Station search failed ({str(e)[:100]})."}
+    import ed_territory_map as tmap
+    here = tmap.current_route().get("here") or {}
+    hp = (here.get("x"), here.get("y"), here.get("z")) if here.get("x") is not None else None
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if _is_carrier(r.get("stationType")) or not r.get("marketId"):
+            continue
+        d = None
+        if hp and r.get("systemX") is not None:
+            d = round(math.dist(hp, (r["systemX"], r["systemY"], r["systemZ"])), 1)
+        out.append({"market_id": r["marketId"], "station": _clean(r.get("stationName"), 80),
+                    "system": _clean(r.get("systemName"), 64), "type": _clean(r.get("stationType"), 30),
+                    "pad": _pad_text(r.get("maxLandingPadSize")), "ly": d,
+                    "faction": _clean(r.get("controllingFaction")) or None})
+    out.sort(key=lambda r: (r["ly"] is None, r["ly"] or 0, r["station"]))
+    return {"rows": out[:25], "more": len(out) > 25}
+
+
 # ------------------------------------------------------------- sellers ---
 
-def _sellers(system: str, key: str, pad: int, ly: int = SEARCH_LY) -> list[dict]:
+def _sellers(system: str, key: str, pad: int, ly: int = DEFAULT_LY) -> list[dict]:
     url = (f"{ARDENT}/system/name/{urllib.parse.quote(system)}/commodity/name/"
            f"{urllib.parse.quote(key)}/nearby/exports?maxDistance={int(ly)}")
     rows = _get(url)
@@ -272,7 +458,7 @@ def _sellers(system: str, key: str, pad: int, ly: int = SEARCH_LY) -> list[dict]
     return out
 
 
-def _buyers(system: str, key: str, pad: int, ly: int = SEARCH_LY) -> list[dict]:
+def _buyers(system: str, key: str, pad: int, ly: int = DEFAULT_LY) -> list[dict]:
     url = (f"{ARDENT}/system/name/{urllib.parse.quote(system)}/commodity/name/"
            f"{urllib.parse.quote(key)}/nearby/imports?maxDistance={int(ly)}")
     rows = _get(url)
@@ -299,45 +485,132 @@ def _market_row(r: dict, price: int, stock: int | None = None, demand: int | Non
 
 # ------------------------------------------------------ station rates ---
 
+def _ardent_market(mid: int, data_dir: str | None) -> tuple[list[dict], str | None] | None:
+    try:
+        rows = _get(f"{ARDENT}/market/{mid}/commodities")
+    except Exception:
+        return None
+    if not isinstance(rows, list) or not rows:
+        return None
+    items, when = [], None
+    for r in rows:
+        key = act._norm(r.get("commodityName"))
+        if not key:
+            continue
+        info = display(key, data_dir)
+        items.append({"key": key, "name": info["name"], "category": info["category"],
+                      "buy": int(r.get("buyPrice") or 0), "sell": int(r.get("sellPrice") or 0),
+                      "stock": int(r.get("stock") or 0), "demand": int(r.get("demand") or 0)})
+        when = max(when or "", str(r.get("updatedAt") or ""))
+    return items, when
+
+
+def _spansh_market(mid: int, data_dir: str | None) -> tuple[list[dict], str | None, dict] | None:
+    try:
+        d = _get(f"{SPANSH}/station/{mid}")
+    except Exception:
+        return None
+    rec = (d or {}).get("record") if isinstance(d, dict) else None
+    if not isinstance(rec, dict) or not isinstance(rec.get("market"), list) or not rec["market"]:
+        return None
+    items = []
+    for r in rec["market"]:
+        key = _key_for(r.get("commodity"))
+        if not key:
+            continue
+        info = names(data_dir).get(key) or {"name": _clean(r.get("commodity"), 60),
+                                             "category": _cat(r.get("category"))}
+        items.append({"key": key, "name": info["name"], "category": info["category"],
+                      "buy": int(r.get("buy_price") or 0), "sell": int(r.get("sell_price") or 0),
+                      "stock": int(r.get("supply") or 0), "demand": int(r.get("demand") or 0)})
+    meta = {"station": _clean(rec.get("name"), 80), "system": _clean(rec.get("system_name"), 64)}
+    return items, rec.get("market_updated_at"), meta
+
+
 def station(market_id: Any, system: str = "", station_name: str = "", data_dir: str | None = None) -> dict:
-    """Everything one station buys and sells. Your own saved copy first, else EDDN."""
+    """Everything one station buys and sells: your own saved copy first, else the
+    newer of Ardent and Spansh."""
     try:
         mid = int(market_id)
     except (TypeError, ValueError):
         return {"error": "Unknown station."}
     snap = snapshot(data_dir).get(str(mid))
-    nm = names(data_dir)
     if snap:
         items, source, when = snap["items"], "your game (Market.json)", snap.get("timestamp")
         system, station_name = snap["system"], snap["station"]
+        for it in items:                        # names saved before the name list existed
+            it.update({k: v for k, v in display(it["key"], data_dir).items() if not it.get(k) or it[k] == "Other"})
+            it["category"] = _cat(it["category"])
     else:
-        try:
-            rows = _get(f"{ARDENT}/market/{mid}/commodities")
-        except Exception as e:
-            return {"error": f"No market data for this station ({str(e)[:80]})."}
-        items, when = [], None
-        for r in rows if isinstance(rows, list) else []:
-            key = act._norm(r.get("commodityName"))
-            info = nm.get(key) or {}
-            items.append({"key": key, "name": info.get("name") or str(r.get("commodityName") or "").title(),
-                          "category": info.get("category") or "Other",
-                          "buy": int(r.get("buyPrice") or 0), "sell": int(r.get("sellPrice") or 0),
-                          "stock": int(r.get("stock") or 0), "demand": int(r.get("demand") or 0)})
-            when = max(when or "", str(r.get("updatedAt") or ""))
-        source = "players' uploads (EDDN via Ardent Insight)"
+        ar = _ardent_market(mid, data_dir)
+        sp = _spansh_market(mid, data_dir)
+        if ar and (not sp or str(ar[1] or "") >= str(sp[1] or "")):
+            items, when = ar
+            source = "players' uploads (EDDN via Ardent Insight)"
+        elif sp:
+            items, when, meta = sp
+            source = "players' uploads (EDDN via Spansh)"
+            system = system or meta["system"]
+            station_name = station_name or meta["station"]
+        else:
+            return {"error": "No market data for this station: nobody with an upload tool has opened its market yet."}
     sells = sorted([i for i in items if i["stock"] > 0 and i["buy"] > 0], key=lambda i: (i["category"], i["name"]))
     buys = sorted([i for i in items if i["demand"] > 0 and i["sell"] > 0 and not (i["stock"] > 0 and i["buy"] > 0)],
                   key=lambda i: (i["category"], i["name"]))
+    goods = mission_goods()
+    _mark(sells, goods)
+    _mark(buys, goods)
     al = _alignments([(system, station_name)], data_dir).get((system, station_name), {}) if system else {}
     return {"market_id": mid, "station": station_name, "system": system, "source": source,
             "updated": str(when or "")[:16].replace("T", " "), "age_days": _age_days(when),
-            "align": al, "sells": sells, "buys": buys,
+            "align": al, "sells": sells, "buys": buys, "items": items,
             "empty": len(items) - len(sells) - len(buys)}
+
+
+# ------------------------------------------------------------ compare ---
+
+def compare(a: dict, b: dict, data_dir: str | None = None) -> dict:
+    """Two stations' markets side by side: each good's prices at both, and the
+    profit per ton buying at one and selling at the other."""
+    try:
+        _save_prefs(data_dir, compare={"a": {k: a.get(k) for k in ("market_id", "station", "system")},
+                                       "b": {k: b.get(k) for k in ("market_id", "station", "system")}})
+    except OSError:
+        pass
+    sa = station(a.get("market_id"), a.get("system") or "", a.get("station") or "", data_dir)
+    sb = station(b.get("market_id"), b.get("system") or "", b.get("station") or "", data_dir)
+    for s, w in ((sa, "first"), (sb, "second")):
+        if s.get("error"):
+            return {"error": f"The {w} station: {s['error']}"}
+    ia = {i["key"]: i for i in sa["items"]}
+    ib = {i["key"]: i for i in sb["items"]}
+    goods = mission_goods()
+    rows = []
+    for k in sorted(set(ia) | set(ib)):
+        x, y = ia.get(k) or {}, ib.get(k) or {}
+        info = x or y
+        a_buy = x["buy"] if x.get("stock", 0) > 0 and x.get("buy", 0) > 0 else None
+        b_buy = y["buy"] if y.get("stock", 0) > 0 and y.get("buy", 0) > 0 else None
+        a_sell = x["sell"] if x.get("demand", 0) > 0 and x.get("sell", 0) > 0 else None
+        b_sell = y["sell"] if y.get("demand", 0) > 0 and y.get("sell", 0) > 0 else None
+        if not any((a_buy, b_buy, a_sell, b_sell)):
+            continue
+        rows.append({"key": k, "name": info["name"], "category": info["category"],
+                     "a_buy": a_buy, "a_stock": x.get("stock") or 0, "a_sell": a_sell, "a_demand": x.get("demand") or 0,
+                     "b_buy": b_buy, "b_stock": y.get("stock") or 0, "b_sell": b_sell, "b_demand": y.get("demand") or 0,
+                     "ab": (b_sell - a_buy) if a_buy and b_sell else None,
+                     "ba": (a_sell - b_buy) if b_buy and a_sell else None,
+                     "mission": goods.get(k) or None})
+    pa, pb = act.system_pos(sa["system"], data_dir), act.system_pos(sb["system"], data_dir)
+    head = lambda s: {k: s[k] for k in ("market_id", "station", "system", "source", "updated", "age_days", "align")}
+    return {"a": head(sa), "b": head(sb), "rows": rows,
+            "ly": round(math.dist(pa, pb), 1) if pa and pb else None,
+            "categories": sorted({r["category"] for r in rows})}
 
 
 # ------------------------------------------------------- best to sell ---
 
-def _best_compute(target: dict, data_dir: str | None) -> dict:
+def _best_compute(target: dict, ly: int, data_dir: str | None) -> dict:
     sh = act.ship()
     pad = sh.get("pad") or 1
     cap = sh.get("cargo") or 0
@@ -347,12 +620,11 @@ def _best_compute(target: dict, data_dir: str | None) -> dict:
     wanted = [i for i in st["sells"] + st["buys"] if i["demand"] > 0 and i["sell"] > 0]
     with _lock:
         _job.update(done=0, total=len(wanted))
-
     errors: list[str] = []
 
     def one(it: dict) -> dict | None:
         try:
-            srcs = _sellers(target["system"], it["key"], pad)
+            srcs = _sellers(target["system"], it["key"], pad, ly)
         except Exception as e:
             errors.append(f"{it['name']}: {str(e)[:80]}")
             srcs = []
@@ -376,15 +648,17 @@ def _best_compute(target: dict, data_dir: str | None) -> dict:
             s["align"] = al.get((s["system"], s["station"]), {})
         units = min(x for x in (cap or 10**9, r["nearest"]["stock"] or 0, r["demand"] or 0))
         r["hold_profit"] = r["profit"] * units if r["profit"] > 0 else 0
+    _mark(rows, mission_goods())
     rows.sort(key=lambda r: -r["profit"])
     return {"target": target, "target_source": st["source"], "target_updated": st["updated"],
-            "target_age_days": st["age_days"], "ship": sh, "rows": rows, "searched_ly": SEARCH_LY,
-            "skipped": len(wanted) - len(rows), "errors": errors[:10], "at": time.time()}
+            "target_age_days": st["age_days"], "ship": sh, "rows": rows, "searched_ly": ly,
+            "skipped": len(wanted) - len(rows), "errors": errors[:10],
+            "categories": sorted({r["category"] for r in rows}), "at": time.time()}
 
 
-def _run(target: dict, data_dir: str | None) -> None:
+def _run(target: dict, ly: int, data_dir: str | None) -> None:
     try:
-        res = _best_compute(target, data_dir)
+        res = _best_compute(target, ly, data_dir)
         with _lock:
             _job.update(state="ready", result=res, error=None)
     except Exception as e:
@@ -396,23 +670,28 @@ def best(data_dir: str | None = None, refresh: bool = False) -> dict:
     """Best goods to sell at the chosen station. Runs in the background and is
     polled: returns progress while working, then the ranked list."""
     target = sell_at(data_dir)
-    stations = [{"market_id": d["market_id"], "label": f"{d['station']}, {d['system']}"} for d in _docked()[:25]]
+    ly = radius(data_dir)
+    stations = [{"market_id": d["market_id"], "station": d["station"], "system": d["system"],
+                 "label": f"{d['station']}, {d['system']}"} for d in _docked()[:25]]
+    if target and not any(s["market_id"] == target["market_id"] for s in stations):
+        stations.insert(0, {"market_id": target["market_id"], "station": target["station"],
+                            "system": target["system"], "label": f"{target['station']}, {target['system']}"})
     if not target:
-        return {"state": "none", "stations": stations,
-                "note": "Dock at a station first: the list is for a station you trade at."}
+        return {"state": "none", "stations": stations, "ly": ly, "radii": RADII,
+                "compare": _prefs(data_dir).get("compare"),
+                "note": "Dock at a station or find one by name: the list is for a station you trade at."}
     with _lock:
-        same = (_job.get("target") or {}).get("market_id") == target["market_id"]
+        same = (_job.get("target") or {}).get("market_id") == target["market_id"] and _job.get("ly") == ly
         fresh = _job.get("state") == "ready" and time.time() - (_job.get("result") or {}).get("at", 0) < BEST_TTL
-        working = _job.get("state") == "working"
+        working = _job.get("state") == "working" and same
         if not working and (refresh or not same or not fresh):
             _job.clear()
-            _job.update(state="working", target=target, done=0, total=0, started=time.time())
-            threading.Thread(target=_run, args=(target, data_dir), daemon=True).start()
+            _job.update(state="working", target=target, ly=ly, done=0, total=0, started=time.time())
+            threading.Thread(target=_run, args=(target, ly, data_dir), daemon=True).start()
         out = {k: v for k, v in _job.items() if k != "result"}
         if _job.get("state") == "ready":
             out["result"] = _job["result"]
-    out["stations"] = stations
-    out["target"] = target
+    out.update(stations=stations, target=target, ly=ly, radii=RADII, compare=_prefs(data_dir).get("compare"))
     return out
 
 
@@ -421,14 +700,6 @@ def best(data_dir: str | None = None, refresh: bool = False) -> dict:
 def commodities(data_dir: str | None = None) -> list[dict]:
     """Every commodity name for the search box."""
     nm = names(data_dir)
-    try:
-        rows = _get(f"{ARDENT}/commodities", 24 * 3600)
-    except Exception:
-        rows = []
-    for r in rows if isinstance(rows, list) else []:
-        k = act._norm(r.get("commodityName"))
-        if k and k not in nm and " " not in str(r.get("commodityName")):
-            nm[k] = {"name": str(r.get("commodityName")).title(), "category": "Other"}
     return sorted(({"key": k, **v} for k, v in nm.items()), key=lambda d: d["name"])
 
 
@@ -444,15 +715,16 @@ def commodity(key: str, data_dir: str | None = None, near: str | None = None) ->
     if not origin:
         return {"error": "Your location is not known yet."}
     pad = act.ship().get("pad") or 1
+    ly = radius(data_dir)
     try:
-        srcs = _sellers(origin, key, pad)[:12]
-        dsts = _buyers(origin, key, pad)[:12]
+        srcs = _sellers(origin, key, pad, ly)[:12]
+        dsts = _buyers(origin, key, pad, ly)[:12]
     except Exception as e:
         return {"error": f"Market lookup failed ({str(e)[:120]})."}
     al = _alignments(sorted({(r["system"], r["station"]) for r in srcs + dsts}), data_dir)
     for r in srcs + dsts:
         r["align"] = al.get((r["system"], r["station"]), {})
-    info = names(data_dir).get(key) or {}
+    info = display(key, data_dir)
     at_target = None
     if target:
         snap = snapshot(data_dir).get(str(target["market_id"]))
@@ -460,5 +732,6 @@ def commodity(key: str, data_dir: str | None = None, near: str | None = None) ->
             if it["key"] == key:
                 at_target = {"station": target["station"], "sell": it["sell"], "demand": it["demand"],
                              "buy": it["buy"], "stock": it["stock"]}
-    return {"key": key, "name": info.get("name") or key.title(), "origin": origin, "ly": SEARCH_LY,
-            "buy_from": srcs, "sell_to": dsts, "at_target": at_target}
+    return {"key": key, "name": info["name"], "category": info["category"], "origin": origin, "ly": ly,
+            "buy_from": srcs, "sell_to": dsts, "at_target": at_target,
+            "mission": mission_goods().get(key) or None}

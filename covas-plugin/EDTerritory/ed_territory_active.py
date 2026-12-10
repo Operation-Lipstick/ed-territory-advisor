@@ -210,6 +210,17 @@ def _read_json(path: str) -> Any:
         return None
 
 
+def ship_name(code: Any) -> str | None:
+    """'anaconda_mkii' -> 'Anaconda Mk II', 'type9_military' -> 'Type9 Military'."""
+    c = str(code or "").strip()
+    if not c:
+        return None
+    m = re.match(r"^(.*?)[ _]?mk[ _]?(i{1,3}|iv|v)$", c, re.I)
+    base, mk = (m.group(1), m.group(2).upper()) if m else (c, "")
+    words = [w.capitalize() for w in re.split(r"[_ ]+", base) if w]
+    return _clean(" ".join(words) + (f" Mk {mk}" if mk else ""), 40) or None
+
+
 def ship(jdir: str | None = None) -> dict:
     """Pad size, cargo space and jump range from the newest Loadout."""
     try:
@@ -229,7 +240,7 @@ def ship(jdir: str | None = None) -> dict:
         cap = int(ev.get("CargoCapacity") or 0)
     except (TypeError, ValueError):
         cap = 0
-    return {"model": _clean(ev.get("Ship_Localised") or ev.get("Ship"), 40) or None, "pad": pad,
+    return {"model": _clean(ev.get("Ship_Localised"), 40) or ship_name(ev.get("Ship")), "pad": pad,
             "pad_text": "SML"[pad - 1], "cargo": cap, "jump": round(jump, 1) if jump else None,
             "known": bool(model)}
 

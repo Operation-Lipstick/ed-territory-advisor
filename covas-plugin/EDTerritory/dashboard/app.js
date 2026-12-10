@@ -1082,11 +1082,12 @@
   $("#ac-refresh").addEventListener("click", loadActive);
 
   // ------------------------------------------------------------ market ---
-  // Best goods to sell at your station (nearest seller and its alignment for each),
-  // a commodity search, and any station's full rates in a side panel.
-  const MK = { best: null, poll: 0, names: [], open: {} };
+  // Best goods to sell at any station (nearest seller and its alignment for each),
+  // a commodity search, two markets compared, and any station's full rates.
+  const MK = { best: null, poll: 0, names: [], open: {}, docked: [], cmp: null, a: null, b: null };
   const cr = (v) => (v === null || v === undefined) ? "" : fmtNum(v);
   const ageText = (d, day) => d === null || d === undefined ? "" : d < 1 ? "today" : `${Math.round(d)} d old` + (day ? ` (${day})` : "");
+  const signed = (v) => v === null || v === undefined ? "" : (v > 0 ? "+" : "") + cr(v);
 
   function stanceTag(a) {
     a = a || {};
@@ -1103,6 +1104,16 @@
       el("span", { class: "mk-sub" }, [a.allegiance, a.government].filter(Boolean).join(", ")));
   }
 
+  function missionTag(m) {
+    if (!m || !m.length) return null;
+    const tip = m.map((x) => `${x.title}: ${cr(x.need)} still needed` + (x.to ? `, to ${x.to}` : "")).join("\n");
+    return el("span", { class: "mk-mission", title: tip }, m.length > 1 ? `Mission x${m.length}` : "Mission");
+  }
+
+  function goodCell(r) {
+    return [el("div", { class: "mk-good" }, r.name, missionTag(r.mission)), el("span", { class: "mk-sub" }, r.category)];
+  }
+
   function stationLink(r) {
     return el("button", { class: "mk-link", type: "button", title: "Show this station's rates",
       onclick: () => openStation(r.market_id, r.system, r.station) }, r.station);
@@ -1113,18 +1124,78 @@
       el("span", { class: "mk-sub" }, `${r.system}, ${r.ly} ly, ${fmtNum(r.ls)} ls, pad ${r.pad}`));
   }
 
+  function fillCats(sel, cats) {
+    const keep = sel.value;
+    clear(sel).append(el("option", { value: "" }, "All types"));
+    for (const c of cats || []) sel.append(el("option", { value: c }, c));
+    sel.value = (cats || []).includes(keep) ? keep : "";
+  }
+
+  // A station picker: type 3+ letters to search every station with a market,
+  // or focus it empty to pick one you docked at.
+  function makePicker(box, placeholder, onPick) {
+    const input = el("input", { class: "mk-pick-in", placeholder, maxlength: "60", autocomplete: "off" });
+    const list = el("ul", { class: "mk-pick-list", hidden: true });
+    const chosen = el("div", { class: "mk-pick-chosen" });
+    let timer = 0, seq = 0;
+    const pick = (r) => {
+      list.hidden = true;
+      input.value = "";
+      ctl.setChosen(r);
+      onPick(r);
+    };
+    const show = (rows, msg) => {
+      clear(list);
+      if (msg) list.append(el("li", { class: "mk-sub" }, msg));
+      for (const r of rows) {
+        list.append(el("li", {}, el("button", { type: "button", onmousedown: (e) => { e.preventDefault(); pick(r); } },
+          el("span", { class: "mk-fac" }, r.station),
+          el("span", { class: "mk-sub" }, [r.system, r.ly !== null && r.ly !== undefined ? `${r.ly} ly` : null,
+            r.pad ? `pad ${r.pad}` : null, r.faction].filter(Boolean).join(", ")))));
+      }
+      list.hidden = !rows.length && !msg;
+    };
+    const search = async () => {
+      const q = input.value.trim();
+      if (q.length < 3) { show(MK.docked.slice(0, 12), MK.docked.length ? "Stations you docked at" : "Type 3 letters of a station's name"); return; }
+      const my = ++seq;
+      show([], "Searching...");
+      let j;
+      try { j = await api("/api/market/stations?q=" + encodeURIComponent(q)); } catch (e) { if (my === seq) show([], e.message); return; }
+      if (my !== seq) return;
+      show(j.rows || [], j.error || j.note || (!(j.rows || []).length ? "No station by that name has a market." : j.more ? "Nearest 25 shown; type more of the name." : ""));
+    };
+    input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 300); });
+    input.addEventListener("focus", search);
+    input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
+    input.addEventListener("keydown", (e) => { if (e.key === "Escape") list.hidden = true; });
+    clear(box).append(input, list, chosen);
+    const ctl = {
+      setChosen(r) {
+        clear(chosen);
+        if (r) chosen.append(stationLink(r), el("span", { class: "mk-sub" }, ` ${r.system}`));
+      },
+    };
+    return ctl;
+  }
+
   async function loadMarket(refresh) {
     clearTimeout(MK.poll);
     let j;
     try { j = await api("/api/market/best" + (refresh ? "?refresh=1" : "")); }
     catch (e) { note("#mk-note", e.message, true); return; }
+    MK.docked = (j.stations || []).map((s) => ({ ...s, ly: null }));
     const sel = $("#mk-at");
     clear(sel);
     for (const s of j.stations || []) sel.append(el("option", { value: s.market_id }, s.label));
     if (j.target) sel.value = String(j.target.market_id);
+    const ly = $("#mk-ly");
+    if (!ly.options.length) for (const r of j.radii || []) ly.append(el("option", { value: r }, `${r} ly`));
+    ly.value = String(j.ly || 60);
+    if (!MK.cmpReady) setupCompare(j);
     if (j.state === "none") { note("#mk-note", j.note || ""); return; }
     if (j.state === "working") {
-      note("#mk-note", `Checking markets near ${j.target.station}: ${j.done || 0} of ${j.total || "?"} goods`);
+      note("#mk-note", `Checking markets within ${j.ly} ly of ${j.target.station}: ${j.done || 0} of ${j.total || "?"} goods`);
       MK.poll = setTimeout(() => loadMarket(false), 2000);
       if (!MK.best) return;
     } else if (j.state === "error") {
@@ -1133,6 +1204,7 @@
     } else {
       note("#mk-note", "");
       MK.best = j.result;
+      fillCats($("#mk-cat"), MK.best.categories);
     }
     renderBest();
     if (!MK.names.length) loadNames();
@@ -1142,34 +1214,40 @@
     const res = MK.best;
     if (!res) return;
     const f = ($("#mk-filter").value || "").toLowerCase();
+    const cat = $("#mk-cat").value;
+    const mis = $("#mk-mis").checked;
+    const asc = $("#mk-sort").value === "asc";
     $("#mk-basis").textContent =
       `${res.target.station} prices from ${res.target_source}, ${res.target_updated} UTC. ` +
       `Sellers within ${res.searched_ly} ly that fit your ${res.ship.model || "ship"} (pad ${res.ship.pad_text}), ` +
       `fleet carriers left out, nearest first. Their prices come from players' uploads; the age is on each. ` +
       (res.skipped ? `${res.skipped} goods it buys have no seller in range.` : "");
+    const rows = res.rows.filter((r) => (!cat || r.category === cat) && (!mis || r.mission)
+      && (!f || r.name.toLowerCase().includes(f) || r.category.toLowerCase().includes(f)
+        || r.sources.some((s) => s.station.toLowerCase().includes(f) || s.system.toLowerCase().includes(f))))
+      .sort((x, y) => asc ? x.profit - y.profit : y.profit - x.profit);
     const tb = clear($("#mk-best tbody"));
-    for (const r of res.rows) {
-      if (f && !(r.name.toLowerCase().includes(f) || r.category.toLowerCase().includes(f)
-        || r.sources.some((s) => s.station.toLowerCase().includes(f) || s.system.toLowerCase().includes(f)))) continue;
+    if (!rows.length) tb.append(el("tr", {}, el("td", { colspan: "8", class: "empty" }, "No goods match.")));
+    for (const r of rows) {
       const n = r.nearest;
       const open = !!MK.open[r.key];
-      const tr = el("tr", { class: r.profit > 0 ? "" : "mk-loss" },
-        el("td", {}, el("div", { class: "mk-good" }, r.name), el("span", { class: "mk-sub" }, r.category)),
+      tb.append(el("tr", { class: (r.profit > 0 ? "" : "mk-loss") + (r.mission ? " mk-has-mission" : "") },
+        el("td", {}, goodCell(r)),
         el("td", { class: "num" }, cr(r.sell), el("span", { class: "mk-sub" }, `wants ${cr(r.demand)}`)),
-        el("td", { class: "num mk-profit" + (r.profit > 0 ? "" : " neg") }, (r.profit > 0 ? "+" : "") + cr(r.profit),
+        el("td", { class: "num mk-profit" + (r.profit > 0 ? "" : " neg") }, signed(r.profit),
           r.hold_profit ? el("span", { class: "mk-sub" }, `${cr(r.hold_profit)} a hold`) : null),
         el("td", {}, placeCell(n)),
         el("td", { class: "num" }, cr(n.price), el("span", { class: "mk-sub" }, ageText(n.age_days, n.updated))),
         el("td", { class: "num" }, cr(n.stock)),
         el("td", {}, alignCell(n.align)),
         el("td", {}, r.sources.length > 1 ? el("button", { class: "btn ghost small", type: "button",
-          onclick: () => { MK.open[r.key] = !open; renderBest(); } }, open ? "Less" : `${r.sources.length - 1} more`) : null));
-      tb.append(tr);
+          onclick: () => { MK.open[r.key] = !open; renderBest(); } }, open ? "Less" : `${r.sources.length - 1} more`) : null)));
       if (open) {
         for (const s of r.sources.slice(1)) {
+          const p = r.sell - s.price;
           tb.append(el("tr", { class: "mk-alt" },
             el("td", {}, ""), el("td", {}, ""),
-            el("td", { class: "num mk-profit" + (r.sell - s.price > 0 ? "" : " neg") }, (r.sell - s.price > 0 ? "+" : "") + cr(r.sell - s.price)),
+            el("td", { class: "num mk-profit" + (p > 0 ? "" : " neg") }, signed(p)),
             el("td", {}, placeCell(s)),
             el("td", { class: "num" }, cr(s.price), el("span", { class: "mk-sub" }, ageText(s.age_days, s.updated))),
             el("td", { class: "num" }, cr(s.stock)),
@@ -1198,29 +1276,30 @@
     let j;
     try { j = await api("/api/market/commodity?key=" + encodeURIComponent(key)); }
     catch (e) { clear(box).append(el("p", { class: "note err" }, e.message)); return; }
+    if (j.error) { clear(box).append(el("p", { class: "note err" }, j.error)); return; }
     clear(box);
-    box.append(el("h2", {}, j.name, el("small", {}, ` around ${j.origin}, within ${j.ly} ly`),
+    box.append(el("h2", {}, j.name, missionTag(j.mission), el("small", {}, ` ${j.category}, around ${j.origin}, within ${j.ly} ly`),
       el("button", { class: "btn ghost small mk-close", type: "button", onclick: () => { box.hidden = true; } }, "Close")));
     if (j.at_target) {
       box.append(el("p", { class: "plans-status" },
         `${j.at_target.station}: ` + (j.at_target.sell ? `buys at ${cr(j.at_target.sell)} (wants ${cr(j.at_target.demand)})` : "does not buy it")
         + (j.at_target.stock ? `, sells at ${cr(j.at_target.buy)} (${cr(j.at_target.stock)} in stock)` : "") + "."));
     }
-    const table = (rows, head, priceKey, qtyKey, qtyHead) => {
+    const table = (rows, head, qtyKey, qtyHead) => {
       if (!rows.length) return el("p", { class: "empty" }, "None in range that fits your ship.");
       return el("table", { class: "grid mk-grid" },
         el("thead", {}, el("tr", {}, el("th", {}, head), el("th", { class: "num" }, "Price"), el("th", { class: "num" }, qtyHead),
           el("th", { class: "num" }, "Distance"), el("th", {}, "Alignment"))),
         el("tbody", {}, rows.map((r) => el("tr", {},
           el("td", {}, placeCell(r)),
-          el("td", { class: "num" }, cr(r[priceKey] || r.price), el("span", { class: "mk-sub" }, ageText(r.age_days, r.updated))),
+          el("td", { class: "num" }, cr(r.price), el("span", { class: "mk-sub" }, ageText(r.age_days, r.updated))),
           el("td", { class: "num" }, cr(r[qtyKey])),
           el("td", { class: "num" }, `${r.ly} ly`),
           el("td", {}, alignCell(r.align))))));
     };
     box.append(el("div", { class: "mk-two" },
-      el("div", {}, el("h3", {}, "Buy from"), table(j.buy_from, "Station", "price", "stock", "Stock")),
-      el("div", {}, el("h3", {}, "Sell to"), table(j.sell_to, "Station", "price", "demand", "Demand"))));
+      el("div", {}, el("h3", {}, "Buy from"), table(j.buy_from, "Station", "stock", "Stock")),
+      el("div", {}, el("h3", {}, "Sell to"), table(j.sell_to, "Station", "demand", "Demand"))));
   }
 
   async function openStation(id, system, station) {
@@ -1232,6 +1311,12 @@
       j = await api(`/api/market/station?id=${encodeURIComponent(id)}&system=${encodeURIComponent(system || "")}&station=${encodeURIComponent(station || "")}`);
     } catch (e) { clear(d).append(el("p", { class: "note err" }, e.message)); return; }
     clear(d);
+    if (j.error) {
+      d.append(el("div", { class: "mk-dhead" }, el("div", {}, el("h2", {}, station || "Station"), el("p", { class: "mk-sub" }, system || "")),
+        el("button", { class: "btn ghost small", type: "button", onclick: () => { d.hidden = true; } }, "Close")),
+        el("p", { class: "note err" }, j.error));
+      return;
+    }
     const a = j.align || {};
     const filter = el("input", { class: "mk-filter", placeholder: "Filter goods", maxlength: "40" });
     const body = el("div", { class: "mk-rates" });
@@ -1242,13 +1327,14 @@
         el("thead", {}, el("tr", {}, el("th", {}, "Commodity"), el("th", {}, "Type"),
           el("th", { class: "num" }, sells ? "Buy price" : "Sell price"), el("th", { class: "num" }, sells ? "Stock" : "Demand"))),
         el("tbody", {}, rows.filter(keep).map((i) => el("tr", {},
-          el("td", {}, i.name), el("td", { class: "mk-sub" }, i.category),
+          el("td", {}, i.name, missionTag(i.mission)), el("td", { class: "mk-sub" }, i.category),
           el("td", { class: "num" }, cr(sells ? i.buy : i.sell)), el("td", { class: "num" }, cr(sells ? i.stock : i.demand))))));
       clear(body).append(
         el("h3", {}, `It sells (${j.sells.length})`), tbl(j.sells, true),
         el("h3", {}, `It buys (${j.buys.length})`), tbl(j.buys, false));
     };
     filter.addEventListener("input", draw);
+    const asSide = { market_id: j.market_id, station: j.station, system: j.system };
     d.append(
       el("div", { class: "mk-dhead" },
         el("div", {}, el("h2", {}, j.station), el("p", { class: "mk-sub" }, j.system)),
@@ -1256,16 +1342,111 @@
       alignCell(a),
       a.stance_text ? el("p", { class: "mk-sub" }, a.stance_text) : null,
       el("p", { class: "plans-status" }, `Prices from ${j.source}, ${j.updated} UTC` + (j.age_days !== null ? ` (${ageText(j.age_days)})` : "") + "."),
+      el("div", { class: "inline" },
+        el("button", { class: "btn small", type: "button", onclick: () => { setSellAt(asSide); d.hidden = true; } }, "Best to sell here"),
+        el("button", { class: "btn ghost small", type: "button", onclick: () => { setSide("a", asSide); d.hidden = true; } }, "Compare as A"),
+        el("button", { class: "btn ghost small", type: "button", onclick: () => { setSide("b", asSide); d.hidden = true; } }, "Compare as B")),
       filter, body);
     draw();
   }
 
+  async function setSellAt(r) {
+    try { await api("/api/market/sell_at", { market_id: Number(r.market_id), station: r.station, system: r.system, pad: r.pad || "" }); }
+    catch (err) { note("#mk-note", err.message, true); return; }
+    MK.best = null; MK.open = {}; clear($("#mk-best tbody")); $("#mk-basis").textContent = "";
+    loadMarket(false);
+  }
+
+  // -------------------------------------------------------------- compare ---
+  function setupCompare(j) {
+    MK.cmpReady = true;
+    MK.pa = makePicker($("#cmp-a"), "Station A: type a name, or pick one you docked at", (r) => setSide("a", r));
+    MK.pb = makePicker($("#cmp-b"), "Station B: type a name, or pick one you docked at", (r) => setSide("b", r));
+    const saved = j.compare || {};
+    if (saved.a && saved.a.market_id) { MK.a = saved.a; MK.pa.setChosen(saved.a); }
+    if (saved.b && saved.b.market_id) { MK.b = saved.b; MK.pb.setChosen(saved.b); }
+    else if (j.target) { MK.b = { market_id: j.target.market_id, station: j.target.station, system: j.target.system }; MK.pb.setChosen(MK.b); }
+    if (MK.a && MK.b) loadCompare();
+    else note("#cmp-note", "Pick station A to compare it with " + (MK.b ? MK.b.station : "another station") + ".");
+  }
+
+  function setSide(side, r) {
+    MK[side] = { market_id: r.market_id, station: r.station, system: r.system };
+    (side === "a" ? MK.pa : MK.pb).setChosen(MK[side]);
+    $("#mk-compare").scrollIntoView({ behavior: "smooth", block: "start" });
+    if (MK.a && MK.b) loadCompare();
+  }
+
+  async function loadCompare() {
+    if (MK.a.market_id === MK.b.market_id) { note("#cmp-note", "A and B are the same station.", true); return; }
+    note("#cmp-note", `Loading ${MK.a.station} and ${MK.b.station}...`);
+    let j;
+    try { j = await api("/api/market/compare", { a: MK.a, b: MK.b }); }
+    catch (e) { note("#cmp-note", e.message, true); return; }
+    if (j.error) { note("#cmp-note", j.error, true); MK.cmp = null; clear($("#cmp-out")); return; }
+    note("#cmp-note", "");
+    MK.cmp = j;
+    fillCats($("#cmp-cat"), j.categories);
+    renderCompare();
+  }
+
+  function renderCompare() {
+    const j = MK.cmp;
+    const out = clear($("#cmp-out"));
+    if (!j) return;
+    const dir = $("#cmp-dir").value;
+    const [from, to] = dir === "ab" ? [j.a, j.b] : [j.b, j.a];
+    const [fb, fs, tb_, ts] = dir === "ab" ? ["a_buy", "a_stock", "b_sell", "b_demand"] : ["b_buy", "b_stock", "a_sell", "a_demand"];
+    const cat = $("#cmp-cat").value, mis = $("#cmp-mis").checked, all = $("#cmp-all").checked;
+    const f = ($("#cmp-filter").value || "").toLowerCase();
+    const asc = $("#cmp-sort").value === "asc";
+    const val = (r) => r[dir] === null || r[dir] === undefined ? (asc ? Infinity : -Infinity) : r[dir];
+    const rows = j.rows.filter((r) => (all || r[dir] !== null) && (!cat || r.category === cat) && (!mis || r.mission)
+      && (!f || r.name.toLowerCase().includes(f) || r.category.toLowerCase().includes(f)))
+      .sort((x, y) => asc ? val(x) - val(y) : val(y) - val(x));
+    const head = (s, tag) => el("div", { class: "mk-cmp-head" }, el("span", { class: "mk-side" }, tag),
+      el("div", {}, stationLink(s), el("span", { class: "mk-sub" }, `${s.system}. Prices from ${s.source}, ${ageText(s.age_days, s.updated)}.`)),
+      alignCell(s.align));
+    out.append(head(j.a, "A"), head(j.b, "B"),
+      el("p", { class: "plans-status" }, (j.ly !== null ? `${j.ly} ly apart. ` : "") +
+        `Buying at ${from.station} and selling at ${to.station}: ${rows.filter((r) => r[dir] > 0).length} goods make a profit.`));
+    const tb = el("tbody", {});
+    if (!rows.length) tb.append(el("tr", {}, el("td", { colspan: "7", class: "empty" }, "No goods match.")));
+    for (const r of rows) {
+      const p = r[dir];
+      tb.append(el("tr", { class: (p !== null && p <= 0 ? "mk-loss" : "") + (r.mission ? " mk-has-mission" : "") },
+        el("td", {}, goodCell(r)),
+        el("td", { class: "num" }, r[fb] ? cr(r[fb]) : el("span", { class: "mk-sub" }, "not sold"), r[fb] ? el("span", { class: "mk-sub" }, `${cr(r[fs])} in stock`) : null),
+        el("td", { class: "num" }, r[tb_] ? cr(r[tb_]) : el("span", { class: "mk-sub" }, "not bought"), r[tb_] ? el("span", { class: "mk-sub" }, `wants ${cr(r[ts])}`) : null),
+        el("td", { class: "num mk-profit" + (p !== null && p <= 0 ? " neg" : "") }, p === null ? "" : signed(p)),
+        el("td", { class: "num mk-sub" }, cr(r.a_buy)), el("td", { class: "num mk-sub" }, cr(r.a_sell)),
+        el("td", { class: "num mk-sub" }, `${cr(r.b_buy)}${r.b_buy && r.b_sell ? " / " : ""}${cr(r.b_sell)}`)));
+    }
+    out.append(el("table", { class: "grid mk-grid" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Commodity"),
+        el("th", { class: "num" }, `Buy at ${from.station}`), el("th", { class: "num" }, `Sell at ${to.station}`),
+        el("th", { class: "num" }, "Profit / t"),
+        el("th", { class: "num" }, "A buy"), el("th", { class: "num" }, "A sell"), el("th", { class: "num" }, "B buy / sell"))),
+      tb));
+  }
+
   loaders.market = () => loadMarket(false);
+  MK.find = makePicker($("#mk-find"), "Find any station to sell at", (r) => setSellAt(r));
   $("#mk-refresh").addEventListener("click", () => { MK.best = null; loadMarket(true); });
-  $("#mk-filter").addEventListener("input", renderBest);
+  for (const id of ["#mk-filter", "#mk-cat", "#mk-sort", "#mk-mis"]) $(id).addEventListener(id === "#mk-filter" ? "input" : "change", renderBest);
+  for (const id of ["#cmp-filter", "#cmp-cat", "#cmp-sort", "#cmp-mis", "#cmp-all", "#cmp-dir"]) $(id).addEventListener(id === "#cmp-filter" ? "input" : "change", renderCompare);
+  $("#cmp-swap").addEventListener("click", () => {
+    [MK.a, MK.b] = [MK.b, MK.a];
+    MK.pa.setChosen(MK.a); MK.pb.setChosen(MK.b);
+    if (MK.a && MK.b) loadCompare();
+  });
   $("#mk-search").addEventListener("submit", (e) => { e.preventDefault(); searchCommodity($("#mk-q").value); });
-  $("#mk-at").addEventListener("change", async (e) => {
-    try { await api("/api/market/sell_at", { market_id: Number(e.target.value) }); } catch (err) { note("#mk-note", err.message, true); return; }
+  $("#mk-at").addEventListener("change", (e) => {
+    const s = MK.docked.find((d) => String(d.market_id) === e.target.value) || { market_id: Number(e.target.value) };
+    setSellAt(s);
+  });
+  $("#mk-ly").addEventListener("change", async (e) => {
+    try { await api("/api/market/radius", { ly: Number(e.target.value) }); } catch (err) { note("#mk-note", err.message, true); return; }
     MK.best = null; MK.open = {}; loadMarket(false);
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#mk-station").hidden = true; });
