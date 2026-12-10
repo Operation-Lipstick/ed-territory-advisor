@@ -895,7 +895,10 @@ def _make_handler(dash: Dashboard):
             if path == "/api/system":
                 return dash.system(_clean(q.get("name"), 60))
             if path == "/api/live/alerts":
-                return {"alerts": live.recent_alerts(dash.data_dir, hours=_num(q.get("hours"), 1, 720, 72), limit=100),
+                here = tmap.current_route().get("here") or {}
+                hp = (here["x"], here["y"], here["z"]) if here.get("x") is not None else None
+                alerts = live.recent_alerts(dash.data_dir, hours=_num(q.get("hours"), 1, 720, 72), limit=100)
+                return {"alerts": live.place_alerts(alerts, dash.data_dir, hp), "here": here.get("name"),
                         "stats": live.stats(dash.data_dir)}
             if path == "/api/live/faction":
                 return {"rows": live.presence(_clean(q.get("name")), dash.data_dir, limit=100)}

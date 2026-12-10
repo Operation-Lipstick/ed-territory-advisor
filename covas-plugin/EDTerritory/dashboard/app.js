@@ -380,7 +380,9 @@
     out.append(el("div", { class: "sys-head" },
       el("span", { class: "sys-name" }, r.system),
       el("span", { class: "sys-src" + (live ? " live" : "") },
-        `Source: ${r.source || "?"}${r.timestamp ? ", " + r.timestamp : ""}`)));
+        `Source: ${r.source || "?"}${r.timestamp ? ", " + r.timestamp : ""}`),
+      el("button", { class: "btn sys-mk", type: "button", title: `Open the Market tab with every market in ${r.system}`,
+        onclick: () => openSystemMarkets(r.system) }, "Markets in this system")));
 
     const kv = el("dl", { class: "kv" });
     const add = (k, v) => { if (v !== null && v !== undefined && v !== "") kv.append(el("dt", {}, k), el("dd", {}, v)); };
@@ -431,6 +433,15 @@
     }
   }
 
+  // The Market tab, opened on every market in a system (space and surface).
+  function openSystemMarkets(name) {
+    if (!name) return;
+    show("market");
+    openPlace({ kind: "system", name, system: name });
+    const box = $("#mk-system");
+    if (box) box.scrollIntoView({ block: "start" });
+  }
+
   $("#sys-form").addEventListener("submit", (e) => { e.preventDefault(); scanSystem(e.currentTarget.elements.name.value.trim()); });
   $("#sys-sim").addEventListener("click", () => {
     $("#sim-form").elements.system.value = $("#sys-form").elements.name.value.trim();
@@ -453,12 +464,31 @@
       if (st.messages) add("Messages kept", fmtNum(st.messages));
     }
     const tb = clear($("#feed-alerts"));
-    if (!r.alerts.length) tb.append(el("tr", {}, el("td", { colspan: "3", class: "empty" }, "No alerts.")));
-    r.alerts.forEach((a) => tb.append(el("tr", {},
-      el("td", { class: "num" }, (a.utc || "").replace("T", " ").replace("Z", "")),
-      el("td", { class: a.level === "major" ? "lvl-major" : "lvl-info" }, a.level === "major" ? "Major" : "Info"),
-      el("td", {}, a.text))));
+    $("#feed-dist-h").title = r.here ? `Light years from where you are, ${r.here}` : "Where you are is not known yet";
+    if (!r.alerts.length) tb.append(el("tr", {}, el("td", { colspan: "5", class: "empty" }, "No alerts.")));
+    r.alerts.forEach((a) => {
+      const pw = a.powers || [];
+      tb.append(el("tr", {},
+        el("td", { class: "num" }, (a.utc || "").replace("T", " ").replace("Z", "")),
+        el("td", { class: a.level === "major" ? "lvl-major" : "lvl-info" }, a.level === "major" ? "Major" : "Info"),
+        el("td", {}, a.system ? el("button", { class: "mk-link", type: "button",
+          title: `Show ${a.system} on the map` + (pw.length ? `, with only ${pw.join(" and ")} shown` : ""),
+          onclick: () => alertOnMap(a.system, pw) }, a.system) : ""),
+        el("td", { class: "num" }, a.ly !== null && a.ly !== undefined ? `${fmtNum(a.ly)} ly` : el("span", { class: "mk-sub" }, "not known")),
+        el("td", {}, a.system && (a.text || "").startsWith(a.system + ": ") ? a.text.slice(a.system.length + 2) : a.text)));
+    });
   };
+
+  // An alert's system on the map, with only the powers the alert is about shown
+  // (the map's power list turns the others back on).
+  function alertOnMap(system, powers) {
+    withMap((m) => {
+      if (!m.ready || !m.ready()) return false;
+      if (powers && powers.length) m.onlyPowers(powers);
+      m.showSystem(system);
+      return true;
+    });
+  }
 
   $("#feed-form").addEventListener("submit", async (e) => {
     e.preventDefault();
