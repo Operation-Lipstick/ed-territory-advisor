@@ -26,6 +26,7 @@ PAGE_URL = f"https://github.com/{REPO}"
 CHECK_EVERY_S = 6 * 3600
 MAX_ZIP = 150 * 1024 * 1024
 MAX_FILES = 5000
+MAX_UNPACKED = 400 * 1024 * 1024   # a zip bomb stops here, before anything is written
 UA = "ed-territory-advisor-update"
 VERSION_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){1,3}$")
 
@@ -115,6 +116,8 @@ def _safe_extract(zf: zipfile.ZipFile, dest: str) -> None:
     names = zf.namelist()
     if len(names) > MAX_FILES:
         raise ValueError("the download has too many files")
+    if sum(i.file_size for i in zf.infolist()) > MAX_UNPACKED:
+        raise ValueError("the download unpacks larger than expected")
     root = os.path.realpath(dest)
     for n in names:
         p = os.path.realpath(os.path.join(dest, n))

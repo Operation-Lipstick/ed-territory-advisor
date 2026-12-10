@@ -71,6 +71,7 @@ DEFAULT_PORT = 47715
 MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
+SCENARIO_KEEP = 40   # cached scenarios, so many different system names cannot grow memory without end
 VERSION = "2.11.2"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -357,6 +358,8 @@ class Dashboard:
             return json.loads(json.dumps(hit[1]))
         scn = sim.scenario_from_system(name or None, core.load_campaign(self.data_dir), data_dir=self.data_dir)
         self._scn_cache[key] = (time.time(), scn)
+        while len(self._scn_cache) > SCENARIO_KEEP:
+            self._scn_cache.pop(min(self._scn_cache, key=lambda k: self._scn_cache[k][0]))
         return json.loads(json.dumps(scn))
 
     def powerplay(self, body: dict) -> dict:
