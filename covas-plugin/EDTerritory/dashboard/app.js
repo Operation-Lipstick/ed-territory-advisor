@@ -1326,7 +1326,7 @@
     for (const r of rows) {
       tb.append(el("tr", { class: r.mission ? "mk-has-mission" : "" },
         el("td", {}, el("div", { class: "mk-good" }, r.name, missionTag(r.mission))),
-        el("td", { class: "mk-sub" }, r.category),
+        el("td", {}, el("span", { class: "mk-sub" }, r.category)),
         el("td", { class: "num" }, cr(r.buy)), el("td", { class: "num" }, cr(r.stock))));
     }
   }
@@ -1409,7 +1409,7 @@
         el("thead", {}, el("tr", {}, el("th", {}, "Commodity"), el("th", {}, "Type"),
           el("th", { class: "num" }, sells ? "Price" : "It pays"), el("th", { class: "num" }, sells ? "Stock" : "Demand"))),
         el("tbody", {}, rows.filter(ok).map((i) => el("tr", {},
-          el("td", {}, i.name, missionTag(i.mission)), el("td", { class: "mk-sub" }, i.category),
+          el("td", {}, i.name, missionTag(i.mission)), el("td", {}, el("span", { class: "mk-sub" }, i.category)),
           el("td", { class: "num" }, cr(sells ? i.buy : i.sell)), el("td", { class: "num" }, cr(sells ? i.stock : i.demand))))));
       clear(body).append(
         el("h3", {}, `It sells (${j.sells.length})`), tbl(j.sells, true),
