@@ -19,6 +19,7 @@ weeks old; the age is shown on every market.
 """
 from __future__ import annotations
 
+import calendar
 import glob
 import json
 import math
@@ -114,7 +115,7 @@ def _kind(name: str) -> str:
 
 def _ts(s: Any) -> float:
     try:
-        return time.mktime(time.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+        return float(calendar.timegm(time.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S")))
     except (TypeError, ValueError):
         return 0.0
 
