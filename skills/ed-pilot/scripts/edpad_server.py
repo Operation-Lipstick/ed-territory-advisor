@@ -1,6 +1,10 @@
 """Virtual Xbox pad for Elite Dangerous turning (ViGEmBus + vgamepad).
 
-Keeps one virtual pad plugged in and listens on 127.0.0.1:47799 for one-line commands:
+Keeps one virtual pad plugged in and listens on 127.0.0.1:47799 for one-line commands.
+Every connection must start with  auth KEY  where KEY is the random key this server writes at start to
+pad_token.txt in the pilot data folder (%LOCALAPPDATA%\\EDPilot, or ED_PILOT_DATA). That stops a web page
+from steering the ship by sending a browser request to this port. The connection is closed at the first
+line that is not a known command. Then:
   ping                       -> pong
   move YAW PITCH ROLL MS     -> sticks to those values (-1..1; pitch + is nose up), held MS, then centred
   center                     -> sticks centred
@@ -10,6 +14,9 @@ whole custom binds file ("Missing devices: GamePad"), so start this before press
 Stick layout matches the binds the pilot adds: yaw = right stick X, pitch = left stick Y, roll = left stick X.
 Run: py -3.14 edpad_server.py   (one copy only; a second exits because the port is taken)
 """
+import hmac
+import os
+import secrets
 import socket
 import sys
 import threading
@@ -18,6 +25,23 @@ import time
 PORT = 47799
 # Elite's pad pitch with Inverted 0: stick up is nose down, like a plane. Flip here if a test shows otherwise.
 PITCH_SIGN = -1.0
+
+
+def token_path() -> str:
+    d = os.environ.get("ED_PILOT_DATA") or os.path.join(os.environ.get("LOCALAPPDATA", ""), "EDPilot")
+    return os.path.join(d, "pad_token.txt")
+
+
+def write_token() -> str:
+    """A fresh key for this run, in the user's own data folder (only this Windows account can read it)."""
+    tok = secrets.token_hex(24)
+    p = token_path()
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="ascii") as fh:
+        fh.write(tok)
+    os.replace(tmp, p)
+    return tok
 
 
 def main() -> int:
@@ -33,6 +57,7 @@ def main() -> int:
         print("already running", file=sys.stderr)
         return 0
     srv.listen(4)
+    token = write_token()
     pad = vg.VX360Gamepad()
     lock = threading.Lock()
 
@@ -48,7 +73,14 @@ def main() -> int:
 
     def serve(conn: socket.socket) -> None:
         with conn:
-            f = conn.makefile("rw", encoding="ascii", newline="\n")
+            conn.settimeout(30)
+            f = conn.makefile("rw", encoding="ascii", errors="replace", newline="\n")
+            try:
+                first = f.readline(200).split()
+            except (OSError, ValueError):
+                return
+            if len(first) != 2 or first[0] != "auth" or not hmac.compare_digest(first[1], token):
+                return   # no key, a wrong key, or a browser request: drop it without a word
             for line in f:
                 p = line.split()
                 if not p:
@@ -71,6 +103,8 @@ def main() -> int:
                         f.write("ok\n")
                     else:
                         f.write("error unknown command\n")
+                        f.flush()
+                        return
                 except Exception as e:  # noqa: BLE001
                     with lock:
                         sticks(0, 0, 0)

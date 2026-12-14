@@ -82,8 +82,10 @@ function Send-Pad([string]$line) {
   $c = New-Object System.Net.Sockets.TcpClient
   try {
     if (-not $c.ConnectAsync('127.0.0.1', 47799).Wait(500)) { return $null }
+    $tf = Join-Path $(if ($env:ED_PILOT_DATA) { $env:ED_PILOT_DATA } else { Join-Path $env:LOCALAPPDATA 'EDPilot' }) 'pad_token.txt'
+    if (-not (Test-Path $tf)) { return $null }
     $st = $c.GetStream(); $w = New-Object System.IO.StreamWriter($st); $r = New-Object System.IO.StreamReader($st)
-    $w.WriteLine($line); $w.Flush(); return $r.ReadLine()
+    $w.NewLine = "`n"; $w.WriteLine("auth " + (Get-Content $tf -Raw).Trim()); $w.WriteLine($line); $w.Flush(); return $r.ReadLine()
   } finally { $c.Close() }
 }
 $padOn = $null

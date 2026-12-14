@@ -22,6 +22,7 @@ brings it forward, Claude's only when "may bring to front" is ticked).
 from __future__ import annotations
 
 import math
+import threading
 import time
 from typing import Any, Callable
 
@@ -76,6 +77,10 @@ class Plotter:
         self.coords = coords or (lambda name: None)
         self.sleep = sleep
         self.log: list[str] = []
+        self.hwnd = None
+        # One plot at a time: self.hwnd and self.log belong to the plot in progress, and a second plot
+        # (another commander, or a double click) must not swap the window under it.
+        self._busy = threading.Lock()
 
     # ---------------------------------------------------------------- reading ---
     def _c(self, cmdr: str):
@@ -167,6 +172,10 @@ class Plotter:
         return pick, None
 
     def plot(self, cmdr: str | None, system: str, by: str = "player") -> dict:
+        with self._busy:
+            return self._plot(cmdr, system, by)
+
+    def _plot(self, cmdr: str | None, system: str, by: str) -> dict:
         system = " ".join(str(system or "").split())
         self.log = []
         if not system:

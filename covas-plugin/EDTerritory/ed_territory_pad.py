@@ -125,9 +125,15 @@ def _python_ok() -> bool:
 
 
 def _send(line: str, timeout: float = 0.5) -> str | None:
+    """One command to the pad server, after the key it wrote to pad_token.txt (see edpad_server.py)."""
+    try:
+        with open(os.path.join(_data_dir(), "pad_token.txt"), encoding="ascii") as fh:
+            tok = fh.read().strip()
+    except OSError:
+        return None
     try:
         with socket.create_connection(("127.0.0.1", PORT), timeout=timeout) as s:
-            s.sendall((line + "\n").encode("ascii"))
+            s.sendall(f"auth {tok}\n{line}\n".encode("ascii"))
             return s.makefile("r", encoding="ascii").readline().strip()
     except OSError:
         return None
