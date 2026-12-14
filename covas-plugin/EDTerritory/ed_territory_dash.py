@@ -246,6 +246,7 @@ class Dashboard:
         self.port = port or self._saved_port()
         self.token = self._token()
         self.comms = Comms()
+        self.voice = None   # ed_territory_voice.Voice when the stand-alone app hosts (Step 5)
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
         self._scn_cache: dict[str, tuple[float, dict]] = {}
@@ -1002,6 +1003,10 @@ def _make_handler(dash: Dashboard):
                 store = tsense.shared().core.store
                 return {"stations": store.stations(_clean(q.get("q"), 60) or "", int(_num(q.get("limit"), 1, 500, 50)))
                         if store else []}
+            # Voice (stand-alone plan, Step 5): only in the stand-alone app; COVAS:NEXT has its own.
+            if path == "/api/voice":
+                return dash.voice.status() if dash.voice else {
+                    "available": False, "text": "Voice runs in the Territory Advisor app (not inside COVAS:NEXT or EDMC)."}
             # Control boards (stand-alone plan, Step 2): one action list, gated by the live Status.json.
             if path == "/api/controls":
                 return tsense.shared().controls().boards(_clean(q.get("cmdr"), 40) or None)
@@ -1110,6 +1115,16 @@ def _make_handler(dash: Dashboard):
                 # never sent to COVAS:NEXT, so any name the keyboard can type is fine (the plotter checks that).
                 return dash._plot(_clean(body.get("system"), 64), _clean(body.get("cmdr"), 40) or None,
                                   "agent" if body.get("by") == "agent" else "player", fallback=False)
+            if path in ("/api/voice", "/api/voice/say", "/api/voice/stop"):
+                if not dash.voice:
+                    return {"error": "Voice runs in the Territory Advisor app."}
+                if path == "/api/voice/stop":
+                    dash.voice.stop()
+                    return {"ok": True}
+                if path == "/api/voice/say":
+                    return {"ok": dash.voice.say(_clean(body.get("text"), 400) or "")}
+                dash.voice.save(body if isinstance(body, dict) else {})
+                return dash.voice.status()
             if path == "/api/controls/press":
                 try:
                     return tsense.shared().controls().press(_clean(body.get("cmdr"), 40) or None,

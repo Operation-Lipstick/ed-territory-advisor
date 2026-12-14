@@ -2312,6 +2312,71 @@
   loaders.controls = () => { ctLast = ""; loadControls(); loadBindsCheck(); };
   setInterval(() => { if ($("#v-controls").classList.contains("on")) loadControls(); }, 1000);
 
+  // --------------------------------------------------------------- voice ---
+  // Voice settings (stand-alone app only). Rebuilt when the server's answer changes; edits post at once.
+  let voLast = "";
+  const MODES = [["speak", "Speak"], ["quiet", "Keep quiet"], ["off", "Ignore"]];
+  async function saveVoice(changes) {
+    try { showVoice(await api("/api/voice", changes)); } catch (e) { $("#vo-line").textContent = e.message; }
+  }
+  function showVoice(d) {
+    if (d.available === false) {
+      $("#vo-line").textContent = d.text;
+      $("#vo-controls").hidden = true;
+      return;
+    }
+    $("#vo-controls").hidden = false;
+    const s = d.settings;
+    const names = { windows: "Windows voices", edge: "Microsoft Edge voices" };
+    $("#vo-line").textContent = (s.enabled ? "Speaking with " + names[d.engine] + "." : "Not speaking: tick Speak to turn it on.") +
+      (d.speaking ? ` Saying: "${d.speaking}"` : "") +
+      (!d.engines.edge && s.engine !== "windows" ? " Edge voices need the edge-tts package, so Windows voices are used." : "") +
+      (d.error ? ` Last problem: ${d.error}` : "");
+    const sig = JSON.stringify([s, d.engine, d.voices, d.reactions]);
+    if (sig !== voLast) {
+      voLast = sig;
+      $("#vo-on").checked = !!s.enabled;
+      $("#vo-engine").value = s.engine;
+      const sel = clear($("#vo-voice"));
+      sel.append(el("option", { value: "" }, "Default"));
+      for (const v of d.voices[d.engine] || []) sel.append(el("option", { value: v }, v));
+      sel.value = (d.voices[d.engine] || []).includes(s.voice) ? s.voice : "";
+      $("#vo-rate").value = s.rate;
+      $("#vo-vol").value = s.volume;
+      const tb = clear($("#vo-events"));
+      for (const r of d.reactions) {
+        const pick = el("select", { "aria-label": r.label, onchange: () => saveVoice({ events: { [r.key]: pick.value } }) },
+          ...MODES.map(([v, t]) => el("option", { value: v }, t + (v === r.default ? " (default)" : ""))));
+        pick.value = r.mode;
+        tb.append(el("tr", {}, el("td", {}, r.label), el("td", {}, pick)));
+      }
+    }
+    const log = clear($("#vo-log"));
+    if (!d.log.length) log.append(el("li", {}, "Nothing yet. Lines appear here as things happen in the game."));
+    for (const l of d.log) {
+      const when = new Date(l.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const tag = l.mode === "speak" ? (l.spoken ? "said" : "voice off") : l.mode === "quiet" ? "kept quiet" : "ignored";
+      log.append(el("li", {}, el("span", { class: "vo-mode" }, tag),
+        `${when} ${l.cmdr ? l.cmdr + ": " : ""}${l.text}`));
+    }
+  }
+  async function loadVoice() {
+    try { showVoice(await api("/api/voice")); } catch (e) { $("#vo-line").textContent = e.message; }
+  }
+  $("#vo-on").addEventListener("change", (e) => saveVoice({ enabled: e.target.checked }));
+  $("#vo-engine").addEventListener("change", (e) => saveVoice({ engine: e.target.value, voice: "" }));
+  $("#vo-voice").addEventListener("change", (e) => saveVoice({ voice: e.target.value }));
+  $("#vo-rate").addEventListener("change", (e) => saveVoice({ rate: Number(e.target.value) }));
+  $("#vo-vol").addEventListener("change", (e) => saveVoice({ volume: Number(e.target.value) }));
+  $("#vo-test").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try { await api("/api/voice/say", { text: $("#vo-text").value }); } catch (e) { $("#vo-line").textContent = e.message; }
+    setTimeout(loadVoice, 300);
+  });
+  $("#vo-stop").addEventListener("click", async () => { try { await api("/api/voice/stop", {}); } catch (e) { /* shown on next load */ } loadVoice(); });
+  loaders.voice = () => { voLast = ""; loadVoice(); };
+  setInterval(() => { if ($("#v-voice").classList.contains("on")) loadVoice(); }, 2000);
+
   // ------------------------------------------------- live status strip ---
   // One line under the header from the game state core: what the ship is doing, where, fuel, cargo, route.
   function stripT(v) { return v === null || v === undefined ? "?" : (Math.round(v * 10) / 10).toString(); }

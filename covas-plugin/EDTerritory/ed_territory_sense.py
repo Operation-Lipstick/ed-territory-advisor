@@ -702,6 +702,8 @@ class Sensor:
         self.pilot = None
         self.agent = None                # ed_territory_agent.Runner, made by the dashboard
         self.on_journal: list = []       # callbacks (cmdr, event) for each NEW journal line (not the backlog)
+        self.on_event: list = []         # callbacks (cmdr, kind, text, data) for each feed item; may run under
+                                         # self.lock, so they must only queue work (the voice does)
         # Game state core: trackers per commander, saved in state.db. Without a store they still run in memory.
         import ed_territory_state as tstate
         self.state_error = ""
@@ -1026,6 +1028,11 @@ class Sensor:
             item = {"seq": self.seq, "t": time.time(), "cmdr": cmdr, "kind": kind, "text": text}
             item.update({k: v for k, v in data.items() if k != "raw"})
             self.feed.append(item)
+        for cb in list(self.on_event):
+            try:
+                cb(cmdr, kind, text, data)
+            except Exception:  # noqa: BLE001  a listener must never stop the sensor
+                pass
         if cmdr:
             rec = dict(item)
             if "raw" in data:

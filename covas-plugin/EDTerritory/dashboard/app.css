@@ -78,6 +78,11 @@ body.has-update .frame { height: calc(100% - 104px); }
 
 /* ------------------------------------------------------------ controls --- */
 .ct-line { color: var(--text-hi); margin: 6px 0; }
+.vo-set { margin: 10px 0; gap: 12px; }
+.vo-set input[type="range"] { width: 140px; }
+.vo-log { list-style: none; padding: 0; margin: 0; }
+.vo-log li { padding: 4px 0; border-bottom: 1px solid var(--rule, rgba(255,255,255,0.08)); }
+.vo-log .vo-mode { color: var(--text-dim); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; margin-right: 8px; }
 .ct-board { margin: 18px 0; }
 .ct-board h2 { margin-bottom: 8px; }
 .ct-board.away h2 { color: var(--text-dim); }

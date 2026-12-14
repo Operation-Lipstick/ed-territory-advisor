@@ -53,6 +53,7 @@
     <button class="tab" data-tab="pp">Powerplay</button>
     <button class="tab" data-tab="squadron">Squadron</button>
     <button class="tab" data-tab="controls">Controls</button>
+    <button class="tab" data-tab="voice">Voice</button>
     <button class="tab" data-tab="pilot">Pilot (beta)</button>
     <button class="tab" data-tab="log">Work log</button>
     <div class="tabs-foot" id="ver"></div>
@@ -148,6 +149,48 @@
         <p class="note" id="ct-presets"></p>
         <table class="grid"><thead><tr><th>Board</th><th>Control</th><th>Problem</th></tr></thead><tbody id="ct-missing"></tbody></table>
         <p class="note" id="ct-clashes"></p>
+      </div>
+    </section>
+
+    <section class="view" id="v-voice">
+      <h1 class="vh">Voice</h1>
+      <p class="note">The app can say what happens in the game and in your territory. It stays quiet until you tick Speak.
+        If COVAS:NEXT is also talking, you may want only one of them on. Quiet lines are kept in the list below without
+        being spoken.</p>
+      <p class="ct-line" id="vo-line" role="status"></p>
+      <div id="vo-controls">
+        <div class="inline vo-set">
+          <label><input type="checkbox" id="vo-on"> Speak</label>
+          <label for="vo-engine">Voices</label>
+          <select id="vo-engine">
+            <option value="auto">Best available</option>
+            <option value="windows">Windows</option>
+            <option value="edge">Microsoft Edge (online)</option>
+          </select>
+          <label for="vo-voice">Voice</label>
+          <select id="vo-voice"></select>
+        </div>
+        <div class="inline vo-set">
+          <label for="vo-rate">Speed</label>
+          <input type="range" id="vo-rate" min="-10" max="10" step="1">
+          <label for="vo-vol">Volume</label>
+          <input type="range" id="vo-vol" min="0" max="100" step="5">
+        </div>
+        <form class="inline" id="vo-test" autocomplete="off">
+          <label for="vo-text">Say</label>
+          <input id="vo-text" maxlength="400" value="Territory Advisor online." spellcheck="false">
+          <button class="btn small" type="submit">Say it</button>
+          <button class="btn small" type="button" id="vo-stop">Stop talking</button>
+        </form>
+        <div class="block">
+          <h2>What it says</h2>
+          <table class="grid"><thead><tr><th>Event</th><th>Speak, keep quiet or ignore</th></tr></thead>
+            <tbody id="vo-events"></tbody></table>
+        </div>
+        <div class="block">
+          <h2>Recent lines</h2>
+          <ul class="vo-log" id="vo-log"></ul>
+        </div>
       </div>
     </section>
 

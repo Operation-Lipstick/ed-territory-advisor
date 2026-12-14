@@ -130,6 +130,7 @@ class App:
         self.listener = None
         self.sensor = None
         self.logger = None
+        self.voice = None
         self.stop_flag = threading.Event()
         self.note = ""
         self.on_quit: Callable[[], None] | None = None   # the tray closes itself through this
@@ -157,11 +158,27 @@ class App:
         self.dashboard = d.start()
         log(f"dashboard at http://127.0.0.1:{self.dashboard.port}/")
         self.sensor = tsense.shared()
-        self.logger = GameLogger(self.data, self.dashboard.comms.add)
+        import ed_territory_voice as tvoice
+        self.voice = tvoice.Voice(self.data)   # off until the player turns it on in the Voice tab
+        self.dashboard.voice = self.voice
+        comms = self.dashboard.comms.add
+
+        def advisor(who: str, text: str) -> None:
+            comms(who, text)
+            if text.startswith("Goal finished"):
+                self.voice.goal(text)
+
+        def territory(texts: list[str]) -> None:
+            for t in texts:
+                comms("alert", t)
+            self.voice.bgs(texts)
+
+        self.logger = GameLogger(self.data, advisor)
         self.sensor.on_journal.append(self.logger)
+        self.sensor.on_journal.append(self.voice.journal)
+        self.sensor.on_event.append(self.voice.sensor_event)
         try:
-            self.listener = live.Listener(
-                self.data, on_alert=lambda texts: [self.dashboard.comms.add("alert", t) for t in texts]).start()
+            self.listener = live.Listener(self.data, on_alert=territory).start()
         except Exception as e:
             log(f"live feed not started: {e}")
         threading.Thread(target=lambda: self._quiet(sync.pull, self.data, force=True), daemon=True).start()
@@ -206,8 +223,14 @@ class App:
         if self.stop_flag.is_set() and not self.dashboard:
             return
         self.stop_flag.set()
-        if self.sensor and self.logger in self.sensor.on_journal:
-            self.sensor.on_journal.remove(self.logger)
+        if self.sensor:
+            for lst, cb in ((self.sensor.on_journal, self.logger),
+                            (self.sensor.on_journal, self.voice and self.voice.journal),
+                            (self.sensor.on_event, self.voice and self.voice.sensor_event)):
+                if cb in lst:
+                    lst.remove(cb)
+        if self.voice:
+            self._quiet(self.voice.close)
         if self.listener:
             self._quiet(self.listener.stop)
         if self.dashboard:
