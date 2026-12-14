@@ -123,14 +123,27 @@ def _game_row(data_dir: str) -> dict:
     return dict(row, state="ok", text=" ".join(parts))
 
 
-_binds_cache: dict[str, Any] = {"t": 0.0, "row": None}
+_binds_cache: dict[str, Any] = {"t": 0.0, "row": None, "running": False}
+
+
+def _binds_check() -> None:
+    try:
+        row = _binds_read()
+    except Exception as e:  # noqa: BLE001
+        row = {"id": "binds", "label": "Key binds", "tab": "controls", "state": "warn", "text": f"Could not read the binds: {e}"}
+    _binds_cache.update(row=row, t=time.time(), running=False)
 
 
 def _binds_row() -> dict:
-    """Kept 30 s: reading every board action's bind takes about half a second."""
+    """In the background, kept 30 s: the first check asks PowerShell where the game is (up to 10 s on a busy PC)
+    and reading every board action's bind takes about half a second."""
     c = _binds_cache
-    if c["row"] is None or time.time() - c["t"] > 30:
-        c.update(row=_binds_read(), t=time.time())
+    if time.time() - c["t"] > 30 and not c["running"]:
+        c["running"] = True
+        threading.Thread(target=_binds_check, daemon=True, name="ed-setup-binds").start()
+    if c["row"] is None:
+        return {"id": "binds", "label": "Key binds", "tab": "controls", "state": "optional", "text": "Checking...",
+                "checking": True}
     return c["row"]
 
 
@@ -242,6 +255,26 @@ def _autostart_row(app_mode: bool) -> dict:
                 "Off: start the app from the Start menu when you play.")
 
 
+def _updates_row(dash, app_mode: bool) -> dict:
+    import ed_territory_update as tupdate
+    from ed_territory_dash import VERSION
+    row = {"id": "updates", "label": "Updates"}
+    u = tupdate.check(dash.data_dir, VERSION, network=False)   # the cache only; the app checks GitHub every few hours
+    have = f"You have version {VERSION}."
+    if u["available"]:
+        have += f" Version {u['latest']} is out: the bar at the top downloads it."
+    elif u["latest"]:
+        have += " It is the newest."
+    elif u["error"]:
+        have += f" The last check {u['error']}."
+    if not app_mode:
+        return dict(row, state="optional", text=have + " Only the Territory Advisor app installs updates by itself.", on=False)
+    on = tupdate.get_auto(dash.data_dir)
+    return dict(row, state="ok" if on else "optional", on=on, text=have + (
+        " New versions download and install by themselves while the game is closed." if on else
+        " Updates wait for you: Install now in the bar at the top."))
+
+
 def _extras_row() -> dict:
     appdata, local = os.environ.get("APPDATA", ""), os.environ.get("LOCALAPPDATA", "")
     found = []
@@ -326,7 +359,8 @@ def _pad_row() -> dict:
 def status(dash, app_mode: bool, settings: dict) -> dict:
     rows = []
     for fn in (lambda: _game_row(dash.data_dir), _binds_row, lambda: _voice_row(dash), lambda: _mic_row(dash),
-               lambda: _advisor_row(dash, settings), lambda: _autostart_row(app_mode), lambda: _map_row(dash),
+               lambda: _advisor_row(dash, settings), lambda: _autostart_row(app_mode),
+               lambda: _updates_row(dash, app_mode), lambda: _map_row(dash),
                _extras_row, _pad_row):
         t0 = time.perf_counter()
         try:
@@ -379,10 +413,16 @@ def action(dash, app_mode: bool, body: dict, settings_get, settings_save) -> dic
         import ed_territory_app as tapp
         tapp.set_autostart(body.get("on") is True)
         return {"ok": True}
+    if a == "updates":
+        if not app_mode:
+            return {"error": "Only the Territory Advisor app updates by itself."}
+        import ed_territory_update as tupdate
+        tupdate.set_auto(d, body.get("on") is True)
+        return {"ok": True}
     if a == "recheck":
         _claude_cache["t"] = 0.0
         _pad_cache["t"] = 0.0
-        _binds_cache["row"] = None
+        _binds_cache["t"] = 0.0
         _map_cache["t"] = 0.0
         claude_status(wait=True)
         return {"ok": True}

@@ -41,6 +41,8 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COVAS_SRC = os.path.join(ROOT, "covas-plugin", "EDTerritory")
+if not os.path.isdir(COVAS_SRC) and os.path.isdir(os.path.join(ROOT, "EDTerritory")):
+    COVAS_SRC = os.path.join(ROOT, "EDTerritory")   # the share zip's layout: the app folder at the top
 BLOCK_FILE = os.path.join(ROOT, "covas-plugin", "character-block.txt")
 DEFAULT_CHARACTER = os.path.join(ROOT, "covas-plugin", "default-character.txt")
 BLOCK_START = "[ED Territory Advisor rules:"
@@ -435,11 +437,13 @@ def install_pilot_skill(dry: bool) -> str:
 # ------------------------------------------------------------ stand-alone app ---
 
 def app_dir() -> str:
-    return os.path.join(_env("LOCALAPPDATA"), "Programs", "TerritoryAdvisor")
+    return os.environ.get("ED_TERRITORY_APP_DIR") or os.path.join(_env("LOCALAPPDATA"), "Programs", "TerritoryAdvisor")
 
 
 def app_data_dir() -> str:
     """The data folder the app uses: the same one as the COVAS:NEXT plugin when COVAS:NEXT is installed."""
+    if os.environ.get("ED_TERRITORY_DATA"):
+        return os.environ["ED_TERRITORY_DATA"]
     if os.path.isdir(covas_dir()):
         return os.path.join(covas_dir(), "plugin_data", "EDTerritory")
     return os.path.join(os.path.expanduser("~"), ".ed-territory")
@@ -467,13 +471,13 @@ def app_running() -> bool:
         return False
 
 
-def app_start() -> str:
+def app_start(open_page: bool = True) -> str:
     if app_running():
         return "The app is already running."
     main_py = os.path.join(app_dir(), "ed_territory_app.py")
     if not os.path.exists(main_py):
         raise SystemExit("The app is not installed: run  python tools/install.py app  first.")
-    subprocess.Popen([app_python(), main_py], cwd=app_dir(), close_fds=True,
+    subprocess.Popen([app_python(), main_py] + ([] if open_page else ["--no-open"]), cwd=app_dir(), close_fds=True,
                      creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
     for _ in range(60):
         time.sleep(0.5)
@@ -495,7 +499,9 @@ def app_stop(wait: float = 15.0) -> str:
     return "The app was asked to close but is still running."
 
 
-def install_app(dry: bool) -> str:
+def install_app(dry: bool, start: bool = False, open_page: bool = True) -> str:
+    """Copy the app and make its Start menu entry. A running app is closed first and started again;
+    start=True also starts it when it was not running (the new-player installer)."""
     py = app_python()
     if dry:
         return f"(dry run) would copy {COVAS_SRC} to {app_dir()} and add the Start menu entry {app_shortcut()} ({py})"
@@ -504,6 +510,7 @@ def install_app(dry: bool) -> str:
         app_stop()
     msg = _copy_tree(COVAS_SRC, app_dir(), dry)
     lnk = app_shortcut()
+    os.makedirs(os.path.dirname(lnk), exist_ok=True)
     target = os.path.join(app_dir(), "ed_territory_app.py")
     ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:EDT_LNK);"
           "$s.TargetPath=$env:EDT_PY;$s.Arguments='\"'+$env:EDT_MAIN+'\"';"
@@ -513,7 +520,7 @@ def install_app(dry: bool) -> str:
                EDT_ICO=os.path.join(app_data_dir(), "app.ico"))
     r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], env=env, capture_output=True, text=True, timeout=30)
     short = f"Start menu entry: {lnk}" if r.returncode == 0 else f"Start menu entry not made: {r.stderr.strip()[:200]}"
-    again = " " + app_start() if was else ""
+    again = " " + app_start(open_page) if (was or start) else ""
     return f"Territory Advisor app {repo_version()}: {msg}. {short}.{again}"
 
 
@@ -652,6 +659,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("pilot-skill")
     ap_ = sub.add_parser("app")
     ap_.add_argument("action", nargs="?", choices=["install", "running", "stop", "start"], default="install")
+    ap_.add_argument("--start", action="store_true", help="start the app after installing, even if it was not running")
+    ap_.add_argument("--no-open", action="store_true", help="start it without opening the dashboard (updates)")
     a = p.parse_args(argv)
 
     if a.cmd == "status":
@@ -687,8 +696,9 @@ def main(argv: list[str] | None = None) -> None:
     elif a.cmd == "pilot-skill":
         print(install_pilot_skill(a.dry_run))
     elif a.cmd == "app":
-        print({"install": lambda: install_app(a.dry_run), "running": lambda: "running" if app_running() else "not running",
-               "stop": app_stop, "start": app_start}[a.action]())
+        print({"install": lambda: install_app(a.dry_run, a.start, not a.no_open),
+               "running": lambda: "running" if app_running() else "not running",
+               "stop": app_stop, "start": lambda: app_start(not a.no_open)}[a.action]())
 
 
 if __name__ == "__main__":

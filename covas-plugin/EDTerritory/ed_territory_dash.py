@@ -370,7 +370,8 @@ class Dashboard:
                          "can_edit": sync.can_edit(self.data_dir)},
             "live": live.stats(self.data_dir),
             "outbox": sync.pending(self.data_dir),
-            "update": tupdate.check(self.data_dir, VERSION, network=False),
+            "update": dict(tupdate.check(self.data_dir, VERSION, network=False), app=self.app_mode,
+                           auto=tupdate.get_auto(self.data_dir)),
         }
 
     def work_log(self, limit: int = 200) -> list[dict]:
@@ -521,7 +522,17 @@ class Dashboard:
             if action == "check":
                 return tupdate.check(self.data_dir, VERSION, force=True)
             if action == "download":
-                return {"ok": True, "job": tupdate.start_download(self.data_dir, VERSION)}
+                return {"ok": True, "job": tupdate.start_download(self.data_dir, VERSION, app=self.app_mode)}
+            if action == "install":
+                if not self.app_mode:
+                    return {"error": "Only the Territory Advisor app installs updates by itself; use Install with Claude."}
+                return {"ok": True, "note": tupdate.install_now(self.data_dir, job.get("folder", ""), job.get("version", ""))}
+            if action == "auto":
+                if not self.app_mode:
+                    return {"error": "Only the Territory Advisor app updates by itself."}
+                tupdate.set_auto(self.data_dir, bool(body.get("on")))
+                return {"ok": True, "note": "Updates install by themselves while the game is closed." if body.get("on")
+                        else "Updates wait for you to press Install now."}
             if action == "prompt":
                 if job.get("state") != "ready":
                     return {"error": "Download the update first."}

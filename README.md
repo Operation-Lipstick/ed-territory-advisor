@@ -187,6 +187,12 @@ python tools/install.py verify
 
 Settings changes need COVAS:NEXT closed; `install.py` backs up its settings file before each change.
 
+### Territory Advisor app (one click)
+
+The app runs everything on its own, without COVAS:NEXT: the dashboard, the map, voice, the microphone and the advisor AI. Unzip `ED-Territory-Advisor.zip` (or this repo) and double-click **Install Territory Advisor.cmd**. It needs Python 3.11 or newer from python.org (tick "Add python.exe to PATH"), installs for your Windows user only, adds a Start menu entry and starts the app; its Setup page shows what works and what is missing. It downloads nothing.
+
+The app installs its own updates: when the bar at the top says a new version is out, **Download** and then **Install now** close the app, copy the new files and start it again in about 10 s. Tick **Update by itself** on the Setup page to have new versions download and install on their own while the game is closed. The COVAS:NEXT and EDMC plugins, if you use them too, still update through Claude or `tools/install.py`.
+
 ### COVAS:NEXT plugin by hand
 
 - Download this repo (Code > Download ZIP) and unzip it, or unzip `ED-Territory-Advisor.zip` if someone sent you that.

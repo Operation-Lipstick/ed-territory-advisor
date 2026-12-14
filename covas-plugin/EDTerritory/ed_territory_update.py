@@ -5,6 +5,11 @@ nothing about the player is sent), downloads the newest copy only when the
 player clicks Download, unpacks it into its own folder, and hands Claude a
 fixed prompt to install it with the repo's installer, which asks before it
 closes or restarts anything.
+
+The stand-alone app installs its own updates: Install now runs the new copy's
+tools/install.py in a separate process, which closes the app, copies the new
+files and starts it again. With "Update by itself" on, the app downloads a new
+version when it sees one and installs it while Elite Dangerous is not running.
 """
 from __future__ import annotations
 
@@ -13,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -99,7 +105,17 @@ def check(data_dir: str, installed: str, force: bool = False, network: bool = Tr
     latest = c.get("latest")
     return {"installed": installed, "latest": latest, "title": c.get("title") or "",
             "available": bool(latest and _vt(latest) > _vt(installed)), "error": c.get("error") or "",
-            "page": PAGE_URL, "job": dict(_job), "claude_cli": bool(shutil.which("claude"))}
+            "page": PAGE_URL, "job": dict(_job), "claude_cli": _claude_cli()}
+
+
+_which: dict = {"t": 0.0, "found": False}
+
+
+def _claude_cli() -> bool:
+    """Whether Claude Code is on the PATH, looked up at most once a minute (a PATH search takes up to half a second)."""
+    if time.time() - _which["t"] > 60:
+        _which.update(t=time.time(), found=bool(shutil.which("claude")))
+    return _which["found"]
 
 
 # --------------------------------------------------------------- download ---
@@ -126,7 +142,12 @@ def _safe_extract(zf: zipfile.ZipFile, dest: str) -> None:
     zf.extractall(dest)
 
 
-def _download(data_dir: str, installed: str = "") -> None:
+def updates_dir(data_dir: str) -> str:
+    """Where the app keeps a downloaded update (not the Downloads folder, which is the player's)."""
+    return os.path.join(data_dir, "updates")
+
+
+def _download(data_dir: str, installed: str = "", app: bool = False) -> None:
     tmp_zip = os.path.join(data_dir, "update_download.zip")
     try:
         _job.update(state="downloading", note="Downloading the newest version from GitHub.")
@@ -156,13 +177,20 @@ def _download(data_dir: str, installed: str = "") -> None:
             raise ValueError("the download is not a copy of the advisor")
         if installed and _vt(ver) <= _vt(installed):
             raise ValueError(f"GitHub's copy is version {ver}, not newer than yours ({installed}). Try again later")
-        dest = os.path.join(_target_root(), f"ed-territory-advisor-{ver}")
+        if app:   # one copy kept: older downloads go
+            root = updates_dir(data_dir)
+            shutil.rmtree(root, ignore_errors=True)
+            os.makedirs(root, exist_ok=True)
+        else:
+            root = _target_root()
+        dest = os.path.join(root, f"ed-territory-advisor-{ver}")
         if os.path.exists(dest):
             dest = f"{dest}-{time.strftime('%Y%m%d-%H%M%S')}"
         shutil.move(src, dest)
         shutil.rmtree(stage, ignore_errors=True)
         _job.update(state="ready", version=ver, folder=dest,
-                    note=f"Version {ver} is downloaded to {dest}. Ask Claude to install it.")
+                    note=f"Version {ver} is downloaded." if app else
+                    f"Version {ver} is downloaded to {dest}. Ask Claude to install it.")
     except Exception as e:  # report every failure in the bar
         _job.update(state="failed", note=f"Download failed: {e}")
     finally:
@@ -181,13 +209,89 @@ def start_checker(data_dir: str, installed: str) -> None:
     threading.Thread(target=loop, daemon=True, name="ed-territory-update-check").start()
 
 
-def start_download(data_dir: str, installed: str = "") -> dict:
+def start_download(data_dir: str, installed: str = "", app: bool = False) -> dict:
     with _lock:
-        if _job["state"] in ("downloading", "unpacking"):
+        if _job["state"] in ("downloading", "unpacking", "installing"):
             return dict(_job)
         _job.update(state="downloading", note="Starting the download.", folder="", version="")
-        threading.Thread(target=_download, args=(data_dir, installed), daemon=True, name="ed-territory-update").start()
+        threading.Thread(target=_download, args=(data_dir, installed, app), daemon=True, name="ed-territory-update").start()
         return dict(_job)
+
+
+# ------------------------------------------------------------ the app updates itself ---
+
+def get_auto(data_dir: str) -> bool:
+    return bool(_read_cache(data_dir).get("auto"))
+
+
+def set_auto(data_dir: str, on: bool) -> None:
+    c = _read_cache(data_dir)
+    c["auto"] = bool(on)
+    with open(_cache_path(data_dir), "w", encoding="utf-8") as fh:
+        json.dump(c, fh)
+
+
+def game_running() -> bool:
+    """Elite Dangerous is open (either client). An update never restarts the app mid-flight by itself."""
+    if os.name != "nt":
+        return False
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq EliteDangerous64.exe", "/NH"], capture_output=True,
+                             text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "elitedangerous64.exe" in out.lower()
+
+
+def _python() -> str:
+    """A console-less Python for the installer process, next to the one running the app."""
+    w = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    return w if os.path.exists(w) else sys.executable
+
+
+def install_now(data_dir: str, folder: str, version: str, spawn=subprocess.Popen) -> str:
+    """Hand the downloaded copy to its own installer, in a process of its own: it closes this app, copies the
+    new files over it and starts it again without opening a window. Only for the folder this module made."""
+    if not (_job.get("state") == "ready" and _job.get("folder") == folder and VERSION_RE.match(version or "")):
+        raise ValueError("Download the update first.")
+    inst = os.path.join(folder, "tools", "install.py")
+    root = os.path.realpath(updates_dir(data_dir))
+    if not (os.path.realpath(folder).startswith(root + os.sep) and os.path.isfile(inst)):
+        raise ValueError("That download cannot install the app; use Install with Claude.")
+    logf = open(os.path.join(data_dir, "update_install.log"), "a", encoding="utf-8")   # noqa: SIM115 - the child owns it
+    logf.write(time.strftime("\n%Y-%m-%d %H:%M:%S ") + f"installing {version} from {folder}\n")
+    logf.flush()
+    env = dict(os.environ, ED_TERRITORY_DATA=data_dir)
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    spawn([_python(), "-I", inst, "app", "install", "--no-open"], cwd=folder, env=env, stdout=logf, stderr=logf,
+          stdin=subprocess.DEVNULL, close_fds=True, creationflags=flags)
+    _job.update(state="installing", note=f"Installing version {version}: the app closes and starts again in about 10 s.")
+    return _job["note"]
+
+
+def auto_tick(data_dir: str, installed: str, in_game=game_running) -> str:
+    """One step of "Update by itself", run by the app every few minutes: download a newer version once,
+    then install it when the game is closed. Returns what it did, for the app log."""
+    if not get_auto(data_dir):
+        return ""
+    st = check(data_dir, installed)
+    job = st["job"]
+    if not st["available"] or job["state"] in ("downloading", "unpacking", "installing"):
+        return ""
+    if job["state"] == "ready" and job.get("version") == st["latest"]:
+        if in_game():
+            return ""
+        return install_now(data_dir, job["folder"], job["version"])
+    c = _read_cache(data_dir)
+    if job["state"] == "failed" and c.get("auto_failed") == st["latest"]:
+        return ""   # one try per version by itself; the bar's Try again is the player's
+    if job["state"] == "failed":
+        c["auto_failed"] = st["latest"]
+        with open(_cache_path(data_dir), "w", encoding="utf-8") as fh:
+            json.dump(c, fh)
+        return ""
+    start_download(data_dir, installed, app=True)
+    return f"downloading version {st['latest']}"
 
 
 # ------------------------------------------------------------ hand to Claude ---

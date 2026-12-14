@@ -74,6 +74,8 @@ def build_zip() -> str:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(os.path.join(ROOT, "README.md"), f"{top}/README.md")
         z.write(os.path.join(ROOT, "CHANGES.md"), f"{top}/CHANGES.md")
+        z.write(os.path.join(ROOT, "Install Territory Advisor.cmd"), f"{top}/Install Territory Advisor.cmd")
+        z.write(os.path.join(ROOT, "tools", "install.py"), f"{top}/tools/install.py")
         z.write(os.path.join(COVAS_SRC, "character-prompt.txt"), f"{top}/character-prompt.txt")
         for f in ("character-block.txt", "default-character.txt"):
             z.write(os.path.join(COVAS_SRC, f), f"{top}/{f}")

@@ -41,6 +41,8 @@ BEAT_S = 30
 PORT_WAIT_S = 45            # how long to wait for the COVAS:NEXT plugin to let go of the dashboard's port
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "EDTerritoryAdvisor"
+UPDATE_FIRST_S = 120        # the first look for an update, after start
+UPDATE_EVERY_S = 600        # then every 10 minutes (GitHub itself is asked at most every 6 hours)
 QUIT_FILE = "app_quit"      # tools/install.py app stop writes it; the app quits within a second
 
 
@@ -200,6 +202,7 @@ class App:
             log(f"live feed not started: {e}")
         threading.Thread(target=lambda: self._quiet(sync.pull, self.data, force=True), daemon=True).start()
         threading.Thread(target=self._ticks, daemon=True, name="ed-territory-app-ticks").start()
+        threading.Thread(target=self._updates, daemon=True, name="ed-territory-app-updates").start()
         return self
 
     def _quiet(self, fn, *a, **kw):
@@ -231,6 +234,21 @@ class App:
         while not self.stop_flag.is_set():
             self._quiet(core.current_tick, self.data, refresh=True)
             self.stop_flag.wait(core.TICK_CHECK_S)
+
+    def _updates(self) -> None:
+        """Update by itself (off unless the player ticks it on the Setup page): download a newer version,
+        install it while the game is closed. Installing closes this app; the installer starts it again."""
+        import ed_territory_update as tupdate
+        from ed_territory_dash import VERSION
+        self.stop_flag.wait(UPDATE_FIRST_S)
+        while not self.stop_flag.is_set():
+            try:
+                did = tupdate.auto_tick(self.data, VERSION)
+                if did:
+                    log(f"update: {did}")
+            except Exception as e:  # noqa: BLE001
+                log(f"update skipped: {e}")
+            self.stop_flag.wait(UPDATE_EVERY_S)
 
     def open(self, page: str = "") -> None:
         if self.dashboard:
@@ -498,7 +516,11 @@ def main(argv: list[str]) -> int:
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateMutexW.restype = wt.HANDLE
     k32.CreateMutexW.argtypes = [wt.LPVOID, wt.BOOL, wt.LPCWSTR]
-    mutex = k32.CreateMutexW(None, False, MUTEX)
+    name = MUTEX
+    if os.environ.get("ED_TERRITORY_DATA"):   # a copy with its own data folder (tests) may run beside the player's
+        import hashlib
+        name += "-" + hashlib.sha1(os.path.normcase(os.path.abspath(data)).encode()).hexdigest()[:12]
+    mutex = k32.CreateMutexW(None, False, name)
     if ctypes.get_last_error() == 183:   # ERROR_ALREADY_EXISTS
         open_running(data)
         return 0
@@ -536,7 +558,7 @@ def main(argv: list[str]) -> int:
                 lambda: [("Open dashboard", app.open, False), ("Open map", lambda: app.open("map.html"), False),
                          None, ("Start with Windows", toggle_autostart, autostart_on()), None,
                          ("Quit", quit_app, False)])
-    if "--no-open" not in argv:
+    if "--no-open" not in argv and not os.environ.get("ED_TERRITORY_NO_OPEN"):   # the variable: tests only
         threading.Thread(target=app.open, daemon=True).start()
     threading.Timer(2.0, lambda: tray.notify(APP_NAME, app.note or "Running. Click the icon to open the dashboard.")).start()
     try:

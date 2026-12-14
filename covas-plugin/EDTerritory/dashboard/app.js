@@ -128,6 +128,9 @@
     } else if (r.id === "autostart" && S.setupApp) {
       const on = el("input", { type: "checkbox", checked: r.on, onchange: () => setupAct({ action: "autostart", on: on.checked }) });
       box.append(el("label", {}, on, " Start with Windows"));
+    } else if (r.id === "updates" && S.setupApp) {
+      const on = el("input", { type: "checkbox", checked: r.on, onchange: () => setupAct({ action: "updates", on: on.checked }) });
+      box.append(el("label", {}, on, " Update by itself"));
     }
     if (r.tab) box.append(el("button", { class: "btn small ghost", type: "button", onclick: () => show(r.tab) }, "Open " + ($(`.tab[data-tab="${r.tab}"]`) || {}).textContent));
     return box.childNodes.length ? box : null;
@@ -470,26 +473,30 @@
     let later = "";
     try { later = localStorage.getItem("edt-upd-later") || ""; } catch (e) { /* ignore */ }
     const job = (u && u.job) || {};
-    const busy = job.state === "downloading" || job.state === "unpacking";
+    const busy = job.state === "downloading" || job.state === "unpacking" || job.state === "installing";
+    const self = !!(u && u.app);   // the app installs its own updates
     const show = !!(u && u.available && (later !== u.latest || busy || job.state === "ready"));
     bar.hidden = !show;
     document.body.classList.toggle("has-update", show);
     if (!show) return;
     const t = clear($("#upd-text"));
     bar.classList.toggle("err", job.state === "failed");
-    if (job.state === "ready") {
+    if (job.state === "ready" && self) {
+      t.append("Version ", el("b", {}, job.version), " is downloaded. Install now closes the app and starts it again in about 10 s; the game keeps running.");
+    } else if (job.state === "ready") {
       t.append("Version ", el("b", {}, job.version), " is downloaded. Install with Claude, which closes and restarts COVAS:NEXT only after you say yes.");
     } else if (busy || job.state === "failed") {
       t.append(job.note || "Downloading.");
     } else {
       t.append("Update available: ", el("b", {}, `v${u.latest}`), u.title ? `, ${u.title}` : "", `. You have v${u.installed}.`);
     }
-    $("#upd-download").hidden = job.state === "ready";
     $("#upd-download").disabled = busy;
     $("#upd-download").textContent = busy ? "Downloading" : job.state === "failed" ? "Try again" : "Download";
-    $("#upd-claude").hidden = !(job.state === "ready" && u.claude_cli);
-    $("#upd-copy").hidden = job.state !== "ready";
-    $("#upd-folder").hidden = job.state !== "ready";
+    $("#upd-download").hidden = job.state === "ready" || job.state === "installing";
+    $("#upd-install").hidden = !(job.state === "ready" && self);
+    $("#upd-claude").hidden = !(job.state === "ready" && u.claude_cli && !self);
+    $("#upd-copy").hidden = job.state !== "ready" || self;
+    $("#upd-folder").hidden = job.state !== "ready" || self;
     $("#upd-later").hidden = busy || job.state === "ready";
     clearTimeout(updFast);
     if (busy) updFast = setTimeout(loadOverview, 1500);
@@ -506,6 +513,7 @@
     loadOverview();
   }
   $("#upd-download").addEventListener("click", () => updAct("download"));
+  $("#upd-install").addEventListener("click", () => updAct("install"));
   $("#upd-claude").addEventListener("click", () => updAct("claude"));
   $("#upd-copy").addEventListener("click", () => updAct("prompt"));
   $("#upd-folder").addEventListener("click", () => updAct("folder"));
