@@ -1,0 +1,151 @@
+; Territory Advisor installer. Made by tools/build_installer.py from this template: do not edit the copy in dist.
+; Installs for the signed-in Windows user only (no administrator rights, except the optional pad driver).
+
+#define AppVer "@VERSION@"
+#define Test @TEST@
+#define HasModel @HAS_MODEL@
+#if Test
+  #define AppIdent "{{21B4FEB8-F07D-41C6-8CB9-7810E61E7E05}"
+  #define MenuName "Territory Advisor (test)"
+  #define OutName "TerritoryAdvisor-Setup-" + AppVer + "-test"
+#else
+  #define AppIdent "{{D84F0EC5-D45F-44AF-9383-0ED6044AA20E}"
+  #define MenuName "Territory Advisor"
+  #define OutName "TerritoryAdvisor-Setup-" + AppVer
+#endif
+
+[Setup]
+AppId={#AppIdent}
+AppName=Territory Advisor
+AppVersion={#AppVer}
+AppVerName=Territory Advisor {#AppVer}
+AppPublisher=ED Territory Advisor
+AppPublisherURL=https://github.com/Operation-Lipstick/ed-territory-advisor
+; The app updates itself into this folder, so it is fixed.
+DefaultDirName={localappdata}\Programs\TerritoryAdvisor
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir=..
+OutputBaseFilename={#OutName}
+SetupIconFile=stage\app.ico
+UninstallDisplayIcon={app}\app.ico
+UninstallDisplayName={#MenuName}
+Compression=lzma2/max
+SolidCompression=yes
+LZMANumBlockThreads=4
+WizardStyle=modern
+InfoBeforeFile=before.txt
+
+[Types]
+Name: "full"; Description: "Everything for flying with it: voices, microphone and speech model"
+Name: "compact"; Description: "Advisor only: dashboard, map, advice and Windows voices"
+Name: "custom"; Description: "Choose each part"; Flags: iscustom
+
+[Components]
+Name: "app"; Description: "Territory Advisor and its own Python (required). Dashboard, galaxy map, game reading, BGS and Powerplay advice, galaxy feed, Windows voices, Setup page"; Types: full compact custom; Flags: fixed
+Name: "voice"; Description: "Better voices"; Types: full
+Name: "voice\edge"; Description: "Microsoft Edge voices, natural and many accents (@MB_EDGE@, internet while speaking). Without: Windows voices only"; Types: full
+Name: "voice\sapi"; Description: "Quick Windows voices, pywin32 (@MB_SAPI@). Without: each line waits about a second for PowerShell"; Types: full
+Name: "listen"; Description: "Microphone: talk to the ship, speech to text on this PC (@MB_LISTEN@). Without: type in the chat box only"; Types: full
+#if HasModel
+Name: "listen\model"; Description: "Speech model base.en (@MB_MODEL@), works offline from the first word. Without: downloaded once the first time you talk"; Types: full
+#endif
+Name: "pilot"; Description: "Pilot (beta): virtual game pad and HUD reading (@MB_PILOT@). Without: the beta pilot turns by keys and cannot read the HUD"
+Name: "pilot\driver"; Description: "ViGEmBus game pad driver (asks for administrator rights). Without: no virtual pad"
+
+[Tasks]
+Name: "edmc"; Description: "Add the plugin to EDMarketConnector (found on this PC). Without: EDMC does not report your BGS work"; Check: EdmcFound
+Name: "skill"; Description: "Add the elite-territory skill to Claude Code (found on this PC). Without: Claude Code chats cannot plan territory"; Check: ClaudeFound
+Name: "pilotskill"; Description: "Add the ed-pilot skill to Claude Code. Without: Claude cannot fly with the beta pilot"; Components: pilot; Check: ClaudeFound
+Name: "autostart"; Description: "Start Territory Advisor when Windows starts"; Flags: unchecked
+
+[Files]
+Source: "stage\payload\EDTerritory\*"; DestDir: "{app}"; Components: app; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "stage\app.ico"; DestDir: "{app}"; Components: app; Flags: ignoreversion
+Source: "stage\runtime\*"; DestDir: "{app}\runtime"; Components: app; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "stage\payload\*"; DestDir: "{app}\setup"; Components: app; Flags: ignoreversion recursesubdirs createallsubdirs
+@PACKAGE_FILES@
+
+[Icons]
+Name: "{userprograms}\{#MenuName}"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\ed_territory_app.py"""; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"; Comment: "Elite Dangerous territory advisor"
+
+[Registry]
+#if !Test
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "EDTerritoryAdvisor"; ValueData: """{app}\runtime\pythonw.exe"" ""{app}\ed_territory_app.py"""; Tasks: autostart
+#endif
+
+[Run]
+Filename: "msiexec.exe"; Parameters: "/i ""{app}\runtime\Lib\site-packages\vgamepad\win\vigem\install\x64\ViGEmBusSetup_x64.msi"" /passive /norestart"; Components: pilot\driver; StatusMsg: "Installing the ViGEmBus game pad driver (Windows asks for permission)..."; Flags: shellexec waituntilterminated; Check: not PadDriverFound
+Filename: "{app}\runtime\python.exe"; Parameters: "-I ""{app}\setup\tools\install.py"" edmc-plugin"; Tasks: edmc; StatusMsg: "Adding the EDMarketConnector plugin..."; Flags: runhidden waituntilterminated
+Filename: "{app}\runtime\python.exe"; Parameters: "-I ""{app}\setup\tools\install.py"" skill"; Tasks: skill; StatusMsg: "Adding the Claude skill..."; Flags: runhidden waituntilterminated
+Filename: "{app}\runtime\python.exe"; Parameters: "-I ""{app}\setup\tools\install.py"" pilot-skill"; Tasks: pilotskill; StatusMsg: "Adding the ed-pilot skill..."; Flags: runhidden waituntilterminated
+Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\ed_territory_app.py"""; WorkingDir: "{app}"; Description: "Start Territory Advisor now (its Setup page opens)"; Flags: postinstall nowait skipifsilent
+
+[UninstallDelete]
+; Compiled files, a downloaded update and the stop file. The data folder (campaign, settings) is kept.
+Type: filesandordirs; Name: "{app}"
+
+[Code]
+function DataDir(): String;
+begin
+  if DirExists(ExpandConstant('{userappdata}\com.covas-next.ui')) then
+    Result := ExpandConstant('{userappdata}\com.covas-next.ui\plugin_data\EDTerritory')
+  else
+    Result := ExpandConstant('{%USERPROFILE}\.ed-territory');
+end;
+
+function EdmcFound(): Boolean;
+begin
+  Result := DirExists(ExpandConstant('{localappdata}\EDMarketConnector'))
+    or FileExists(ExpandConstant('{commonpf32}\EDMarketConnector\EDMarketConnector.exe'))
+    or FileExists(ExpandConstant('{commonpf64}\EDMarketConnector\EDMarketConnector.exe'));
+end;
+
+function ClaudeFound(): Boolean;
+begin
+  Result := DirExists(ExpandConstant('{%USERPROFILE}\.claude'));
+end;
+
+function PadDriverFound(): Boolean;
+begin
+  Result := RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\ViGEmBus');
+end;
+
+{ Ask a running app to close (it watches for this file) and wait up to 20 s. }
+procedure StopApp();
+var
+  D: String;
+  I: Integer;
+begin
+  #if Test
+  exit;
+  #endif
+  D := DataDir();
+  if not FileExists(D + '\app_alive.txt') then exit;
+  SaveStringToFile(D + '\app_quit', '1', False);
+  for I := 1 to 40 do
+  begin
+    if not FileExists(D + '\app_alive.txt') then exit;
+    Sleep(500);
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopApp();
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    StopApp();
+    #if !Test
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'EDTerritoryAdvisor');
+    #endif
+  end;
+end;

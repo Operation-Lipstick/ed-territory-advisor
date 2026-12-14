@@ -190,8 +190,21 @@ def _voice_row(dash) -> dict:
     if not (st.get("settings") or {}).get("enabled"):
         return dict(row, state="optional", text=f"Off. {' and '.join(have)} are ready; tick Speak on the Voice tab "
                                                 "to hear the game and the advisor.")
-    extra = "" if eng.get("edge") else " For the more natural Edge voices: pip install edge-tts."
+    extra = "" if eng.get("edge") else " For the more natural Edge voices, " + _get("Microsoft Edge voices", "edge-tts")
     return dict(row, state="ok", text=f"On, using {st.get('engine')}.{extra}")
+
+
+def bundled() -> bool:
+    """Running on the Python the Windows installer ships (a runtime folder beside the app), where pip is not the way in."""
+    import sys
+    return os.path.basename(os.path.dirname(sys.executable)).lower() == "runtime" and \
+        os.path.isfile(os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "ed_territory_app.py"))
+
+
+def _get(what: str, pip: str) -> str:
+    if bundled():
+        return f"run the Territory Advisor installer again and tick {what}."
+    return f"run: pip install {pip}"
 
 
 def _mic_row(dash) -> dict:
@@ -204,7 +217,7 @@ def _mic_row(dash) -> dict:
     lack = [n for n, k in (("sounddevice", "sounddevice"), ("faster-whisper", "faster_whisper")) if not pk.get(k)]
     if lack:
         return dict(row, state="optional", text="Needs " + " and ".join(lack) + ", which are not installed. To talk to "
-                    "the ship, run: pip install " + " ".join(lack))
+                    "the ship, " + _get("Microphone", " ".join(lack)))
     devs = st.get("devices") or []
     if not devs:
         return dict(row, state="warn", text="No microphone found.")

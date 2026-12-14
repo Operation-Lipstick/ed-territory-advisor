@@ -43,6 +43,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COVAS_SRC = os.path.join(ROOT, "covas-plugin", "EDTerritory")
 if not os.path.isdir(COVAS_SRC) and os.path.isdir(os.path.join(ROOT, "EDTerritory")):
     COVAS_SRC = os.path.join(ROOT, "EDTerritory")   # the share zip's layout: the app folder at the top
+# The share zip and the Windows installer carry the EDMC plugin and the skills already built.
+PREBUILT = not os.path.isdir(os.path.join(ROOT, "edmc-plugin"))
+
+
+def _built(name: str, build_fn: str, out_attr: str) -> str:
+    """The built folder for an extra: from the repo by tools/build.py, or the copy shipped beside this file."""
+    if PREBUILT:
+        p = os.path.join(ROOT, *name.split("/"))
+        if not os.path.isdir(p):
+            raise SystemExit(f"This copy has no {name} folder.")
+        return p
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import build  # noqa: E402  (tools/build.py)
+    getattr(build, build_fn)()
+    return getattr(build, out_attr)
 BLOCK_FILE = os.path.join(ROOT, "covas-plugin", "character-block.txt")
 DEFAULT_CHARACTER = os.path.join(ROOT, "covas-plugin", "default-character.txt")
 BLOCK_START = "[ED Territory Advisor rules:"
@@ -380,20 +395,15 @@ def install_covas_plugin(dry: bool) -> str:
 def install_edmc_plugin(dry: bool) -> str:
     if not edmc_installed():
         raise SystemExit("EDMarketConnector is not installed. It is only needed by players who do not use COVAS:NEXT.")
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import build  # noqa: E402  (tools/build.py)
-    if not dry:
-        build.build_edmc()
-    return "EDMC plugin: " + _copy_tree(build.EDMC_OUT, os.path.join(edmc_plugins_dir(), "EDTerritory"), dry) \
+    src = _built("EDMC/EDTerritory", "build_edmc", "EDMC_OUT")
+    return "EDMC plugin: " + _copy_tree(src, os.path.join(edmc_plugins_dir(), "EDTerritory"), dry) \
         + ". Restart EDMarketConnector to load it."
 
 
 def install_skill(dry: bool) -> str:
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import build  # noqa: E402
-    if not dry:
-        build.build_skill()
-    return "Claude skill: " + _copy_tree(build.SKILL_OUT, skill_dir(), dry)
+    if dry:
+        return f"Claude skill: (dry run) would copy to {skill_dir()}"
+    return "Claude skill: " + _copy_tree(_built("elite-territory", "build_skill", "SKILL_OUT"), skill_dir(), dry)
 
 
 def install_update_skill(dry: bool) -> str:
@@ -414,12 +424,10 @@ def install_pilot_skill(dry: bool) -> str:
     """The ed-pilot skill replaces its folder whole, so scripts removed from the
     repo do not linger. Its memory, logs and plans live in the data folder and
     are never touched; logs or plans left in an old skill folder move there first."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import build  # noqa: E402
     dst, data = pilot_skill_dir(), pilot_data_dir()
     if dry:
         return f"Pilot skill: (dry run) would replace {dst}; data stays in {data}"
-    build.build_pilot()
+    src = _built("ed-pilot", "build_pilot", "PILOT_OUT")
     moved = []
     for sub in ("logs", "plans"):
         old = os.path.join(dst, sub)
@@ -428,7 +436,7 @@ def install_pilot_skill(dry: bool) -> str:
             moved.append(sub)
     shutil.rmtree(dst, ignore_errors=True)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    shutil.copytree(build.PILOT_OUT, dst)
+    shutil.copytree(src, dst)
     os.makedirs(os.path.join(data, "memory"), exist_ok=True)
     extra = f" Moved old {', '.join(moved)} to {data}." if moved else ""
     return f"Pilot skill: copied to {dst}. Memory, logs and plans: {data}.{extra}"

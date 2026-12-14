@@ -1,0 +1,47 @@
+Territory Advisor
+=================
+
+A companion app for Elite Dangerous: it reads the game's own files, gives BGS and Powerplay advice for taking and holding systems, shows a galaxy map and the live galaxy feed, speaks game events, and listens when you talk to it. It does not need COVAS:NEXT or EDCoPilot.
+
+It installs for your Windows user only, in your own AppData folder. It brings its own copy of Python, so you install nothing else first.
+
+On the next pages you choose the parts. Here is what each one gives, and what you go without if you leave it out.
+
+Territory Advisor (always installed)
+  Gives: the dashboard, the galaxy map, reading the game as you play, BGS and Powerplay advice and plans, the galaxy feed, Windows voices, the Setup page.
+
+Microsoft Edge voices
+  Gives: natural voices in many accents. They need the internet while speaking.
+  Without: the built-in Windows voices only.
+
+Quick Windows voices (pywin32)
+  Gives: Windows voices that start at once.
+  Without: each spoken line waits about a second while PowerShell starts.
+
+Microphone
+  Gives: talking to the ship, by push-to-talk or always listening. Speech becomes text on this PC; nothing is sent away.
+  Without: you type in the chat box instead.
+
+Speech model
+  Gives: the microphone works offline from the first word.
+  Without: the model (about 140 MB) is downloaded once, the first time you talk.
+
+Pilot (beta)
+  Gives: a virtual game pad to turn the ship smoothly, and reading the HUD from the screen.
+  Without: the beta pilot turns by keys and cannot read the HUD. The advisor itself does not need it.
+
+Game pad driver (ViGEmBus)
+  Gives: the virtual game pad that the pilot uses. Windows asks for administrator rights to install it.
+  Without: no virtual pad.
+
+Other apps, offered only when they are on this PC
+  EDMarketConnector plugin, Claude Code skills. COVAS:NEXT is not needed: the app does what it did.
+
+The advisor AI
+  Answers questions in plain words and can act for you. It uses Claude Code, which is not part of this installer: install Claude Code from claude.com and sign in once with "claude auth login". Without it, everything else works and the chat box runs advisor commands.
+
+Updates
+  The app checks for new versions and installs them when you press Install now, or on its own while the game is closed if you tick Update by itself on its Setup page.
+
+Removing it
+  Uninstall from Windows Settings, Apps. Your campaign and settings stay in your data folder.

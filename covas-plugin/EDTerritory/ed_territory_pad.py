@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import re
 import shutil
 import socket
@@ -77,7 +78,12 @@ def _clean_env() -> dict:
 
 
 def _python314() -> list[str]:
-    """How to start Python 3.14: its python.exe from the registry when found, else the py launcher."""
+    """How to start Python 3.14: the app's own (the Windows installer ships 3.14), else its python.exe from the
+    registry, else the py launcher."""
+    if sys.version_info[:2] == (3, 14):
+        own = os.path.join(os.path.dirname(sys.executable), "python.exe")
+        if os.path.isfile(own):
+            return [own]
     try:
         import winreg
         for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
