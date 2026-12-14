@@ -714,6 +714,10 @@ class Dashboard:
         if not text:
             return {"ok": False}
         local = text.startswith("/")
+        if not local:
+            done = self.instant(text)
+            if done:
+                return done
         if not local and self.send_to_covas:
             try:
                 self.send_to_covas(text)   # COVAS:NEXT echoes it back into comms
@@ -724,6 +728,22 @@ class Dashboard:
         reply = self.run_local(text.lstrip("/"))
         self.comms.add("advisor", reply)
         return {"ok": True, "sent": "local"}
+
+    def instant(self, text: str, cmdr: str | None = None) -> dict | None:
+        """Instant commands (Step 5): "gear down", "plot to Sol", "stop talking". None if the line is not one."""
+        import ed_territory_commands as tcmd
+        if not tcmd.parse(text):
+            return None
+        if getattr(self, "_commands", None) is None:
+            self._commands = tcmd.Commands(
+                lambda: tsense.shared().controls(),
+                lambda name, who: self._plot(name, who, "player", fallback=False),
+                lambda: self.voice,
+                lambda who: tsense.shared().strip(who))
+        self.comms.add("cmdr", text)
+        r = self._commands.run(text, cmdr)
+        self.comms.add("advisor", r.get("text") or "")
+        return {"ok": bool(r.get("ok")), "sent": "instant", "text": r.get("text"), "command": r.get("command")}
 
     def run_local(self, text: str) -> str:
         words = text.split()
