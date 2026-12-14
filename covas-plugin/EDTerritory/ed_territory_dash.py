@@ -709,12 +709,15 @@ class Dashboard:
 
     # -------------------------------------------------------- commands ---
 
-    def command(self, text: str) -> dict:
+    def command(self, text: str, instant: bool = False) -> dict:
+        """instant=True only from the player's own chat box (and the player's microphone): instant commands then
+        press keys as the player. Other callers (edcovas.ps1, Claude's pilot) never set it, so their text goes to
+        COVAS:NEXT or the advisor and cannot press anything around the Fly mode rule."""
         text = (text or "").strip()[:500]
         if not text:
             return {"ok": False}
         local = text.startswith("/")
-        if not local:
+        if not local and instant:
             done = self.instant(text)
             if done:
                 return done
@@ -1153,7 +1156,7 @@ def _make_handler(dash: Dashboard):
                 except ValueError as e:
                     return {"error": str(e)}
             if path == "/api/command":
-                return dash.command(str(body.get("text") or ""))
+                return dash.command(str(body.get("text") or ""), instant=body.get("instant") is True)
             if path == "/api/campaign":
                 return dash.save_campaign(body)
             if path == "/api/targets":

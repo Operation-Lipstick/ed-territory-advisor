@@ -2096,7 +2096,7 @@
     if (!text) return;
     history_.push(text); histAt = history_.length;
     try {
-      await api("/api/command", { text });
+      await api("/api/command", { text, instant: true });
       pollComms();
       setTimeout(pollComms, 600);
     } catch (e) { toast(e.message, true); }
