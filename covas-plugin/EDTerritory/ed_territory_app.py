@@ -147,7 +147,10 @@ class App:
         except OSError:
             pass
         threading.Thread(target=self._beat, daemon=True, name="ed-territory-app-beat").start()
+        import ed_territory_setup as tsetup
+        tsetup.apply_env(self.data)   # a journal folder chosen on the Setup page, before anything reads journals
         d = dash.Dashboard(self.data)
+        d.app_mode = True
         if not port_free(d.port):
             log(f"port {d.port} is in use (COVAS:NEXT's dashboard?): waiting up to {PORT_WAIT_S} s for it")
             t0 = time.time()

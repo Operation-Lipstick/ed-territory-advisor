@@ -56,6 +56,7 @@
     <button class="tab" data-tab="voice">Voice</button>
     <button class="tab" data-tab="pilot">Pilot (beta)</button>
     <button class="tab" data-tab="log">Work log</button>
+    <button class="tab" data-tab="setup">Setup</button>
     <div class="tabs-foot" id="ver"></div>
   </nav>
 
@@ -586,6 +587,20 @@
     </section>
 
     <!-- LOG -->
+    <section class="view" id="v-setup">
+      <h1 class="vh">Setup</h1>
+      <p class="note" id="su-intro">Each part of Territory Advisor and what it needs. Lines marked Needed stop that part
+        from working; Optional lines are off by choice. Nothing here downloads or installs anything: where a package is
+        missing, the line gives the command to run yourself.</p>
+      <p class="ct-line" id="su-line" role="status"></p>
+      <ul class="su-rows" id="su-rows"></ul>
+      <div class="inline su-end">
+        <button class="btn ghost" type="button" id="su-recheck">Check again</button>
+        <button class="btn" type="button" id="su-done">Finish setup</button>
+        <span class="note" id="su-note"></span>
+      </div>
+    </section>
+
     <section class="view" id="v-log">
       <h1 class="vh">Work log</h1>
       <div class="block">

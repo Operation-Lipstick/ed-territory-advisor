@@ -249,6 +249,7 @@ class Dashboard:
         self.voice = None
         self.ears = None      # microphone listener (stand-alone app only)
         self.ai = None        # ed_territory_ai.Advisor when the stand-alone app hosts (Step 5)
+        self.app_mode = False # True when the stand-alone app hosts this dashboard
   # ed_territory_voice.Voice when the stand-alone app hosts (Step 5)
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
@@ -1035,6 +1036,10 @@ def _make_handler(dash: Dashboard):
                     since = 0
                 return tsense.shared().snapshot(_clean(q.get("cmdr"), 40) or None, since=since)
             # Game state core (stand-alone plan, Step 1): trackers, stations and danger history from state.db.
+            if path == "/api/setup":
+                import ed_territory_setup as tsetup
+                import ed_territory_act as tact
+                return tsetup.status(dash, dash.app_mode, tact._load_settings())
             if path == "/api/game/strip":
                 return tsense.shared().strip(_clean(q.get("cmdr"), 40) or None)
             if path == "/api/game/state":
@@ -1154,6 +1159,11 @@ def _make_handler(dash: Dashboard):
                     return pilot.order(cmdr, _clean(body.get("order"), 20), args)
                 except ValueError as e:
                     return {"error": str(e)}
+            if path == "/api/setup":
+                import ed_territory_setup as tsetup
+                import ed_territory_pad as tpad
+                return tsetup.action(dash, dash.app_mode, body if isinstance(body, dict) else {},
+                                     tpad.get_settings, tpad._save_settings)
             if path == "/api/ai/advise":
                 # The advisor AI's read-only commands (ed_territory_ai_mcp.py): no comms lines, nothing changed.
                 import ed_territory_ai_mcp as taimcp

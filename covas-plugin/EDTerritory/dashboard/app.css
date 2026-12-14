@@ -565,3 +565,23 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
 .pl-fac td.pl-fac-name { padding-left: 26px; color: var(--blue); }
 .pl-fac td.pl-fac-name .mk-link { color: var(--blue); text-align: left; }
 .pl-fac td.pl-fac-name .mk-link:hover { color: var(--text-hi); }
+
+/* Setup page: one row per part, a state word, a sentence and its controls. */
+.su-rows { list-style: none; margin: 8px 0 14px; padding: 0; max-width: 980px; }
+.su-row { display: grid; grid-template-columns: 170px 84px 1fr; gap: 6px 14px; padding: 10px 2px;
+  border-bottom: 1px solid var(--line-faint); align-items: baseline; }
+.su-label { color: var(--text-hi); }
+.su-state { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+.su-state.ok { color: var(--green); }
+.su-state.todo { color: var(--red); }
+.su-state.warn { color: var(--text-hi); }
+.su-state.optional { color: var(--text-dim); }
+.su-text { color: var(--text); line-height: 1.4; }
+.su-ctl { grid-column: 3; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.su-ctl input[type=text] { min-width: 420px; }
+.su-end { margin-top: 6px; }
+@media (max-width: 760px) {
+  .su-row { grid-template-columns: 1fr auto; }
+  .su-text, .su-ctl { grid-column: 1 / -1; }
+  .su-ctl input[type=text] { min-width: 0; width: 100%; }
+}

@@ -101,6 +101,58 @@
   }
   $$(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
 
+  // ------------------------------------------------------------- setup ---
+  // Stand-alone plan Step 4: one row per part of the app, from /api/setup. Opens by itself on the app's first run.
+  const SU_WORD = { ok: "Ready", todo: "Needed", warn: "Check", optional: "Optional" };
+  let suTimer = 0;
+  async function setupAct(body, okText) {
+    try {
+      const r = await api("/api/setup", body);
+      note("#su-note", r.note || okText || "Saved.");
+      loadSetup();
+    } catch (e) { note("#su-note", e.message, true); }
+  }
+  function setupControls(r) {
+    const box = el("div", { class: "su-ctl" });
+    if (r.id === "game") {
+      const inp = el("input", { type: "text", value: r.chosen || "", placeholder: r.default, "aria-label": "Journal folder" });
+      box.append(inp,
+        el("button", { class: "btn small", type: "button", onclick: () => setupAct({ action: "journal_dir", path: inp.value }) }, "Use this folder"),
+        r.chosen ? el("button", { class: "btn small ghost", type: "button", onclick: () => setupAct({ action: "journal_dir", path: "" }) }, "Back to the default") : null);
+      if (r.pending) box.append(el("span", { class: "note" }, r.pending));
+    } else if (r.id === "advisor" && r.models) {
+      const on = el("input", { type: "checkbox", checked: r.on, onchange: () => setupAct({ action: "advisor", on: on.checked }) });
+      const sel = el("select", { "aria-label": "Advisor model", onchange: () => setupAct({ action: "advisor_model", model: sel.value }, "Model saved; the next question starts a new session.") },
+        r.models.map((m) => el("option", { value: m.id, selected: m.id === r.model }, m.label)));
+      box.append(el("label", {}, on, " Answer chat and speech"), el("label", {}, "Model ", sel));
+    } else if (r.id === "autostart" && S.setupApp) {
+      const on = el("input", { type: "checkbox", checked: r.on, onchange: () => setupAct({ action: "autostart", on: on.checked }) });
+      box.append(el("label", {}, on, " Start with Windows"));
+    }
+    if (r.tab) box.append(el("button", { class: "btn small ghost", type: "button", onclick: () => show(r.tab) }, "Open " + ($(`.tab[data-tab="${r.tab}"]`) || {}).textContent));
+    return box.childNodes.length ? box : null;
+  }
+  async function loadSetup() {
+    clearTimeout(suTimer);
+    let d;
+    try { d = await api("/api/setup"); } catch (e) { note("#su-line", e.message, true); return; }
+    S.setupApp = d.app;
+    const list = clear($("#su-rows"));
+    for (const r of d.rows) {
+      list.append(el("li", { class: "su-row" },
+        el("span", { class: "su-label" }, r.label),
+        el("span", { class: "su-state " + r.state }, SU_WORD[r.state] || r.state),
+        el("span", { class: "su-text" }, r.text),
+        setupControls(r)));
+    }
+    note("#su-line", d.todo ? `${d.todo} ${d.todo === 1 ? "part needs" : "parts need"} something before it works.` : "Everything needed is ready.");
+    $("#su-done").hidden = !d.first_run;
+    if (d.rows.some((r) => r.checking) && $("#v-setup").classList.contains("on")) suTimer = setTimeout(loadSetup, 2000);
+  }
+  loaders.setup = loadSetup;
+  $("#su-recheck").addEventListener("click", () => setupAct({ action: "recheck" }, "Checked again."));
+  $("#su-done").addEventListener("click", () => setupAct({ action: "done" }, "Setup finished. This page stays under Setup."));
+
   // ------------------------------------------------------------- pilot ---
   // Ship state and its place at four scales: galaxy (plotted route), system (top-down
   // plot from the bodies' orbits), station, and what the autopilot last did.
@@ -2496,6 +2548,10 @@
     setInterval(() => { if ($("#v-campaign").classList.contains("on")) loadPlans(); }, 30000);
     let tab = "campaign";
     try { tab = localStorage.getItem("edt-tab") || "campaign"; } catch (e) { /* ignore */ }
+    try {   // the app's first run opens Setup
+      const su = await api("/api/setup");
+      if (su.app && su.first_run) tab = "setup";
+    } catch (e) { /* older host: no setup */ }
     show($("#v-" + tab) ? tab : "campaign");
   })();
 })();
