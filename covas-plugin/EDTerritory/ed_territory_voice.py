@@ -84,6 +84,8 @@ REACTIONS: list[tuple[str, str, str, float, Callable[[dict], str] | None]] = [
     ("goal", "Campaign goal finished", "speak", 0, None),
     ("command", "Replies to instant commands (gear, plot to...)", "speak", 0, None),
     ("advisor", "Answers from the advisor AI", "speak", 0, None),
+    ("trip", "Trip stops and legs (Spansh and safe routes)", "speak", 0, None),
+    ("obscured", "Next jump likely behind the star (on arrival)", "speak", 0, None),
 ]
 BY_KEY = {r[0]: r for r in REACTIONS}
 

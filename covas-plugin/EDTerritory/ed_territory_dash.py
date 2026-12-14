@@ -48,6 +48,7 @@ import ed_territory_active as tactive
 import ed_territory_market as tmarket
 import ed_territory_focus as tfocus
 import ed_territory_route as troute
+import ed_territory_trip as ttrip
 import ed_territory_bodies as tbodies
 import ed_territory_pilot as tpilot
 import ed_territory_sense as tsense
@@ -249,7 +250,8 @@ class Dashboard:
         self.voice = None
         self.ears = None      # microphone listener (stand-alone app only)
         self.ai = None        # ed_territory_ai.Advisor when the stand-alone app hosts (Step 5)
-        self.app_mode = False # True when the stand-alone app hosts this dashboard
+        self.app_mode = False
+        self.trips = None     # ed_territory_trip.Trips, made in start() # True when the stand-alone app hosts this dashboard
   # ed_territory_voice.Voice when the stand-alone app hosts (Step 5)
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
@@ -314,7 +316,34 @@ class Dashboard:
             tsense.shared()
         except Exception:   # the dashboard must start even if the sensor cannot
             pass
+        # Trips (Spansh and safe routes) followed stop by stop from the journal.
+        self.trips = ttrip.Trips(self.data_dir, plot=lambda name, cmdr: self._plot(name, cmdr, "player", fallback=False),
+                                 say=self._trip_say, sensor=tsense.running,
+                                 warn=lambda t: self._trip_say(t, "obscured"))
+        s = tsense.running()
+        if s:
+            s.on_journal.append(self.trips.on_journal)
         return self
+
+    def _trip_say(self, text: str, key: str = "trip") -> None:
+        self.comms.add("trip", text)
+        if self.voice:
+            try:
+                self.voice.react(key, text)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def trip_action(self, body: dict) -> dict:
+        if not self.trips:
+            return {"error": "Trips start with the dashboard."}
+        cmdr = _clean(body.get("cmdr"), 40) or None
+        a = _clean(body.get("action"), 20)
+        try:
+            if a == "plan":
+                return {"ok": True, "job": self.trips.plan(cmdr, _clean(body.get("kind"), 20), body.get("params") or {})}
+            return self.trips.action(cmdr, a, body)
+        except ttrip.TripError as e:
+            return {"error": str(e)}
 
     def stop(self, sensor: bool = False) -> None:
         """Stop serving. sensor=True also stops the live sensor this dashboard started (handing the game to
@@ -325,6 +354,9 @@ class Dashboard:
             self.server.shutdown()
             self.server.server_close()
             self.server = None
+        s = tsense.running()
+        if s and self.trips and self.trips.on_journal in s.on_journal:
+            s.on_journal.remove(self.trips.on_journal)
         if sensor:
             tsense.stop_shared()
 
@@ -1034,6 +1066,8 @@ def _make_handler(dash: Dashboard):
                 return {"team": tmap.team_positions(dash.data_dir)}
             if path == "/api/map/recs":
                 return tmap.recommendations(dash.data_dir)
+            if path == "/api/trip":
+                return dash.trips.status(_clean(q.get("cmdr"), 40) or None) if dash.trips else {"trip": None}
             if path == "/api/map/route":
                 return dict(tmap.current_route(), covas=bool(dash.send_to_covas))
             if path == "/api/missions":
@@ -1182,6 +1216,16 @@ def _make_handler(dash: Dashboard):
                 if not taimcp.read_only(text):
                     return {"error": "not an advisor command"}
                 return {"text": dash.run_local(text)[:12000]}
+            if path == "/api/target":
+                # Lock a station, body or beacon in this system from the left panel's Navigation list (Controls tab).
+                name = _clean(body.get("target"), 80)
+                if not name:
+                    return {"ok": False, "text": "No target named."}
+                sens = tsense.shared()
+                pick = sens._pick(_clean(body.get("cmdr"), 40) or None)
+                if not pick or not sens.window_of(pick):
+                    return {"ok": False, "text": "No game window found: start the game first."}
+                return sens.targeter().lock(pick, name, dash.who(body))
             if path == "/api/plot":
                 # A typed name, from the Controls tab or Claude's pilot: typed into the game's search box only,
                 # never sent to COVAS:NEXT, so any name the keyboard can type is fine (the plotter checks that).
@@ -1247,6 +1291,8 @@ def _make_handler(dash: Dashboard):
                 return tmarket.compare(side(body.get("a")), side(body.get("b")), dash.data_dir)
             if path == "/api/map/color":
                 return dash.map_color(body)
+            if path == "/api/trip":
+                return dash.trip_action(body)
             if path == "/api/map/saferoute":
                 return troute.plan(body.get("system"), dash.data_dir, body.get("powers"),
                                    body.get("factions") is not False, body.get("jump"))

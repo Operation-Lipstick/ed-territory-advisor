@@ -1091,6 +1091,14 @@ class Sensor:
             self._plotter.coords = coords
         return self._plotter
 
+    def targeter(self):
+        """The in-system targeter (ed_territory_navread.Targeter: reads the left panel's Navigation list on screen,
+        falls back to locking row by row), made on first use."""
+        if getattr(self, "_targeter", None) is None:
+            import ed_territory_navread as tnav
+            self._targeter = tnav.Targeter(self, self.controls())
+        return self._targeter
+
     def strip(self, cmdr: str | None = None) -> dict:
         """One line for the dashboard header: state, place, ship, fuel, cargo, route and alerts."""
         import ed_territory_state as tstate

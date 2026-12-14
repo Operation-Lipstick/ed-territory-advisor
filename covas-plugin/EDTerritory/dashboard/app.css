@@ -585,3 +585,19 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
   .su-text, .su-ctl { grid-column: 1 / -1; }
   .su-ctl input[type=text] { min-width: 0; width: 100%; }
 }
+
+/* Trips (Step 3) */
+.tp-form { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; }
+.tp-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted, #9aa); }
+.tp-form label:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 6px; }
+.tp-form label[hidden] { display: none; }
+.tp-form label > input, .tp-form label > select, .tp-form label > textarea { flex: none; height: auto; }
+.tp-form textarea { min-width: 260px; }
+.tp-form .inline { flex-basis: 100%; }
+.tp-stops tr.done td { opacity: 0.45; }
+.tp-stops tr.next td { color: var(--accent, #ff8c1a); }
+.tp-stops .tp-sub { display: block; font-size: 11px; opacity: 0.8; }
+.tp-lvl-high, .tp-lvl-extreme { color: #ff5a4d; }
+.tp-lvl-moderate { color: #ffd24d; }
+.tp-log { list-style: none; padding: 0; margin: 0; font-size: 12px; }
+.tp-log li { padding: 2px 0; }

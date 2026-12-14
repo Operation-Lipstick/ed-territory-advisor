@@ -6,7 +6,7 @@ dashboard. ED_AI_ACT is the session's act key: the dashboard lets control and pl
 (the Controls tab's gates still apply) only while the session answers a question from the player; otherwise they need
 Fly mode like Claude's pilot.
 
-Tools: game, advise, control, plot.
+Tools: game, advise, control, plot, target.
 """
 from __future__ import annotations
 
@@ -70,6 +70,11 @@ TOOLS = [
      "search can land on a similar name.",
      "inputSchema": {"type": "object", "required": ["system"], "properties": {
          "system": {"type": "string", "description": "the star system's exact name"}}}},
+    {"name": "target", "description": "Lock a station, settlement, planet, star or nav beacon in the current system "
+     "as the destination, from the left panel's Navigation list (reads the list on screen, else steps row by row; "
+     "2 to 60 s), confirmed from Status.json. Only when the commander asked for it in this message.",
+     "inputSchema": {"type": "object", "required": ["target"], "properties": {
+         "target": {"type": "string", "description": "the name as the Navigation list shows it"}}}},
 ]
 
 
@@ -103,7 +108,14 @@ def t_plot(a: dict) -> dict:
                       timeout=60)
 
 
-HANDLERS = {"game": t_game, "advise": t_advise, "control": t_control, "plot": t_plot}
+def t_target(a: dict) -> dict:
+    if not a.get("target"):
+        return {"error": "give a target name"}
+    return pmcp._call("/api/target", {"cmdr": CMDR, "target": str(a["target"])[:80], "by": "advisor", "act": ACT},
+                      timeout=90)
+
+
+HANDLERS = {"game": t_game, "advise": t_advise, "control": t_control, "plot": t_plot, "target": t_target}
 
 
 def handle(m: dict) -> dict | None:

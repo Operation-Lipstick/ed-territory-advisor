@@ -2015,6 +2015,89 @@
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#mk-station").hidden = true; });
 
+  // ------------------------------------------------------------- trips ---
+  // Stand-alone plan Step 3: Spansh routes and safe routes, followed stop by stop (ed_territory_trip).
+  const TP_WORD = { low: "low", moderate: "moderate", high: "high", extreme: "extreme" };
+  let tpTimer = 0, tpDefaults = false;
+  function tpFields() {
+    const f = $("#tp-form"), kind = f.elements.kind.value;
+    f.querySelectorAll("label[data-k]").forEach((l) => { l.hidden = !l.dataset.k.split(" ").includes(kind); });
+    f.elements.to.placeholder = kind === "riches" || kind === "exobiology" ? "optional" : "";
+  }
+  async function tripAct(body, quiet) {
+    try {
+      const r = await api("/api/trip", body);
+      if (!quiet) toast(r.text || (r.job && r.job.note) || "Done.", r.ok === false);
+      loadTrip();
+      return r;
+    } catch (e) { toast(e.message, true); return null; }
+  }
+  async function loadTrip() {
+    let r;
+    try { r = await api("/api/trip"); } catch (e) { note("#tp-job", e.message, true); return; }
+    const f = $("#tp-form");
+    if (!tpDefaults && r.defaults) {
+      tpDefaults = true;
+      if (!f.elements.from.value) f.elements.from.value = r.defaults.from || "";
+      if (!f.elements.range.value && r.defaults.range) f.elements.range.value = r.defaults.range;
+    }
+    const j = r.job;
+    note("#tp-job", j ? j.note : "", j && j.state === "error");
+    f.querySelector("button[type=submit]").disabled = !!(j && j.state === "running");
+    clearTimeout(tpTimer);
+    if (j && j.state === "running") tpTimer = setTimeout(loadTrip, 2000);
+    const t = r.trip;
+    $("#tp-trip").hidden = !t;
+    if (!t) return;
+    $("#tp-title").textContent = t.label;
+    $("#tp-summary").textContent = t.summary;
+    $("#tp-follow").checked = !!t.follow;
+    const nx = t.stops[t.next];
+    $("#tp-next").disabled = !nx || !nx.plot;
+    $("#tp-next").textContent = nx ? `Plot next: ${nx.name}` : "Finished";
+    const rows = clear($("#tp-rows"));
+    t.stops.forEach((s, k) => {
+      const what = el("td", {}, s.note || "");
+      if (s.bodies && s.bodies.length) {
+        what.append(el("span", { class: "tp-sub" }, s.bodies.slice(0, 6).map((b) => `${b.name} (${b.what}, ${b.ls.toLocaleString()} ls)`).join("; ")));
+      }
+      if (s.why && s.why.length && (s.threat || 0) >= 10) what.append(el("span", { class: "tp-sub" }, s.why.join("; ")));
+      rows.append(el("tr", { class: k < t.next ? "done" : k === t.next ? "next" : "" },
+        el("td", { class: "num" }, k + 1), el("td", {}, s.name),
+        el("td", { class: "num" }, s.jumps === null || s.jumps === undefined ? "" : s.jumps),
+        el("td", { class: "tp-lvl-" + (s.level || "low") }, s.level ? `${TP_WORD[s.level] || s.level} ${s.threat || 0}` : ""),
+        what));
+    });
+    const log = clear($("#tp-log"));
+    (t.log || []).slice().reverse().forEach((x) => log.append(el("li", {}, `${x.t} ${x.text}`)));
+  }
+  $("#tp-form").elements.kind.addEventListener("change", tpFields);
+  $("#tp-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target, kind = f.elements.kind.value, p = {};
+    f.querySelectorAll("label[data-k]").forEach((l) => {
+      if (l.hidden) return;
+      l.querySelectorAll("input,select,textarea").forEach((i) => {
+        if (i.type === "checkbox") p[i.name] = i.checked;
+        else if (i.name === "destinations") p[i.name] = i.value.split(/\n/).map((x) => x.trim()).filter(Boolean);
+        else if (i.value !== "") p[i.name] = i.value;
+      });
+    });
+    tripAct({ action: "plan", kind, params: p });
+  });
+  $("#tp-follow").addEventListener("change", (e) => tripAct({ action: "follow", on: e.target.checked }));
+  $("#tp-next").addEventListener("click", () => tripAct({ action: "plot_next" }));
+  $("#tp-skip").addEventListener("click", () => tripAct({ action: "skip" }));
+  $("#tp-back").addEventListener("click", () => tripAct({ action: "back" }));
+  $("#tp-clear").addEventListener("click", () => tripAct({ action: "clear" }));
+  $("#tp-map").addEventListener("click", () => {
+    show("map");
+    if (mapInst) mapInst.then((m) => m && m.showTrip && setTimeout(() => m.showTrip(), 400));
+  });
+  tpFields();
+  loaders.trip = loadTrip;
+  setInterval(() => { if ($("#v-trip").classList.contains("on")) loadTrip(); }, 5000);
+
   // --------------------------------------------------------------- map ---
   // The map is an ES module loaded on first open; it reads the same key.
   let mapInst = null;
@@ -2367,6 +2450,19 @@
       const r = await api("/api/plot", { cmdr: ctCmdr, system: name });
       note("#ct-plot-note", r.text || r.error, !r.ok);
     } catch (e) { note("#ct-plot-note", e.message, true); }
+    btn.disabled = false;
+  });
+  $("#ct-target").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = ev.target.elements.target.value.trim();
+    if (!name) return;
+    const btn = ev.target.querySelector("button");
+    btn.disabled = true;
+    note("#ct-target-note", `Looking for ${name} in the Navigation panel...`);
+    try {
+      const r = await api("/api/target", { cmdr: ctCmdr, target: name });
+      note("#ct-target-note", r.text || r.error, !r.ok);
+    } catch (e) { note("#ct-target-note", e.message, true); }
     btn.disabled = false;
   });
   loaders.controls = () => { ctLast = ""; loadControls(); loadBindsCheck(); };

@@ -71,11 +71,12 @@ const TEMPLATE = `
     <div class="m-safe-stand"></div>
   </div>
   <div class="m-safe-route" hidden>
-    <div class="m-row"><span class="m-lbl">Safe</span><span class="m-safe-text"></span><button type="button" class="m-link m-safe-show">Show</button><button type="button" class="m-link m-safe-clear">Clear</button></div>
+    <div class="m-row"><span class="m-lbl">Safe</span><span class="m-safe-text"></span><button type="button" class="m-link m-safe-show">Show</button><button type="button" class="m-link m-safe-clear">Clear</button><button type="button" class="m-link m-safe-trip" title="Make this route a trip: with Follow on, each leg is plotted after you arrive">Follow as a trip</button></div>
     <p class="m-safe-sum"></p>
     <div class="m-row"><button type="button" class="m-safe-next">Plot next leg</button><span class="m-safe-legname"></span></div>
     <ol class="m-safe-legs"></ol>
   </div>
+  <div class="m-row m-trip" hidden><span class="m-lbl">Trip</span><span class="m-trip-text"></span><button type="button" class="m-link m-trip-show">Show</button></div>
   <div class="m-row m-hist"><span class="m-lbl">History</span><input type="range" class="m-hist-range" min="-90" max="0" step="0.25" value="0" aria-label="Time slider, days back"><span class="m-hist-text">now</span></div>
   <div class="m-row m-focus" hidden><span class="m-lbl">Focus</span><span class="m-focus-name"></span><button type="button" class="m-link m-focus-clear">Clear</button></div>
   <ul class="m-checks">
@@ -614,6 +615,24 @@ function createMap(root, opts) {
   const safeLine = new THREE.Line(safeGeo, safeMat);
   const safeDots = new THREE.Points(safeGeo, safeDotMat);
   for (const o of [safeLine, safeDots]) { o.visible = false; o.frustumCulled = false; o.renderOrder = 3.1; scene.add(o); }
+  // The trip from the Trips tab (Spansh or safe route stops): amber, stops passed are grey.
+  const tripMat = routeMat.clone();
+  tripMat.fragmentShader = /* glsl */`
+    varying float vDone;
+    void main() { gl_FragColor = vec4(mix(vec3(1.0, 0.62, 0.12), vec3(0.45), vDone), mix(0.95, 0.4, vDone)); }`;
+  const tripDotMat = routeMat.clone();
+  tripDotMat.fragmentShader = /* glsl */`
+    varying float vDone;
+    void main() {
+      vec2 c = gl_PointCoord - 0.5; float r = length(c);
+      if (r > 0.5) discard;
+      gl_FragColor = vec4(mix(vec3(1.0, 0.62, 0.12), vec3(0.45), vDone), (1.0 - smoothstep(0.3, 0.5, r)) * mix(1.0, 0.5, vDone));
+    }`;
+  const tripGeo = new THREE.BufferGeometry();
+  const tripLine = new THREE.Line(tripGeo, tripMat);
+  const tripDots = new THREE.Points(tripGeo, tripDotMat);
+  for (const o of [tripLine, tripDots]) { o.visible = false; o.frustumCulled = false; o.renderOrder = 3.2; scene.add(o); }
+  let trip = { stops: [], next: 0, key: '' };
   const dropGeo = new THREE.BufferGeometry();
   const drops = new THREE.LineSegments(dropGeo, new THREE.LineBasicMaterial({ color: 0xff7a12, transparent: true, opacity: 0.55 }));
   drops.renderOrder = 2;
@@ -830,6 +849,7 @@ function createMap(root, opts) {
   // Your position and teammates' last known systems, refreshed every minute.
   async function loadExtras() {
     await loadRoute();
+    loadTrip();
     loadRecs();
     try {
       const t = await api('/api/map/team');
@@ -877,6 +897,42 @@ function createMap(root, opts) {
       q('.m-route-text').textContent = left > 0 ? `${left} ${left === 1 ? 'jump' : 'jumps'} to ${dest}` : `arrived at ${dest}`;
     }
     dirty = true;
+  }
+
+  async function loadTrip() {
+    let r;
+    try { r = await api('/api/trip'); } catch (e) { return; }
+    const t = r && r.trip;
+    const stops = t ? (t.stops || []).filter((p) => p && typeof p.name === 'string' && [p.x, p.y, p.z].every(Number.isFinite)) : [];
+    const key = t ? `${t.created}|${stops.length}|${t.next}` : '';
+    if (key === trip.key) return;
+    trip = { stops, next: t ? t.next : 0, key, label: t ? t.label : '' };
+    const n = stops.length;
+    const pos = new Float32Array(n * 3), done = new Float32Array(n);
+    stops.forEach((p, k) => { pos[k * 3] = p.x; pos[k * 3 + 1] = p.y; pos[k * 3 + 2] = -p.z; done[k] = k < trip.next - 1 ? 1 : 0; });
+    tripGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    tripGeo.setAttribute('aDone', new THREE.BufferAttribute(done, 1));
+    tripGeo.setDrawRange(0, n);
+    tripGeo.computeBoundingSphere();
+    tripLine.visible = n > 1;
+    tripDots.visible = n > 0;
+    const row = q('.m-trip');
+    row.hidden = n < 1;
+    if (n) {
+      const nx = stops[trip.next];
+      q('.m-trip-text').textContent = `${trip.label}, ${n} stops` + (nx ? `, next ${nx.name}` : ', finished');
+    }
+    dirty = true;
+  }
+
+  function showTrip() {
+    if (!trip.stops.length) return;
+    const box = new THREE.Box3();
+    for (const p of trip.stops) box.expandByPoint(new THREE.Vector3(p.x, p.y * (1 - st.flat), -p.z));
+    const sph = box.getBoundingSphere(new THREE.Sphere());
+    if (cam === 'me') setCam('free', true);
+    unlockControls();
+    flyTo(sph.center, Math.max(SYSTEM_DIST, (sph.radius + 25) / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2))), finishView);
   }
 
   function showRoute() {
@@ -2316,6 +2372,15 @@ function createMap(root, opts) {
   q('.m-safe-show').addEventListener('click', showSafe);
   q('.m-safe-clear').addEventListener('click', () => { safe = null; renderSafe(); });
   q('.m-safe-next').addEventListener('click', () => { const l = nextLeg(); if (l) plot(l.name); });
+  q('.m-trip-show').addEventListener('click', showTrip);
+  q('.m-safe-trip').addEventListener('click', async () => {
+    if (!safe) return;
+    try {
+      const r = await api('/api/trip', { action: 'plan', kind: 'safe', params: { to: safe.system, powers: safeCfg.powers, factions: safeCfg.factions, range: safeCfg.jump || '' } });
+      note(`${(r.job && r.job.note) || 'Trip made.'} Switch Follow on in the Trips tab to plot each leg as you arrive.`);
+      loadTrip();
+    } catch (e) { note(e.message); }
+  });
   if (safeCfg.on) setSafeOn(true);
   setRecsOpen(recall('edmap-recs-open') === '1');
   q('.m-rctoggle').addEventListener('click', () => setRecsOpen(q('.m-recs').hidden));
@@ -2618,6 +2683,7 @@ function createMap(root, opts) {
     routeTo(name) { if (safeCfg.on) safeRoute(String(name)); else plot(String(name)); },
     safeOn: () => safeCfg.on,
     ready: () => !!snap,
+    showTrip: async () => { await loadTrip(); showTrip(); },
     // Show only these powers (by name), hiding every other one plus "no power" and
     // "not known yet", so a feed alert opens on a quiet map. Unknown names change nothing.
     onlyPowers(names) {
@@ -2646,6 +2712,7 @@ function createMap(root, opts) {
       surfacesOn: () => [...surfaces.keys()].filter(surfaceOn),
       stack: () => st.stack.map((x) => x.sel.kind),
       route: () => ({ hops: route.hops.length, at: route.at, covas, visible: routeLine.visible }), loadRoute, showRoute,
+      trip: () => ({ stops: trip.stops.length, next: trip.next, visible: tripLine.visible }), loadTrip, showTrip,
       pollLive, setHistory, mergeDelta, currentView, applyView, mapLink, shareText: () => st.sel && shareText(st.sel),
       encodeView, decodeView, bookmarks: () => bookmarks, loadBookmarks, squad: () => squad, squadAction,
       recs: () => recs, loadRecs,
@@ -2666,7 +2733,7 @@ function createMap(root, opts) {
 
   // The route file changes when the game plots or you jump; poll it while the map shows.
   const showing = () => alive && snap && (opts.standalone || root.offsetParent) && !document.hidden;
-  const routeTimer = setInterval(() => { if (showing()) loadRoute(); }, 10000);
+  const routeTimer = setInterval(() => { if (showing()) { loadRoute(); loadTrip(); } }, 10000);
   const liveTimer = setInterval(() => { if (showing()) pollLive(); }, 30000);
   const recTimer = setInterval(() => { if (showing()) loadRecs(); }, 120000);   // the plugin caches them two minutes
 

@@ -49,6 +49,7 @@
     <button class="tab" data-tab="market">Market</button>
     <button class="tab" data-tab="system">System</button>
     <button class="tab" data-tab="map">Map</button>
+    <button class="tab" data-tab="trip">Trips</button>
     <button class="tab" data-tab="feed">Galaxy feed</button>
     <button class="tab" data-tab="sim">Simulator</button>
     <button class="tab" data-tab="pp">Powerplay</button>
@@ -144,6 +145,12 @@
         <input id="ct-plot-name" name="system" maxlength="64" placeholder="system name" spellcheck="false">
         <button class="btn small" type="submit">Plot</button>
         <span class="note" id="ct-plot-note" role="status"></span>
+      </form>
+      <form class="inline" id="ct-target" autocomplete="off">
+        <label for="ct-target-name">Lock a target in this system</label>
+        <input id="ct-target-name" name="target" maxlength="80" placeholder="station, planet or beacon" spellcheck="false">
+        <button class="btn small" type="submit">Lock</button>
+        <span class="note" id="ct-target-note" role="status"></span>
       </form>
       <div id="ct-boards"></div>
       <div class="block">
@@ -440,6 +447,63 @@
 
     <!-- MAP -->
     <section class="view" id="v-map"><div id="map-root"></div></section>
+
+    <!-- TRIPS (stand-alone plan Step 3) -->
+    <section class="view" id="v-trip">
+      <h1 class="vh">Trips</h1>
+      <p class="note">A route of many stops from Spansh, or the safe route planner, followed stop by stop. With Follow on,
+        the next stop is plotted in the game a few seconds after you arrive at one. Stops with work to do (bodies to scan,
+        stations to trade at) wait for Plot next. Every stop and the game's own jumps are checked for threat.</p>
+      <div class="block">
+        <h2>Plan</h2>
+        <form id="tp-form" class="tp-form" autocomplete="off">
+          <label>Kind <select name="kind">
+            <option value="neutron">Neutron highway (Spansh)</option>
+            <option value="safe">Safe route (least threat)</option>
+            <option value="riches">Road to Riches (Spansh)</option>
+            <option value="exobiology">Exobiology (Spansh)</option>
+            <option value="trade">Trade (Spansh)</option>
+            <option value="carrier">Fleet carrier (Spansh)</option>
+          </select></label>
+          <label data-k="neutron riches exobiology trade carrier">From <input name="from" maxlength="64" class="wide"></label>
+          <label data-k="neutron safe riches exobiology">To <input name="to" maxlength="64" class="wide" placeholder=""></label>
+          <label data-k="neutron safe riches exobiology">Jump range (ly) <input name="range" type="number" min="1" max="150" step="0.1" class="short"></label>
+          <label data-k="neutron">Efficiency (%) <input name="efficiency" type="number" min="1" max="100" value="60" class="short"></label>
+          <label data-k="neutron">Supercharge <select name="supercharge"><option value="4">x4 (most ships)</option><option value="6">x6 (Caspian)</option></select></label>
+          <label data-k="safe">Avoid powers <select name="powers"><option value="rivals">Rivals of yours</option><option value="enemy">The campaign's enemy</option><option value="none">None</option></select></label>
+          <label data-k="safe"><input type="checkbox" name="factions" checked> Avoid hostile factions</label>
+          <label data-k="riches exobiology">Search radius (ly) <input name="radius" type="number" min="1" max="1000" value="25" class="short"></label>
+          <label data-k="riches exobiology">Systems <input name="max_results" type="number" min="1" max="1000" value="30" class="short"></label>
+          <label data-k="riches exobiology">Minimum value (cr) <input name="min_value" type="number" min="0" class="short"></label>
+          <label data-k="riches exobiology"><input type="checkbox" name="loop"> Come back to the start</label>
+          <label data-k="trade">Station <input name="station" maxlength="64" class="wide"></label>
+          <label data-k="trade">Credits <input name="capital" type="number" min="0" value="1000000" class="short"></label>
+          <label data-k="trade">Cargo space (t) <input name="cargo" type="number" min="1" max="2000" value="100" class="short"></label>
+          <label data-k="trade">Trades <input name="hops" type="number" min="1" max="10" value="4" class="short"></label>
+          <label data-k="trade">Light years per trade <input name="hop_ly" type="number" min="1" max="500" value="30" class="short"></label>
+          <label data-k="trade"><input type="checkbox" name="large_pad"> Large pad only</label>
+          <label data-k="carrier">Destinations, one a line <textarea name="destinations" rows="3" maxlength="1400"></textarea></label>
+          <label data-k="carrier">Cargo on the carrier (t) <input name="capacity_used" type="number" min="0" max="25000" value="0" class="short"></label>
+          <div class="inline"><button class="btn" type="submit">Make the route</button> <span class="note" id="tp-job" role="status"></span></div>
+        </form>
+      </div>
+      <div class="block" id="tp-trip" hidden>
+        <h2 id="tp-title">Trip</h2>
+        <p class="ct-line" id="tp-summary"></p>
+        <div class="inline">
+          <label><input type="checkbox" id="tp-follow"> Follow: plot the next stop after each arrival</label>
+          <button class="btn" type="button" id="tp-next">Plot next</button>
+          <button class="btn ghost" type="button" id="tp-skip">Skip a stop</button>
+          <button class="btn ghost" type="button" id="tp-back">Back a stop</button>
+          <button class="btn ghost" type="button" id="tp-map">Show on map</button>
+          <button class="btn ghost" type="button" id="tp-clear">Clear</button>
+        </div>
+        <table class="grid tp-stops"><thead><tr><th class="num">#</th><th>System</th><th class="num">Jumps</th><th>Threat</th><th>What</th></tr></thead>
+          <tbody id="tp-rows"></tbody></table>
+        <h3>Log</h3>
+        <ul class="tp-log" id="tp-log"></ul>
+      </div>
+    </section>
 
     <!-- FEED -->
     <section class="view" id="v-feed">

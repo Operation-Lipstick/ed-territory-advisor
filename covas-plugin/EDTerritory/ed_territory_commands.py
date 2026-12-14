@@ -69,7 +69,7 @@ def _core(text: str) -> str:
 
 
 def parse(text: str) -> tuple[str, Any] | None:
-    """('toggle', (places, want or None)), ('press', id), ('mode', bool), ('plot', name), ('stop', None),
+    """('toggle', (places, want or None)), ('press', id), ('mode', bool), ('plot', name), ('target', name), ('stop', None),
     ('say', text), ('status', None), or None when the line is not an instant command."""
     core = _core(text)
     t = core.lower()
@@ -79,6 +79,12 @@ def parse(text: str) -> tuple[str, Any] | None:
          or re.fullmatch(r"(?:route|course|navigate) to (.+)", core, re.I))
     if m:
         return ("plot", m.group(1).strip())
+    # An in-system target from the Navigation list ("target ahead" and the other combat phrases stay presses).
+    m = (re.fullmatch(r"lock(?: on| onto| destination| course for)? (.+)", core, re.I)
+         or re.fullmatch(r"target (?:the )?(?:station|starport|port|outpost|base|settlement|planet|moon|body|"
+                         r"beacon|nav beacon) (.+)", core, re.I))
+    if m and m.group(1).strip().lower() not in ("target", "it", "that", "on", "this"):
+        return ("target", m.group(1).strip())
     if re.fullmatch(r"stop talking|shut up|be quiet|quiet|silence|enough|stop speaking", t):
         return ("stop", None)
     if re.fullmatch(r"status|status report|report|where am i|ship status", t):
@@ -100,7 +106,9 @@ def parse(text: str) -> tuple[str, Any] | None:
 
 class Commands:
     def __init__(self, controls_fn: Callable[[], Any], plot_fn: Callable[[str, str | None], dict],
-                 voice_fn: Callable[[], Any] | None = None, strip_fn: Callable[[str | None], dict] | None = None):
+                 voice_fn: Callable[[], Any] | None = None, strip_fn: Callable[[str | None], dict] | None = None,
+                 target_fn: Callable[[str, str | None], dict] | None = None):
+        self.target_fn = target_fn
         self.controls_fn = controls_fn
         self.plot_fn = plot_fn
         self.voice_fn = voice_fn or (lambda: None)
@@ -165,6 +173,17 @@ class Commands:
 
     def _plot(self, name: str, cmdr: str | None) -> dict:
         r = self.plot_fn(name, cmdr)
+        return {"ok": bool(r.get("ok")), "text": r.get("text") or r.get("error") or ""}
+
+    def _target(self, name: str, cmdr: str | None) -> dict:
+        if self.target_fn:
+            r = self.target_fn(name, cmdr)
+        else:
+            import ed_territory_sense as tsense
+            s = tsense.shared()
+            pick = s._pick(cmdr)
+            r = s.targeter().lock(pick, name, "player") if pick and s.window_of(pick) else \
+                {"ok": False, "text": "No game window found: start the game first."}
         return {"ok": bool(r.get("ok")), "text": r.get("text") or r.get("error") or ""}
 
     def _stop(self, _arg, cmdr: str | None) -> dict:
