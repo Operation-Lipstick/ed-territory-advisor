@@ -67,17 +67,42 @@ function Resolve-Action([string]$name) {
   throw "action '$name' has no keyboard bind. Run edbinds.ps1 -Suggest to find a free key."
 }
 
+# Turning through the virtual pad: when the pilot setting pad_turning is on (%LOCALAPPDATA%\EDPilot\settings.json)
+# and edpad_server.py answers, a held turn action becomes a full stick deflection for the same time.
+$padAxis = @{ YawRightButton = @(1, 0, 0); YawLeftButton = @(-1, 0, 0); PitchUpButton = @(0, 1, 0); PitchDownButton = @(0, -1, 0)
+  RollRightButton = @(0, 0, 1); RollLeftButton = @(0, 0, -1) }
+function Get-PadOn {
+  try {
+    $f = Join-Path $(if ($env:ED_PILOT_DATA) { $env:ED_PILOT_DATA } else { Join-Path $env:LOCALAPPDATA 'EDPilot' }) 'settings.json'
+    if (-not (Test-Path $f) -or -not (Get-Content $f -Raw | ConvertFrom-Json).pad_turning) { return $false }
+    return (Send-Pad 'ping') -eq 'pong'
+  } catch { return $false }
+}
+function Send-Pad([string]$line) {
+  $c = New-Object System.Net.Sockets.TcpClient
+  try {
+    if (-not $c.ConnectAsync('127.0.0.1', 47799).Wait(500)) { return $null }
+    $st = $c.GetStream(); $w = New-Object System.IO.StreamWriter($st); $r = New-Object System.IO.StreamReader($st)
+    $w.WriteLine($line); $w.Flush(); return $r.ReadLine()
+  } finally { $c.Close() }
+}
+$padOn = $null
 $plan = foreach ($t in $Keys) {
   if ($t -match '^wait(\d+)$') { [pscustomobject]@{ Wait = [int]$Matches[1] }; continue }
   $hold = $HoldMs
   if ($t -match '^(.+)@(\d+)$') { $t = $Matches[1]; $hold = [int]$Matches[2] }
+  $an = $t -replace '^action:', ''
+  if ($t -like 'action:*' -and $padAxis.ContainsKey($an)) {
+    if ($null -eq $padOn) { $padOn = Get-PadOn }
+    if ($padOn) { $v = $padAxis[$an]; [pscustomobject]@{ Label = "$t=pad"; Pad = "move $($v[0]) $($v[1]) $($v[2]) $hold"; Hold = $hold }; continue }
+  }
   $label = $t
   # action:A+B holds A's keys while pressing B (for example action:UIFocus+UI_Up)
   if ($t -like 'action:*') { $t = (($t.Substring(7) -split '\+') | ForEach-Object { Resolve-Action $_ }) -join '+'; $label = "$label=$t" }
   $parts = $t.ToLower() -split '\+'
   [pscustomobject]@{ Label = $label; Mods = @($parts | Select-Object -SkipLast 1); Main = $parts[-1]; Hold = $hold }
 }
-foreach ($s in $plan) { if ($s.Main) { Get-Code $s.Main | Out-Null; $s.Mods | ForEach-Object { Get-Code $_ | Out-Null } } }
+foreach ($s in $plan) { if ($s.Main -and -not $s.Pad) { Get-Code $s.Main | Out-Null; $s.Mods | ForEach-Object { Get-Code $_ | Out-Null } } }
 
 if ($DryRun) { $plan | ForEach-Object { if ($_.Wait) { "wait $($_.Wait) ms" } else { "$($_.Label) hold $($_.Hold) ms" } }; return }
 
@@ -105,6 +130,7 @@ if ([EdKey]::GetForegroundWindow() -ne $p.MainWindowHandle) { throw 'could not b
 
 foreach ($s in $plan) {
   if ($s.Wait) { Start-Sleep -Milliseconds $s.Wait; continue }
+  if ($s.Pad) { $r = Send-Pad $s.Pad; if ($r -ne 'ok') { throw "virtual pad did not answer ($r); turn not sent" }; Start-Sleep -Milliseconds $GapMs; continue }
   foreach ($m in $s.Mods) { $c = Get-Code $m; [EdKey]::Send($c[0], $c[1], $false); Start-Sleep -Milliseconds 40 }
   $c = Get-Code $s.Main; [EdKey]::Send($c[0], $c[1], $false); Start-Sleep -Milliseconds $s.Hold; [EdKey]::Send($c[0], $c[1], $true)
   $rev = @($s.Mods); [array]::Reverse($rev); foreach ($m in $rev) { Start-Sleep -Milliseconds 40; $c = Get-Code $m; [EdKey]::Send($c[0], $c[1], $true) }

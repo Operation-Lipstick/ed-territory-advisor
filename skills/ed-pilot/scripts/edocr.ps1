@@ -60,6 +60,64 @@ function Get-EdBlueCount([int]$X = 440, [int]$Y = 484, [int]$W = 400, [int]$H = 
     $c = $b.GetPixel($xx, $yy); if ($c.B -gt 170 -and $c.G -gt 120 -and $c.R -lt 140 -and ($c.B - $c.R) -gt 60) { $n++ } } }
   $b.Dispose(); $n
 }
+# Get-EdBlueSpan: width in client pixels from the leftmost to the rightmost blue-white pixel in a region
+# (0 when none). Tells the centre status lines apart, which share rows and colour (see edflylib).
+function Get-EdBlueSpan([int]$X = 520, [int]$Y = 250, [int]$W = 340, [int]$H = 32) {
+  $p = Get-Process EliteDangerous64 -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
+  if (-not $p) { return 0 }
+  $pt = New-Object EdOcr.W+POINT; [EdOcr.W]::ClientToScreen($p.MainWindowHandle, [ref]$pt) | Out-Null
+  $b = New-Object System.Drawing.Bitmap $W, $H; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($pt.X + $X, $pt.Y + $Y, 0, 0, $b.Size); $g.Dispose()
+  $lo = $W; $hi = -1
+  for ($xx = 0; $xx -lt $W; $xx++) { for ($yy = 0; $yy -lt $H; $yy++) {
+    $c = $b.GetPixel($xx, $yy); if ($c.B -gt 170 -and $c.G -gt 120 -and $c.R -lt 140 -and ($c.B - $c.R) -gt 60) { if ($xx -lt $lo) { $lo = $xx }; $hi = $xx; break } } }
+  $b.Dispose(); if ($hi -lt 0) { 0 } else { $hi - $lo }
+}
+# Get-EdOrangeCount: bright HUD-orange pixels in a client region (every second pixel each way). A selected
+# left-panel tab is filled orange: 626-658 in its box, under 30 for the others (12-10).
+function Get-EdOrangeCount([int]$X, [int]$Y, [int]$W, [int]$H) {
+  $p = Get-Process EliteDangerous64 -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
+  if (-not $p) { return 0 }
+  $pt = New-Object EdOcr.W+POINT; [EdOcr.W]::ClientToScreen($p.MainWindowHandle, [ref]$pt) | Out-Null
+  $b = New-Object System.Drawing.Bitmap $W, $H; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($pt.X + $X, $pt.Y + $Y, 0, 0, $b.Size); $g.Dispose()
+  $n = 0
+  for ($yy = 0; $yy -lt $H; $yy += 2) { for ($xx = 0; $xx -lt $W; $xx += 2) {
+    $c = $b.GetPixel($xx, $yy); if ($c.R -gt 200 -and $c.G -gt 120 -and $c.G -lt 200 -and $c.B -lt 90) { $n++ } } }
+  $b.Dispose(); $n
+}
+# Get-EdCentreHud: saturated HUD-coloured pixels (orange or green, not white stars or the galaxy band) in the
+# middle of the view, client x 483-883, y 150-450. The target's name and distance label sits next to it when it
+# is on screen: 62 to 375 with the station ahead at 58 to 71 km, 6 with it behind (12-10 screenshots).
+function Get-EdCentreHud {
+  $p = Get-Process EliteDangerous64 -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
+  if (-not $p) { return 0 }
+  $pt = New-Object EdOcr.W+POINT; [EdOcr.W]::ClientToScreen($p.MainWindowHandle, [ref]$pt) | Out-Null
+  $b = New-Object System.Drawing.Bitmap 400, 300; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($pt.X + 483, $pt.Y + 150, 0, 0, $b.Size); $g.Dispose()
+  $n = 0
+  for ($yy = 0; $yy -lt 300; $yy += 2) { for ($xx = 0; $xx -lt 400; $xx += 2) {
+    $c = $b.GetPixel($xx, $yy); $mx = [math]::Max($c.R, [math]::Max($c.G, $c.B)); $mn = [math]::Min($c.R, [math]::Min($c.G, $c.B))
+    if ($mx -gt 150 -and ($mx - $mn) -gt 110 -and $c.B -lt 100) { $n++ } } }
+  $b.Dispose(); $n
+}
+# Get-EdLeftTab: which left-panel tab is selected: contacts, transactions, or nav (Navigation, also when the
+# cursor is down in its list and no tab is filled). Only meaningful with the left panel open (GuiFocus 2).
+function Get-EdLeftTab {
+  if ((Get-EdOrangeCount 590 183 150 22) -gt 300) { return 'contacts' }
+  if ((Get-EdOrangeCount 415 185 165 22) -gt 300) { return 'transactions' }
+  'nav'
+}
+# Get-EdWhiteSpan: width from the leftmost to the rightmost column holding at least $PerCol white pixels
+# (text, not a lone star), 0 when none.
+function Get-EdWhiteSpan([int]$X = 520, [int]$Y = 258, [int]$W = 340, [int]$H = 14, [int]$PerCol = 2) {
+  $p = Get-Process EliteDangerous64 -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
+  if (-not $p) { return 0 }
+  $pt = New-Object EdOcr.W+POINT; [EdOcr.W]::ClientToScreen($p.MainWindowHandle, [ref]$pt) | Out-Null
+  $b = New-Object System.Drawing.Bitmap $W, $H; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($pt.X + $X, $pt.Y + $Y, 0, 0, $b.Size); $g.Dispose()
+  $lo = -1; $hi = -1
+  for ($xx = 0; $xx -lt $W; $xx++) {
+    $n = 0; for ($yy = 0; $yy -lt $H; $yy++) { $c = $b.GetPixel($xx, $yy); if ($c.R -gt 170 -and $c.G -gt 170 -and $c.B -gt 170) { $n++ } }
+    if ($n -ge $PerCol) { if ($lo -lt 0) { $lo = $xx }; $hi = $xx } }
+  $b.Dispose(); if ($lo -lt 0) { 0 } else { $hi - $lo }
+}
 # Test-EdDisengage: the "PRESS [J] TO DISENGAGE" prompt is small blue text just above the compass
 # (about y 505 of 720). Windows OCR returned empty text for every HUD region on 2026-12-07, so the
 # main test counts the prompt's blue pixels in that band: about 8 without it, 77 with it at Laconia.
