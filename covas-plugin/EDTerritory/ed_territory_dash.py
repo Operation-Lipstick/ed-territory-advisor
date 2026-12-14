@@ -248,6 +248,7 @@ class Dashboard:
         self.comms = Comms()
         self.voice = None
         self.ears = None      # microphone listener (stand-alone app only)
+        self.ai = None        # ed_territory_ai.Advisor when the stand-alone app hosts (Step 5)
   # ed_territory_voice.Voice when the stand-alone app hosts (Step 5)
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
@@ -730,9 +731,24 @@ class Dashboard:
             except Exception as e:
                 self.comms.add("system", f"Could not reach COVAS:NEXT ({e}). Running it here instead.")
         self.comms.add("cmdr", text)
+        if not local and self.ai:
+            # The advisor AI (stand-alone app): may press and plot only for the player's own line (instant=True).
+            r = self.ai.ask(text, None, may_act=instant)
+            if r.get("ok"):
+                return {"ok": True, "sent": "ai"}
+            self.comms.add("advisor", r.get("text") or "No answer.")
+            return {"ok": False, "sent": "ai", "text": r.get("text")}
         reply = self.run_local(text.lstrip("/"))
         self.comms.add("advisor", reply)
         return {"ok": True, "sent": "local"}
+
+    def who(self, body: dict) -> str:
+        """Who a press or plot counts as. The advisor AI counts as the player only while the player's own question
+        that minted its act key is being answered; otherwise it is held to the pilot's rules (Fly mode)."""
+        by = body.get("by")
+        if by == "advisor":
+            return "player" if self.ai and self.ai.may_act(str(body.get("act") or "")) else "agent"
+        return "agent" if by == "agent" else "player"
 
     def instant(self, text: str, cmdr: str | None = None) -> dict | None:
         """Instant commands (Step 5): "gear down", "plot to Sol", "stop talking". None if the line is not one."""
@@ -1138,11 +1154,18 @@ def _make_handler(dash: Dashboard):
                     return pilot.order(cmdr, _clean(body.get("order"), 20), args)
                 except ValueError as e:
                     return {"error": str(e)}
+            if path == "/api/ai/advise":
+                # The advisor AI's read-only commands (ed_territory_ai_mcp.py): no comms lines, nothing changed.
+                import ed_territory_ai_mcp as taimcp
+                text = " ".join(str(body.get("text") or "").split())[:200]
+                if not taimcp.read_only(text):
+                    return {"error": "not an advisor command"}
+                return {"text": dash.run_local(text)[:12000]}
             if path == "/api/plot":
                 # A typed name, from the Controls tab or Claude's pilot: typed into the game's search box only,
                 # never sent to COVAS:NEXT, so any name the keyboard can type is fine (the plotter checks that).
                 return dash._plot(_clean(body.get("system"), 64), _clean(body.get("cmdr"), 40) or None,
-                                  "agent" if body.get("by") == "agent" else "player", fallback=False)
+                                  dash.who(body), fallback=False)
             if path in ("/api/voice", "/api/voice/say", "/api/voice/stop"):
                 if not dash.voice:
                     return {"error": "Voice runs in the Territory Advisor app."}
@@ -1163,7 +1186,7 @@ def _make_handler(dash: Dashboard):
                 try:
                     return tsense.shared().controls().press(_clean(body.get("cmdr"), 40) or None,
                                                             _clean(body.get("action"), 40),
-                                                            "agent" if body.get("by") == "agent" else "player")
+                                                            dash.who(body))
                 except ValueError as e:
                     return {"error": str(e)}
             if path == "/api/command":

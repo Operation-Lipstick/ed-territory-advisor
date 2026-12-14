@@ -170,6 +170,11 @@ class App:
                                      on_talk=self.voice.stop, speaking_fn=lambda: bool(self.voice.speaking),
                                      names_fn=self._place_names).start()
         self.dashboard.ears = self.ears
+        # The advisor AI behind the chat box and the microphone: a Claude Code session on the player's own login.
+        import ed_territory_ai as tai
+        import ed_territory_act as tact
+        self.dashboard.ai = tai.Advisor(self.dashboard, tact._load_settings)
+        self.dashboard.ai.warm()   # one session for as long as the app runs, started before the first question
         comms = self.dashboard.comms.add
 
         def advisor(who: str, text: str) -> None:
@@ -261,6 +266,8 @@ class App:
                     lst.remove(cb)
         if self.ears:
             self._quiet(self.ears.close)
+        if self.dashboard and getattr(self.dashboard, "ai", None):
+            self._quiet(self.dashboard.ai.close)
         if self.voice:
             self._quiet(self.voice.close)
         if self.listener:
