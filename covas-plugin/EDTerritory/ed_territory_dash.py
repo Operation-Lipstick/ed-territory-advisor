@@ -48,6 +48,10 @@ import ed_territory_active as tactive
 import ed_territory_market as tmarket
 import ed_territory_focus as tfocus
 import ed_territory_route as troute
+import ed_territory_bodies as tbodies
+import ed_territory_pilot as tpilot
+import ed_territory_sense as tsense
+import ed_territory_pad as tpad
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(HERE, "dashboard")
@@ -63,6 +67,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/map/page.js": ("map/page.js", "text/javascript; charset=utf-8"),
           "/map/page.css": ("map/page.css", "text/css; charset=utf-8"),
           "/map/surface-worker.js": ("map/surface-worker.js", "text/javascript; charset=utf-8"),
+          "/map/sysmap.js": ("map/sysmap.js", "text/javascript; charset=utf-8"),
           "/map/vendor/three.module.js": ("map/vendor/three.module.js", "text/javascript; charset=utf-8"),
           "/map/vendor/three.core.js": ("map/vendor/three.core.js", "text/javascript; charset=utf-8"),
           "/map/vendor/OrbitControls.js": ("map/vendor/OrbitControls.js", "text/javascript; charset=utf-8"),
@@ -76,6 +81,20 @@ VERSION = "2.11.3"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+class _Server(ThreadingHTTPServer):
+    """ThreadingHTTPServer without address reuse. On Windows, reuse lets a second dashboard bind a port another one
+    already holds, and the requests keep going to the first (seen 2026-12-13: a dashboard started from the command
+    line shared COVAS:NEXT's port and every call came back "bad key"). Exclusive use makes the second one move on."""
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        import socket
+        excl = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if excl is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, excl, 1)
+        super().server_bind()
 
 
 def _clean(v: Any, n: int = 80) -> str:
@@ -176,6 +195,12 @@ CLAUDE_COMMANDS = [   # the elite-territory skill's commands (ed_territory.py), 
     ("campaign", "Show or set campaign fields"), ("targets [add|remove|clear|next]", "The target list"),
     ("log SYSTEM FACTION ACTIVITY", "Log manual work"),
     ("active", "Missions you carry now, what they need and the nearest markets for their goods"),
+    ("bodies", "Where each scanned planet and star in a system is now, from its orbit"),
+    ("goto", "Resolve a station, outpost, settlement or planet in this system for the autopilot"),
+    ("fix", "The ship's position in the system frame, and the distance and direction to every body"),
+    ("course", "The ship's grid point, heading and line to the locked destination, from the Navigation panel"),
+    ("scspeed", "Fit supercruise time against distance from your past legs, for the trip estimates"),
+    ("tour", "Shortest visit to a system's bodies from where you are, legs to lock one by one"),
     ("sweep [--power P]", "Rank every rival system on a power's border"),
     ("plans [apply|review|switch|auto on|off]", "Campaign plans from a sweep, and the daily review"), ("goal [ACTIVITY COUNT]", "Personal or squadron goals"),
     ("simulate [system]", "Run strategies against a system or scenario"), ("scenario [system]", "Export a scenario from live data"),
@@ -263,7 +288,7 @@ class Dashboard:
         last = None
         for p in range(self.port, self.port + 10):
             try:
-                self.server = ThreadingHTTPServer(("127.0.0.1", p), handler)
+                self.server = _Server(("127.0.0.1", p), handler)
                 self.port = p
                 break
             except OSError as e:
@@ -274,15 +299,29 @@ class Dashboard:
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True, name="ed-territory-dash")
         self.thread.start()
         # Reviews the campaign plans after each tick when that is switched on.
-        tplans.start_watcher(self.data_dir, notify=self.review_note)
+        self._stop = threading.Event()
+        tplans.start_watcher(self.data_dir, notify=self.review_note, stop=self._stop)
         tupdate.start_checker(self.data_dir, VERSION)
+        # The pilot's virtual pad, when its setting is on: plugged in before Elite starts.
+        threading.Thread(target=tpad.autostart, daemon=True, name="ed-territory-pad").start()
+        # Live sensors for the Pilot tab: journals and Status.json read as they change (read-only).
+        try:
+            tsense.shared()
+        except Exception:   # the dashboard must start even if the sensor cannot
+            pass
         return self
 
-    def stop(self) -> None:
+    def stop(self, sensor: bool = False) -> None:
+        """Stop serving. sensor=True also stops the live sensor this dashboard started (handing the game to
+        another process, the stand-alone app); the plans watcher always stops."""
+        if getattr(self, "_stop", None):
+            self._stop.set()
         if self.server:
             self.server.shutdown()
             self.server.server_close()
             self.server = None
+        if sensor:
+            tsense.stop_shared()
 
     def page_url(self, page: str = "") -> str:
         """Address of a page of the dashboard (blank for the main one, or
@@ -585,6 +624,22 @@ class Dashboard:
         name = tmap.check_plot_name(body.get("system"), self.data_dir)
         if not name:
             return {"ok": False, "error": "Refused: not a known system name."}
+        return self._plot(name)
+
+    def _plot(self, name: str, cmdr: str | None = None, by: str = "player", fallback: bool = True) -> dict:
+        """Plot in the game by our own key presses (ed_territory_plot) when a game window is matched to the
+        commander. Without one (game closed, or the sensor not running) the old way: COVAS:NEXT, else copy."""
+        try:
+            sens = tsense.shared()
+            pick = sens._pick(cmdr)
+            if pick and sens.window_of(pick):
+                r = sens.plotter(lambda n: tactive.system_pos(n, self.data_dir)).plot(pick, name, by)
+                return {**r, "mode": "game", "system": r.get("system") or name}
+        except Exception as e:
+            if not fallback:
+                return {"ok": False, "mode": "game", "system": name, "text": f"The plotter failed: {e}"}
+        if not fallback:
+            return {"ok": False, "mode": "game", "system": name, "text": "No game window found: start the game first."}
         return self._plot_via_covas(name)
 
     def _plot_via_covas(self, name: str) -> dict:
@@ -615,7 +670,7 @@ class Dashboard:
         name = tactive.known_name(body.get("system"), self.data_dir) or tmap.check_plot_name(body.get("system"), self.data_dir)
         if not name:
             return {"ok": False, "error": "Refused: not a system from your active missions."}
-        return self._plot_via_covas(name)
+        return self._plot(name)
 
     def map_ask(self, body: dict) -> dict:
         """Ask the advisor about the sector around a system: one chat message
@@ -929,6 +984,48 @@ def _make_handler(dash: Dashboard):
                 return dict(tmap.current_route(), covas=bool(dash.send_to_covas))
             if path == "/api/missions":
                 return tmissions.board(dash.data_dir)
+            if path == "/api/pilot/map":
+                return tpilot.system_map(dash.data_dir)
+            if path == "/api/pilot/live":
+                try:
+                    since = max(0, int(q.get("since") or 0))
+                except ValueError:
+                    since = 0
+                return tsense.shared().snapshot(_clean(q.get("cmdr"), 40) or None, since=since)
+            # Game state core (stand-alone plan, Step 1): trackers, stations and danger history from state.db.
+            if path == "/api/game/strip":
+                return tsense.shared().strip(_clean(q.get("cmdr"), 40) or None)
+            if path == "/api/game/state":
+                secs = [x for x in (_clean(q.get("sections"), 200) or "").split(",") if x] or None
+                return tsense.shared().game(_clean(q.get("cmdr"), 40) or None, secs)
+            if path == "/api/game/stations":
+                store = tsense.shared().core.store
+                return {"stations": store.stations(_clean(q.get("q"), 60) or "", int(_num(q.get("limit"), 1, 500, 50)))
+                        if store else []}
+            # Control boards (stand-alone plan, Step 2): one action list, gated by the live Status.json.
+            if path == "/api/controls":
+                return tsense.shared().controls().boards(_clean(q.get("cmdr"), 40) or None)
+            if path == "/api/controls/binds":
+                return tsense.shared().controls().check()
+            if path == "/api/game/danger":
+                store = tsense.shared().core.store
+                return {"danger": store.danger(_clean(q.get("cmdr"), 40) or None, _clean(q.get("system"), 64) or None,
+                                               int(_num(q.get("limit"), 1, 1000, 100))) if store else []}
+            if path == "/api/pilot":
+                return tpilot.status(dash.data_dir)
+            if path == "/api/pilot/settings":
+                return tpad.status()
+            if path == "/api/bodies/goto":
+                return tbodies.goto(dash.data_dir, _clean(q.get("name"), 80))
+            if path == "/api/bodies/tour":
+                if q.get("next") == "1":
+                    return tbodies.tour_next(dash.data_dir)
+                tg = _clean(q.get("targets"), 400) or "landable"
+                if tg.lower() not in ("landable", "planets", "stars", "all"):
+                    tg = [x.strip() for x in tg.split(",") if x.strip()][:40]
+                return tbodies.tour(dash.data_dir, _clean(q.get("system"), 64) or None, tg)
+            if path == "/api/bodies":
+                return tbodies.report(dash.data_dir, _clean(q.get("system"), 64) or None)
             if path == "/api/active":
                 return tactive.board(dash.data_dir, markets=q.get("markets") != "0")
             if path == "/api/market/best":
@@ -970,6 +1067,56 @@ def _make_handler(dash: Dashboard):
             return {"error": "unknown"}
 
         def _post(self, path: str, body: dict) -> Any:
+            if path == "/api/pilot/settings":
+                return tpad.set_pad_turning(bool(body.get("pad_turning")))
+            if path == "/api/pilot/live/settings":
+                return tsense.set_training(bool(body.get("training")),
+                                           _num(body.get("fps"), 0.2, 10, 2) if body.get("fps") is not None else None,
+                                           _num(body.get("gb"), 0.5, 200, 5) if body.get("gb") is not None else None)
+            if path.startswith("/api/pilot/") and path.split("/")[3] in ("mode", "rule", "order", "decision", "look", "goal"):
+                sens = tsense.shared()
+                pilot = sens.pilot
+                if not pilot:
+                    return {"error": "the pilot is not running"}
+                try:
+                    if path == "/api/pilot/rule":
+                        return pilot.set_rule(_clean(body.get("rule"), 40), bool(body.get("on")))
+                    cmdr = _clean(body.get("cmdr"), 40)
+                    if path == "/api/pilot/mode":
+                        focus = body.get("may_focus")
+                        return pilot.set_mode(cmdr, _clean(body.get("mode"), 12), None if focus is None else bool(focus))
+                    if path == "/api/pilot/decision":
+                        return pilot.decide(cmdr, str(body.get("choice") or ""), str(body.get("why") or ""))
+                    if path == "/api/pilot/look":
+                        return sens.look(cmdr)
+                    if path in ("/api/pilot/goal", "/api/pilot/goal/stop"):
+                        if sens.agent is None:
+                            import ed_territory_agent as tagent
+                            import ed_territory_act as tact
+                            sens.agent = tagent.Runner(sens, f"http://127.0.0.1:{dash.port}", dash.token, tact._load_settings)
+                        if path == "/api/pilot/goal/stop":
+                            return {"goal": sens.agent.stop(cmdr)}
+                        if pilot.mode(cmdr) != "fly":   # a goal flies: starting one is the player switching to fly
+                            pilot.set_mode(cmdr, "fly")
+                        return {"goal": sens.agent.start(cmdr, str(body.get("goal") or ""))}
+                    args = body.get("args") if isinstance(body.get("args"), dict) else {}
+                    args = {str(k)[:20]: (v[:600] if isinstance(v, str) else v)
+                            for k, v in list(args.items())[:6] if isinstance(v, (int, float, str))}
+                    return pilot.order(cmdr, _clean(body.get("order"), 20), args)
+                except ValueError as e:
+                    return {"error": str(e)}
+            if path == "/api/plot":
+                # A typed name, from the Controls tab or Claude's pilot: typed into the game's search box only,
+                # never sent to COVAS:NEXT, so any name the keyboard can type is fine (the plotter checks that).
+                return dash._plot(_clean(body.get("system"), 64), _clean(body.get("cmdr"), 40) or None,
+                                  "agent" if body.get("by") == "agent" else "player", fallback=False)
+            if path == "/api/controls/press":
+                try:
+                    return tsense.shared().controls().press(_clean(body.get("cmdr"), 40) or None,
+                                                            _clean(body.get("action"), 40),
+                                                            "agent" if body.get("by") == "agent" else "player")
+                except ValueError as e:
+                    return {"error": str(e)}
             if path == "/api/command":
                 return dash.command(str(body.get("text") or ""))
             if path == "/api/campaign":

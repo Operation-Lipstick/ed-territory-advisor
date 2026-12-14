@@ -101,6 +101,290 @@
   }
   $$(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
 
+  // ------------------------------------------------------------- pilot ---
+  // Ship state and its place at four scales: galaxy (plotted route), system (top-down
+  // plot from the bodies' orbits), station, and what the autopilot last did.
+  const fmtLs = (ls) => ls < 0.01 ? `${Math.round(ls * 299792)} km` : `${Number(ls).toLocaleString(undefined, { maximumFractionDigits: 2 })} ls`;
+  function row(k, v) { return el("tr", {}, el("td", { class: "pl-k" }, k), el("td", {}, v === undefined || v === null || v === "" ? "None" : v)); }
+  // fitted is not working: a module at 0% or revived by Reboot/Repair does nothing useful
+  function assistText(state, okText, badText) {
+    if (state === "ok") return okText;
+    if (!state || state === "none") return "not fitted";
+    return `${state} (${badText})`;
+  }
+
+  function renderPilot(p) {
+    const sh = p.ship || {};
+    $("#pl-state").textContent = sh.state ? `${sh.state}, ${sh.screen} screen` : "";
+    const fl = (sh.flags || []).filter((f) => f !== "in_main_ship").map(title).join(", ");
+    const pips = Array.isArray(sh.pips) ? `SYS ${sh.pips[0]}, ENG ${sh.pips[1]}, WEP ${sh.pips[2]}` : "";
+    const dest = sh.destination ? `${sh.destination.name}${sh.destination.body_id !== undefined ? ` (body ${sh.destination.body_id})` : ""}` : "";
+    const near = sh.near_body ? `${sh.near_body}: lat ${Number(sh.lat).toFixed(3)}, lon ${Number(sh.lon).toFixed(3)}, alt ${fmtNum(Math.round(sh.alt_m || 0))} m, heading ${sh.heading}` : "";
+    clear($("#pl-ship")).append(
+      row("Ship", [sh.ship, sh.ship_name].filter(Boolean).join(" ") + (sh.jump_ly ? `, ${sh.jump_ly} ly jump` : "")),
+      row("Flags", fl),
+      row("Fuel", sh.fuel_t !== undefined ? `${Number(sh.fuel_t).toFixed(1)} t (reservoir ${Number(sh.reservoir_t || 0).toFixed(2)} t)` : ""),
+      row("Cargo", sh.cargo_t !== undefined ? `${sh.cargo_t} t` : ""),
+      row("Power", pips),
+      row("Destination", dest),
+      row("Near planet", near),
+      row("Trip frame", (() => { const f = p.frame || {}; if (!f.pos) return "";
+        const km = (v) => (Number(v) / 1000).toFixed(1);
+        return `ship at ${km(f.pos[0])}, ${km(f.pos[1])}, ${km(f.pos[2])} km from where ${f.trip || "the approach"} started, ${Math.round(f.speed_ms || 0)} m/s` +
+          (f.target_m !== null && f.target_m !== undefined ? `; station ${km(f.target_m)} km away (from ${f.bearings} bearings)` : `; fixing the station (${f.bearings} bearings)`); })()),
+      row("Assists", `supercruise assist ${assistText(sh.supercruise_assist ? "ok" : sh.sca_state, "working", "does not fly")}, ` +
+        `docking computer ${sh.docking_computer && sh.docking_computer !== "none" ? sh.docking_computer : assistText(sh.docking_computer_state, "working", "land by hand")}`),
+      row("Legal", sh.legal));
+
+    const r = p.route || {};
+    const here = (r.here || {}).name || "Unknown";
+    let line = `In ${here}.`;
+    if (r.plotted) {
+      line += r.index === null || r.index === undefined ? ` Not on the plotted route yet; it starts at ${(r.hops[0] || {}).name}.` : ` Jump ${r.index + 1} of ${r.plotted}.`;
+      line += ` ${r.jumps_left} jumps and ${fmtNum(r.left_ly)} ly left to ${r.end}.`;
+      if (r.next) line += ` Next: ${r.next}.`;
+    } else line += " No route plotted.";
+    $("#pl-route-line").textContent = line;
+    clear($("#pl-route")).append(...(r.hops || []).map((h, i) =>
+      el("span", { class: "pl-hop" + (i === r.index ? " on" : i < (r.index ?? -1) ? " done" : "") }, h.name)));
+
+    const sy = p.system || {};
+    const tb = clear($("#pl-bodies"));
+    if (!sy.ok) {
+      $("#pl-sys-how").textContent = sy.error || "";
+    } else {
+      const err = sy.ship.error_ls === null ? "error unknown while in supercruise" : `within ${fmtLs(sy.ship.error_ls)}`;
+      $("#pl-sys-how").textContent = `${sy.system}: ship placed by ${sy.ship.how}, ${err}`;
+      // The nearest 25 bodies, plus any further one with a station on or round it; each body's
+      // stations, outposts and settlements listed under it, since routes go to those.
+      const shown = sy.bodies.filter((b, i) => i < 25 || (b.stations && b.stations.length));
+      const facKind = (f) => [f.type || (f.surface ? "Settlement" : "Station"),
+        f.how === "on" ? "on the surface" : f.how === "orbits" ? "in orbit" : f.how === "near" ? "in space, nearest this body" : f.surface ? "on the surface" : "in space",
+        f.pad ? `pad ${f.pad}` : ""].filter(Boolean).join(", ");
+      // A station's name opens its market page (Market tab); with no market id known, the system's markets.
+      const facName = (f) => el("td", { class: "pl-fac-name" }, el("button", { class: "mk-link", type: "button",
+        title: f.market_id ? "Show this station's market" : "Show the markets in this system",
+        onclick: () => {
+          if (f.market_id) { show("market"); openStation(f.market_id, sy.system, f.name); const d = $("#mk-station"); if (d) d.scrollIntoView({ block: "start" }); }
+          else openSystemMarkets(sy.system);
+        } }, f.name));
+      for (const b of shown) {
+        tb.append(el("tr", { class: b.stations ? "pl-has-fac" : "" }, el("td", {}, b.name), el("td", {}, b.kind || ""), el("td", { class: "num" }, fmtLs(b.ls))));
+        for (const f of b.stations || []) {
+          tb.append(el("tr", { class: "pl-fac" }, facName(f), el("td", {}, facKind(f)), el("td", { class: "num" }, "")));
+        }
+      }
+      const loose = sy.stations_elsewhere || [];
+      if (loose.length) {
+        tb.append(el("tr", {}, el("td", { colspan: "3", class: "pl-k" }, `Not matched to a body (${loose.length})`)));
+        for (const f of loose) tb.append(el("tr", { class: "pl-fac" }, facName(f), el("td", {}, facKind(f)),
+          el("td", { class: "num" }, f.ls_from_star ? `${fmtNum(Math.round(f.ls_from_star))} ls from star` : "")));
+      }
+    }
+
+    const st = p.station || {};
+    const dk = st.docking || {};
+    let sl = st.docked ? `Docked at ${st.last_place}.` : `Last at ${st.last_place || "unknown"} (${st.last_event || "no event"}).`;
+    if (dk.event && dk.event !== "Docked") sl += ` Last docking answer: ${title(dk.event)}${dk.pad ? `, pad ${dk.pad}` : ""}${dk.reason ? ` (${dk.reason})` : ""} from ${dk.station}.`;
+    $("#pl-station").textContent = sl;
+
+    const lg = (p.autopilot || {}).lines || [];
+    clear($("#pl-log")).append(...(lg.length ? lg.slice().reverse().map((l) => el("tr", {}, el("td", { class: "num" }, l.time), el("td", {}, l.tag), el("td", {}, l.text)))
+      : [el("tr", {}, el("td", {}, "Nothing from the autopilot today."))]));
+  }
+  // Live: the always-running sensor (ed_territory_sense), one commander at a time, polled once a second.
+  const live = { cmdr: "", seq: 0, feed: [], busy: false };
+  const fmtT = (t) => new Date(t * 1000).toLocaleTimeString([], { hour12: false });
+  function renderLive(d) {
+    const sel = $("#lv-cmdr");
+    const names = (d.commanders || []).map((c) => c.name);
+    if (sel.options.length !== names.length || names.some((n, i) => sel.options[i].value !== n)) {
+      clear(sel).append(...names.map((n) => el("option", { value: n }, n)));
+    }
+    if (d.selected && sel.value !== d.selected) sel.value = d.selected;
+    $("#lv-cmdrs").textContent = (d.commanders || []).map((c) =>
+      `${c.name}: ${c.state}${c.system ? " in " + c.system : ""}${c.alerts ? `, ${c.alerts} alert${c.alerts > 1 ? "s" : ""}` : ""}`).join("; ");
+    const sf = d.status_from || {};
+    $("#lv-how").textContent = `sensor running ${Math.round((d.running_s || 0) / 60)} min; Status.json last given to ${sf.commander || "nobody"} (${sf.how || "none yet"})`;
+    const s = d.state;
+    if (!s) { $("#lv-line").textContent = "No commander found in the journals of the last few hours."; return; }
+    const st = s.status || {}, sh = s.ship || {}, w = s.where || {};
+    const fuel = st.fuel_t !== undefined && st.fuel_t !== null ? `${Number(st.fuel_t).toFixed(2)} of ${sh.tank_t ?? "?"} t` : "unknown";
+    const rate = s.fuel_rate_t_min !== null && s.fuel_rate_t_min !== undefined ? `, ${s.fuel_rate_t_min > 0 ? "+" : ""}${s.fuel_rate_t_min} t/min` : "";
+    $("#lv-line").textContent = `${s.state}${w.station ? " at " + w.station : ""}${w.system ? " in " + w.system : ""}. Fuel ${fuel}${rate}. Hull ${s.hull !== null && s.hull !== undefined ? Math.round(s.hull * 100) + "%" : "unknown"}.`;
+    const al = Object.entries(s.alerts || {});
+    clear($("#lv-alerts")).append(...al.map(([k, v]) => el("li", { class: "lv-alert" }, v)));
+    const next = (s.target || {}).route_next;
+    clear($("#lv-state")).append(
+      row("Ship", [sh.type, sh.name && sh.name.trim(), sh.ident].filter(Boolean).join(" ") + (sh.jump_ly ? `, ${sh.jump_ly} ly jump` : "") +
+        (sh.overcharge_fsd ? ", overcharge drive" : "") + (sh.fuel_scoop ? ", fuel scoop" : "")),
+      row("Flags", (s.flags || []).filter((f) => f !== "in_main_ship").map(title).join(", ")),
+      row("Screen", st.screen),
+      row("Last jump", s.last_jump && s.last_jump.system ? `${s.last_jump.system}: ${Number(s.last_jump.ly || 0).toFixed(1)} ly, ${Number(s.last_jump.fuel_used_t || 0).toFixed(2)} t` : ""),
+      row("Next jump", next ? `${next.system} (${next.class})${next.jumps_left !== undefined ? `, ${next.jumps_left} left` : ""}` : ""),
+      row("Scans", s.scans && s.scans.honked ? `${s.scans.bodies} bodies${s.scans.all_found ? ", all found" : ""}${s.scans.scanned ? `, ${s.scans.scanned} scanned` : ""}` : ""),
+      row("Damaged modules", Object.entries(sh.module_health_low || {}).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(", ")),
+      row("Readings", `status ${s.status_age_s ?? "?"} s ago, journal ${s.journal_age_s ?? "?"} s ago`));
+    renderVideo(d.video || {}, s.hud);
+    renderPilot(d.pilot);
+    if (d.selected !== live.cmdr) { live.feed = []; live.cmdr = d.selected; }
+    live.feed = (d.events || []).concat(live.feed).slice(0, 200);
+    live.seq = d.seq;
+    clear($("#lv-feed")).append(...(live.feed.length ? live.feed.map((e) =>
+      el("tr", { class: e.kind === "alert" ? "lv-alert" : "" }, el("td", { class: "num" }, fmtT(e.t)), el("td", {}, e.kind), el("td", {}, e.text)))
+      : [el("tr", {}, el("td", {}, "Nothing new since the sensor started."))]));
+  }
+  const fmtGB = (b) => `${(Number(b || 0) / 2 ** 30).toFixed(2)} GB`;
+  function renderVideo(v, h) {
+    const wins = v.windows || [];
+    $("#lv-video-how").textContent = v.running
+      ? `watching ${wins.length} game window${wins.length === 1 ? "" : "s"}: ${wins.map((w) => `${w.commander || "pid " + w.pid} ${w.fps} fps`).join(", ")}`
+      : `not running${v.error ? ": " + v.error : ""}`;
+    const c = h && h.compass, dis = h && h.disengage;
+    clear($("#lv-hud")).append(...(h ? [
+      row("Capture", h.error ? h.error : `${h.fps} fps, ${h.client ? h.client.join("x") : "?"}, last frame ${h.age_s} s ago, ${h.buffer_s} s held in memory`),
+      row("Compass", c ? `target ${c.front ? "ahead" : "behind"}, ${c.dx < 0 ? "left" : "right"} ${Math.abs(c.dx).toFixed(2)}, ${c.dy < 0 ? "up" : "down"} ${Math.abs(c.dy).toFixed(2)} (of the ring's radius), confidence ${c.conf}${c.white ? ", read through glare" : ""}${c.stale ? ", last seen" : ""}`
+        : `not found${h.compass_missing_s ? ` for ${h.compass_missing_s} s` : ""}`),
+      row("DISENGAGE", dis ? (dis.on ? "showing" : "not showing") : ""),
+      row("Glare", h.glare !== undefined ? `${Math.round(h.glare * 100)}% of the view near white` : ""),
+    ] : [row("Window", v.running ? "No game window matched to this commander." : "The video is not running.")]));
+    const t = v.training || {};
+    const box = $("#lv-train");
+    if (document.activeElement !== box) box.checked = !!t.on;
+    $("#lv-train-note").textContent = t.on
+      ? `Recording ${t.fps} frames a second per window. ${fmtGB(t.used)} of ${fmtGB(t.cap)} used; the oldest are deleted past that.`
+      : `The video is held in memory only. Frames are saved to disk when an alert starts, when the compass cannot be found in flight, and while this box is ticked.${t.used ? ` Training frames on disk: ${fmtGB(t.used)}.` : ""}`;
+  }
+  $("#lv-train").addEventListener("change", async (ev) => {
+    try { await api("/api/pilot/live/settings", { training: ev.target.checked }); }
+    catch (e) { ev.target.checked = !ev.target.checked; note("#lv-train-note", e.message, true); }
+  });
+
+  // Autopilot: mode, may bring to front, orders and reflex rules for the selected commander (ed_territory_act).
+  function renderPilot(p) {
+    const on = !!p;
+    $("#lv-ap-how").textContent = !on ? "not running"
+      : `${p.mode}${p.running ? `, flying ${p.running.name} for ${p.running.for_s} s` : ""}; window ${p.window ? (p.in_front ? "in front" : "behind other windows") : "not found"}`;
+    for (const r of document.querySelectorAll('input[name="lv-mode"]')) { r.disabled = !on; if (on && document.activeElement !== r) r.checked = r.value === p.mode; }
+    const fb = $("#lv-focus");
+    fb.disabled = !on;
+    if (on && document.activeElement !== fb) fb.checked = !!p.may_focus;
+    for (const b of document.querySelectorAll("#lv-orders button")) b.disabled = !on || (p.mode !== "fly" && b.dataset.order !== "stop");
+    if (!on) return;
+    const g = p.goal;
+    $("#lv-goal-how").textContent = !g ? "none yet"
+      : g.running ? `running ${Math.round(g.for_s / 60)} min (${g.agent})` : `ended${g.cost_usd ? `, about $${Number(g.cost_usd).toFixed(2)} of usage` : ""}`;
+    $("#lv-goal-start").disabled = !!(g && g.running);
+    $("#lv-goal-stop").disabled = !(g && g.running);
+    if (g && document.activeElement !== $("#lv-goal") && !$("#lv-goal").value) $("#lv-goal").value = g.goal;
+    $("#lv-goal-result").textContent = g ? (g.running ? `Goal: ${g.goal}` : `Goal: ${g.goal} Result: ${(g.result || "none").replace(/\*\*/g, "")}`) : "";
+    const ds = p.decisions || [];
+    clear($("#lv-decisions")).append(...(ds.length ? ds.map((d) => el("tr", {},
+      el("td", { class: "num" }, fmtT(d.t)), el("td", {}, d.choice), el("td", {}, d.why || "")))
+      : [el("tr", {}, el("td", {}, "No decisions yet."))]));
+    clear($("#lv-rules")).append(...(p.rules || []).map((r) => {
+      const box = el("input", { type: "checkbox" });
+      box.checked = r.on;
+      box.addEventListener("change", async () => {
+        try { await api("/api/pilot/rule", { rule: r.name, on: box.checked }); }
+        catch (e) { box.checked = !box.checked; note("#lv-order-note", e.message, true); }
+      });
+      return el("tr", {}, el("td", {}, el("label", { class: "check" }, box, " " + title(r.name))), el("td", {}, r.text));
+    }));
+  }
+  async function pilotPost(path, body) {
+    const cmdr = $("#lv-cmdr").value;
+    if (!cmdr) return;
+    try {
+      const r = await api(path, Object.assign({ cmdr }, body));
+      if (r && r.error) throw new Error(r.error);
+      note("#lv-order-note", "");
+      loadLive();
+    } catch (e) { note("#lv-order-note", e.message, true); loadLive(); }
+  }
+  for (const r of document.querySelectorAll('input[name="lv-mode"]')) r.addEventListener("change", () => pilotPost("/api/pilot/mode", { mode: r.value }));
+  $("#lv-focus").addEventListener("change", (ev) => {
+    const mode = (document.querySelector('input[name="lv-mode"]:checked') || {}).value || "watch";
+    pilotPost("/api/pilot/mode", { mode, may_focus: ev.target.checked });
+  });
+  $("#lv-goal-start").addEventListener("click", () => pilotPost("/api/pilot/goal", { goal: $("#lv-goal").value }));
+  $("#lv-goal-stop").addEventListener("click", () => pilotPost("/api/pilot/goal/stop", {}));
+  for (const b of document.querySelectorAll("#lv-orders button")) b.addEventListener("click", () => {
+    const args = b.dataset.order === "throttle" ? { pct: Number($("#lv-thr").value) || 0 } : {};
+    pilotPost("/api/pilot/order", { order: b.dataset.order, args });
+  });
+
+  async function loadLive() {
+    if (live.busy) return;
+    live.busy = true;
+    try {
+      const q = new URLSearchParams({ since: String(live.cmdr && live.cmdr === $("#lv-cmdr").value ? live.seq : 0) });
+      if ($("#lv-cmdr").value) q.set("cmdr", $("#lv-cmdr").value);
+      const d = await api("/api/pilot/live?" + q);
+      d.events = (d.events || []).slice().reverse();   // newest first
+      renderLive(d);
+    } catch (e) { $("#lv-line").textContent = e.message; }
+    finally { live.busy = false; }
+  }
+  $("#lv-cmdr").addEventListener("change", () => { live.seq = 0; live.feed = []; loadLive(); });
+  setInterval(() => { if ($("#v-pilot").classList.contains("on")) loadLive(); }, 1000);
+
+  async function loadPilot() {
+    try { renderPilot(await api("/api/pilot")); } catch (e) { $("#pl-route-line").textContent = e.message; }
+  }
+  function padNote(r) {
+    const box = $("#pl-pad");
+    box.checked = !!r.pad_turning;
+    box.disabled = !r.installed && !r.pad_turning;
+    const parts = [];
+    if (!r.installed) parts.push(r.driver && !r.server_script
+      ? "The ed-pilot skill is older than this plugin and has no pad server: update the skill. Turning uses the keyboard."
+      : !r.driver ? "The virtual pad is not installed: the ViGEmBus driver is missing. Turning uses the keyboard."
+      : `The virtual pad is not installed: Python 3.14 could not load vgamepad${r.python_error ? " (" + r.python_error + ")" : ""}. Turning uses the keyboard.`);
+    else if (r.pad_turning) {
+      parts.push(r.running ? "Pad plugged in." : "Pad not running.");
+      parts.push(r.binds.length === 3 ? "Stick binds are in the binds file." : "Stick binds are missing from the binds file.");
+      parts.push("Start COVAS:NEXT (or this dashboard) before Elite, so the pad is there when Elite reads its binds.");
+    } else parts.push("Off: the autopilot turns with held keys.");
+    if (r.note) parts.push(r.note);
+    if (r.backup) parts.push(`Binds backed up as ${r.backup}.`);
+    if (r.pad_turning && r.missing_pad_logged) parts.push("Elite last started without the pad and ignored the custom binds: restart Elite with the pad running.");
+    note("#pl-pad-note", (r.error ? r.error + " " : "") + parts.join(" "), !!r.error);
+  }
+  async function loadPadSettings() {
+    try { padNote(await api("/api/pilot/settings")); } catch (e) { note("#pl-pad-note", e.message, true); }
+  }
+  $("#pl-pad").addEventListener("change", async (ev) => {
+    const on = ev.target.checked;
+    ev.target.disabled = true;
+    note("#pl-pad-note", on ? "Adding the stick binds and starting the pad..." : "Taking the stick binds out...");
+    try { padNote(await api("/api/pilot/settings", { pad_turning: on })); }
+    catch (e) { note("#pl-pad-note", e.message, true); ev.target.checked = !on; }
+    ev.target.disabled = false;
+  });
+  let sysMap = null;
+  loaders.pilot = () => {
+    loadLive();
+    loadPilot();
+    loadPadSettings();
+    if (sysMap) return;
+    sysMap = import("/map/sysmap.js").then((m) => m.mount($("#pl-map"), { key: KEY }))
+      .catch((err) => { sysMap = null; $("#pl-map").textContent = "The system map could not load: " + err.message; });
+  };
+  setInterval(() => { if ($("#v-pilot").classList.contains("on")) loadPilot(); }, 2000);
+  $("#pl-plot").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = ev.target.elements.system.value.trim();
+    if (!name) return;
+    try {
+      note("#pl-plot-note", `Plotting ${name} in the galaxy map...`);
+      const r = await api("/api/map/plot", { system: name });
+      if (r.mode === "game") { note("#pl-plot-note", r.text, !r.ok); return; }
+      if (r.mode === "copy") { try { await navigator.clipboard.writeText(r.system); } catch (e) { /* ignore */ } note("#pl-plot-note", r.note || `COVAS:NEXT is not linked: ${r.system} copied for the galaxy map.`); }
+      else note("#pl-plot-note", r.note || `COVAS:NEXT is plotting ${r.system}.`);
+    } catch (e) { note("#pl-plot-note", e.message, true); }
+  });
+
   // ---------------------------------------------------------- overview ---
   async function loadOverview() {
     let o;
@@ -934,7 +1218,9 @@
   async function msRoute(system) {
     if (safeCfg().on) { withMap((m) => { m.routeTo(system); return true; }); return; }
     try {
+      note("#ms-note", `Plotting ${system} in the galaxy map...`);
       const d = await api("/api/map/plot", { system });
+      if (d.mode === "game") { note("#ms-note", d.text, !d.ok); return; }
       if (d.mode === "covas") { note("#ms-note", `Sent to COVAS:NEXT: plot a route to ${d.system}.${d.note ? " " + d.note : ""}`, d.focus === "refused" || d.focus === "not running"); return; }
       try { await navigator.clipboard.writeText(d.system); note("#ms-note", `COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
       catch (e) { note("#ms-note", `COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
@@ -997,7 +1283,9 @@
     if (safeCfg().on) { withMap((m) => { m.routeTo(system); return true; }); return; }
     const say = (t, bad) => { note("#ac-note", t, bad); toast(t, bad); };
     try {
+      say(`Plotting ${system} in the galaxy map...`);
       const d = await api("/api/active/plot", { system });
+      if (d.mode === "game") { say(d.text, !d.ok); return; }
       if (d.mode === "covas") { say(`Sent to COVAS:NEXT: plot a route to ${d.system}.${d.note ? " " + d.note : ""}`, d.focus === "refused" || d.focus === "not running"); return; }
       try { await navigator.clipboard.writeText(d.system); say(`COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
       catch (e) { say(`COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
@@ -1944,6 +2232,125 @@
     if (e.ctrlKey && e.code === "Space" && !mic.disabled) { e.preventDefault(); mic.click(); }
   });
 
+  // ------------------------------------------------------------ controls ---
+  // Control boards: the player's own presses. Rebuilt only when something changed, so a click is never lost.
+  let ctLast = "";
+  let ctCmdr = null;
+  const WHERE = { ship: "in the ship", srv: "in the SRV", foot: "on foot" };
+  async function loadControls() {
+    let d;
+    try { d = await api("/api/controls"); } catch (e) { $("#ct-line").textContent = e.message; return; }
+    const sig = JSON.stringify(d);
+    if (sig === ctLast) return;
+    ctLast = sig;
+    ctCmdr = d.commander;
+    $("#ct-line").textContent = !d.commander ? "No commander yet: start the game." :
+      `${d.commander}, ${WHERE[d.where] || "unknown"}. ` +
+      (!d.window ? "No game window found." : d.in_front ? "The game is in front." : "A press brings the game to the front.") +
+      (d.busy ? ` The autopilot is flying ${d.busy}: buttons wait until it stops.` : "");
+    const box = clear($("#ct-boards"));
+    const ctxOf = { flight: "ship", combat: "ship", travel: "ship", srv: "srv", foot: "foot" };
+    for (const g of d.groups) {
+      const row = el("div", { class: "ct-row" });
+      for (const a of g.actions) {
+        const why = !a.bound ? (a.why_unbound || "not bound") : (d.busy ? "the autopilot is flying" : a.blocked);
+        const b = el("button", {
+          class: "ct-btn" + (a.lit ? " on" : ""), type: "button", disabled: !!why,
+          title: why ? `${a.label}: ${why}` : `${a.label}${a.key ? " (" + a.key + ")" : ""}`,
+          "aria-pressed": a.toggle ? String(!!a.lit) : null,
+          onclick: () => pressControl(a, b),
+        }, el("span", {}, a.label), el("span", { class: "ct-k" }, a.key || "not bound"));
+        row.append(b);
+      }
+      box.append(el("div", { class: "ct-board" + (d.where && ctxOf[g.id] !== d.where ? " away" : "") },
+        el("h2", {}, g.label), row));
+    }
+  }
+  async function pressControl(a, btn) {
+    btn.classList.add("sending");
+    btn.disabled = true;
+    const out = $("#ct-result");
+    try {
+      const r = await api("/api/controls/press", { cmdr: ctCmdr, action: a.id });
+      out.textContent = r.text;
+      out.classList.toggle("err", !r.ok || r.confirmed === false);
+    } catch (e) {
+      out.textContent = e.message;
+      out.classList.add("err");
+    }
+    ctLast = "";
+    loadControls();
+  }
+  async function loadBindsCheck() {
+    let d;
+    try { d = await api("/api/controls/binds"); } catch (e) { $("#ct-presets").textContent = e.message; return; }
+    if (d.error) { $("#ct-presets").textContent = d.error; return; }
+    const names = { general: "General", ship: "Ship", srv: "SRV", foot: "On foot" };
+    $("#ct-presets").textContent = "Binds read from: " + d.presets.map((p) =>
+      `${names[p.context]} ${p.preset || "?"}${p.file ? (p.file.includes("ControlSchemes") ? " (built into the game)" : "") : " (file not found)"}`).join(", ") + ".";
+    const tb = clear($("#ct-missing"));
+    const boards = { flight: "Flight", combat: "Combat", travel: "Maps and travel", srv: "SRV", foot: "On foot" };
+    if (!d.missing.length) tb.append(el("tr", {}, el("td", { colspan: "3" }, "Every control has a keyboard or mouse bind.")));
+    for (const m of d.missing) tb.append(el("tr", {}, el("td", {}, boards[m.group] || m.group), el("td", {}, m.label), el("td", {}, m.why)));
+    $("#ct-clashes").textContent = d.clashes.length
+      ? "Same key on two controls: " + d.clashes.map((c) => `${c.key} (${c.actions.join(" and ")})`).join("; ") + "."
+      : "No two controls share a key in the same place.";
+  }
+  $("#ct-plot").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = ev.target.elements.system.value.trim();
+    if (!name) return;
+    const btn = ev.target.querySelector("button");
+    btn.disabled = true;
+    note("#ct-plot-note", `Plotting ${name} in the galaxy map...`);
+    try {
+      const r = await api("/api/plot", { cmdr: ctCmdr, system: name });
+      note("#ct-plot-note", r.text || r.error, !r.ok);
+    } catch (e) { note("#ct-plot-note", e.message, true); }
+    btn.disabled = false;
+  });
+  loaders.controls = () => { ctLast = ""; loadControls(); loadBindsCheck(); };
+  setInterval(() => { if ($("#v-controls").classList.contains("on")) loadControls(); }, 1000);
+
+  // ------------------------------------------------- live status strip ---
+  // One line under the header from the game state core: what the ship is doing, where, fuel, cargo, route.
+  function stripT(v) { return v === null || v === undefined ? "?" : (Math.round(v * 10) / 10).toString(); }
+  async function loadStrip() {
+    const box = $("#strip");
+    let s;
+    try { s = await api("/api/game/strip"); } catch (e) { s = null; }
+    const stale = !s || !s.commander ||
+      (s.status_age_s === null || s.status_age_s > 900) && (s.journal_age_s === null || s.journal_age_s > 900);
+    if (!s || !s.commander) {
+      box.hidden = true;
+      document.body.classList.remove("has-strip");
+      return;
+    }
+    const item = (k, v, cls) => (v === null || v === undefined || v === "") ? null
+      : el("span", { class: "s-item" }, el("span", { class: "s-k" }, k), el("span", { class: "s-v" + (cls ? " " + cls : "") }, v));
+    const kids = [el("span", { class: "s-state" + (stale ? " s-stale" : "") }, stale ? "Game not running" : (s.state || "Unknown"))];
+    const place = [s.station || s.settlement || s.body, s.system].filter(Boolean).join(", ");
+    kids.push(item("At", place));
+    kids.push(item("Ship", s.ship));
+    if (s.fuel_t !== null && s.fuel_t !== undefined) {
+      const low = s.tank_t && s.fuel_t / s.tank_t < 0.25;
+      kids.push(item("Fuel", stripT(s.fuel_t) + (s.tank_t ? " of " + stripT(s.tank_t) : "") + " t", low ? "warn" : ""));
+    }
+    if (s.cargo_t !== null && s.cargo_t !== undefined) kids.push(item("Cargo", s.cargo_t + (s.cargo_cap_t ? " of " + s.cargo_cap_t : "") + " t"));
+    if (s.jump_ly) kids.push(item("Jump", stripT(s.jump_ly) + " ly"));
+    if (s.hull !== null && s.hull !== undefined && s.hull < 0.999) kids.push(item("Hull", Math.round(s.hull * 100) + "%", s.hull < 0.6 ? "bad" : "warn"));
+    if (s.next_system) kids.push(item("Next", s.next_system + (s.next_class ? " (" + s.next_class + ")" : "") +
+      (s.route_left ? ", " + s.route_left + (s.route_left === 1 ? " jump" : " jumps") + " left" : "")));
+    else if (s.destination) kids.push(item("Target", s.destination));
+    if (s.target) kids.push(item("Locked", s.target + (s.target_legal ? " (" + s.target_legal + ")" : ""), s.target_legal === "Wanted" ? "warn" : ""));
+    if (!stale && s.screen && s.screen !== "cockpit") kids.push(item("Screen", s.screen));
+    if (s.legal && s.legal !== "Clean") kids.push(item("Legal", s.legal, "warn"));
+    if (!stale) for (const a of Object.values(s.alerts || {})) kids.push(el("span", { class: "s-alert" }, a));
+    clear(box).append(...kids.filter(Boolean));
+    box.hidden = false;
+    document.body.classList.add("has-strip");
+  }
+
   // -------------------------------------------------------------- start ---
   (async () => {
     if (!KEY) { setLink(false, "This window has no access key. Open the dashboard from COVAS:NEXT (say 'open the dashboard') or run ed_territory.py dashboard."); return; }
@@ -1956,6 +2363,8 @@
     pollComms();
     setInterval(loadOverview, 6000);
     setInterval(pollComms, 1500);
+    loadStrip();
+    setInterval(loadStrip, 1000);
     setInterval(() => { if ($("#v-campaign").classList.contains("on")) loadPlans(); }, 30000);
     let tab = "campaign";
     try { tab = localStorage.getItem("edt-tab") || "campaign"; } catch (e) { /* ignore */ }

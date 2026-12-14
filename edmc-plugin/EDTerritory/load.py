@@ -76,7 +76,7 @@ def covas_running(d: str) -> bool:
 
 def _handle(entry: dict, system: str | None, station: str | None, faction: str | None, carrier: bool) -> None:
     d = data_dir()
-    if covas_running(d):
+    if covas_running(d) or core.app_running(d):   # COVAS:NEXT or the Territory Advisor app logs this game
         _state["standby"] = True
         return
     _state["standby"] = False
@@ -159,7 +159,8 @@ def journal_entry(cmdr, is_beta, system, station, entry, state):
 
 def _status_text() -> str:
     if _state["standby"]:
-        return "COVAS:NEXT is logging; standing by"
+        return ("The Territory Advisor app is logging; standing by" if core.app_running(data_dir())
+                else "COVAS:NEXT is logging; standing by")
     if _state["error"]:
         return f"Problem logging ({_state['error']}), see EDMC log"
     if _state["logged"]:

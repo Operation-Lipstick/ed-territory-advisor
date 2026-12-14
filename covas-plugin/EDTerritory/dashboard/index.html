@@ -28,6 +28,8 @@
   </dl>
 </header>
 
+<div class="strip" id="strip" role="status" aria-label="Ship status" hidden></div>
+
 <div class="update-bar" id="upd" role="status" hidden>
   <span class="upd-text" id="upd-text"></span>
   <span class="upd-ops">
@@ -50,6 +52,8 @@
     <button class="tab" data-tab="sim">Simulator</button>
     <button class="tab" data-tab="pp">Powerplay</button>
     <button class="tab" data-tab="squadron">Squadron</button>
+    <button class="tab" data-tab="controls">Controls</button>
+    <button class="tab" data-tab="pilot">Pilot (beta)</button>
     <button class="tab" data-tab="log">Work log</button>
     <div class="tabs-foot" id="ver"></div>
   </nav>
@@ -125,6 +129,114 @@
     </section>
 
     <!-- MISSIONS -->
+    <section class="view" id="v-controls">
+      <h1 class="vh">Controls</h1>
+      <p class="note">Each button presses your own key bind in the game. A press brings the game to the front first, and a
+        lit button means Status.json shows it switched on. Buttons the game would refuse right now are greyed out, with the
+        reason when you point at them. There is no fire button, on purpose.</p>
+      <p class="ct-line" id="ct-line"></p>
+      <p class="note" id="ct-result" role="status"></p>
+      <form class="inline" id="ct-plot" autocomplete="off">
+        <label for="ct-plot-name">Plot a route to</label>
+        <input id="ct-plot-name" name="system" maxlength="64" placeholder="system name" spellcheck="false">
+        <button class="btn small" type="submit">Plot</button>
+        <span class="note" id="ct-plot-note" role="status"></span>
+      </form>
+      <div id="ct-boards"></div>
+      <div class="block">
+        <h2>Binds check</h2>
+        <p class="note" id="ct-presets"></p>
+        <table class="grid"><thead><tr><th>Board</th><th>Control</th><th>Problem</th></tr></thead><tbody id="ct-missing"></tbody></table>
+        <p class="note" id="ct-clashes"></p>
+      </div>
+    </section>
+
+    <section class="view" id="v-pilot">
+      <h1 class="vh">Pilot (beta)</h1>
+      <p class="note">Read from Status.json, NavRoute.json and the journal every 2 seconds. Nothing here presses a key.</p>
+      <div class="block">
+        <h2>Live <small id="lv-how"></small></h2>
+        <div class="inline">
+          <label for="lv-cmdr">Commander</label>
+          <select id="lv-cmdr"></select>
+          <span class="note" id="lv-cmdrs"></span>
+        </div>
+        <p id="lv-line" class="pl-line"></p>
+        <ul id="lv-alerts" class="lv-alerts"></ul>
+        <table class="grid"><tbody id="lv-state"></tbody></table>
+        <h3 class="lv-h">Video <small id="lv-video-how"></small></h3>
+        <table class="grid"><tbody id="lv-hud"></tbody></table>
+        <label class="check"><input type="checkbox" id="lv-train"> Record training frames (saved to disk, oldest deleted past the size limit)</label>
+        <p class="note" id="lv-train-note">The video is held in memory only. Frames are saved to disk when an alert starts, when the compass cannot be found in flight, and while this box is ticked.</p>
+        <h3 class="lv-h">Autopilot <small id="lv-ap-how"></small></h3>
+    <div class="row" id="lv-modes">
+      <label class="check"><input type="radio" name="lv-mode" value="watch"> Watch (sends nothing)</label>
+      <label class="check"><input type="radio" name="lv-mode" value="reflexes"> Reflexes (acts only for safety)</label>
+      <label class="check"><input type="radio" name="lv-mode" value="fly"> Fly (reflexes and orders)</label>
+    </div>
+    <label class="check"><input type="checkbox" id="lv-focus"> May bring this game to the front for orders (reflexes never do)</label>
+    <p class="note" id="lv-ap-note">Keys go only to this commander's game window, and only while it is in front. Esc stops a running order.</p>
+    <div class="row" id="lv-orders">
+      <button type="button" data-order="stop">Stop</button>
+      <button type="button" data-order="face">Face target</button>
+      <button type="button" data-order="supercruise">Supercruise</button>
+      <button type="button" data-order="jump">Jump once</button>
+      <button type="button" data-order="route">Fly the route</button>
+      <label for="lv-thr">Throttle</label><input id="lv-thr" type="number" min="0" max="100" step="25" value="50">
+      <button type="button" data-order="throttle">Set</button>
+    </div>
+    <p class="note" id="lv-order-note"></p>
+    <table class="grid"><tbody id="lv-rules"></tbody></table>
+    <h3 class="lv-h">Goal <small id="lv-goal-how"></small></h3>
+    <label for="lv-goal">What should this commander do?</label>
+    <textarea id="lv-goal" rows="2" maxlength="600" placeholder="Fly to Laconia, scanning every system on the way, and dock at Laconia Reclamation"></textarea>
+    <div class="row">
+      <button type="button" id="lv-goal-start">Start</button>
+      <button type="button" id="lv-goal-stop">Stop</button>
+    </div>
+    <p class="note" id="lv-goal-note">Starting a goal switches this commander to Fly and starts a Claude session in the background that sees and flies only this game through the pilot. Each goal uses your Claude plan.</p>
+    <p id="lv-goal-result" class="pl-line"></p>
+    <h3 class="lv-h">Decisions <small>newest first</small></h3>
+    <table class="grid"><tbody id="lv-decisions"></tbody></table>
+    <h3 class="lv-h">Events <small>newest first</small></h3>
+        <table class="grid lv-feed"><tbody id="lv-feed"></tbody></table>
+      </div>
+      <div class="block">
+        <h2>Ship <small id="pl-state"></small></h2>
+        <table class="grid"><tbody id="pl-ship"></tbody></table>
+      </div>
+      <div class="block">
+        <h2>Galaxy <small>plotted route</small></h2>
+        <p id="pl-route-line" class="pl-line"></p>
+        <div id="pl-route" class="pl-route"></div>
+        <form id="pl-plot" class="inline" autocomplete="off">
+          <input name="system" placeholder="Plot a route to a system (COVAS:NEXT types it into the galaxy map)" maxlength="64" class="wide">
+          <button class="btn" type="submit">Plot</button>
+          <span class="note" id="pl-plot-note"></span>
+        </form>
+      </div>
+      <div class="block">
+        <h2>System <small id="pl-sys-how"></small></h2>
+        <div id="pl-map" class="pl-map"></div>
+        <div class="pl-sys">
+          <table class="grid"><thead><tr><th>Body</th><th>Kind</th><th class="num">Distance</th></tr></thead><tbody id="pl-bodies"></tbody></table>
+        </div>
+      </div>
+      <div class="block">
+        <h2>Station</h2>
+        <p id="pl-station" class="pl-line"></p>
+      </div>
+      <div class="block">
+        <h2>Settings</h2>
+        <label class="check"><input type="checkbox" id="pl-pad"> Turn the ship with the virtual pad when it is installed</label>
+        <p class="note" id="pl-pad-note"></p>
+      </div>
+      <div class="block">
+        <h2>Autopilot <small>edgoto and edtour log, today</small></h2>
+        <table class="grid"><tbody id="pl-log"></tbody></table>
+      </div>
+    </section>
+
     <section class="view" id="v-missions">
       <h1 class="vh">Missions</h1>
       <p class="plain-p">First the missions you carry now, with what each needs and where to buy it. Then the missions that help your campaigns most, nearest first among work of the same value: which faction to work for, which mission types count in its state right now, and whose missions to skip. Built from your plans, targets, goals and power.</p>

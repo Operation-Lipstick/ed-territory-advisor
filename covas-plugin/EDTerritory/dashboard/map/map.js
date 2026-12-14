@@ -1849,7 +1849,9 @@ function createMap(root, opts) {
   async function plot(name) {
     if (!SAFE.test(name)) { note('Refused: not a plain system name.'); return; }
     try {
+      note(`Plotting ${name} in the galaxy map...`);
       const d = await api('/api/map/plot', { system: name });
+      if (d.mode === 'game') { note(d.text); if (d.ok) loadRoute(); return; }
       if (d.mode === 'covas') {
         note(`Sent to COVAS:NEXT: "Plot a route to ${d.system}." The route shows here once the game has plotted it.${d.note ? ' ' + d.note : ''}`);
         for (const ms of [4000, 10000, 20000]) setTimeout(loadRoute, ms);   // the game writes NavRoute.json a few seconds later
