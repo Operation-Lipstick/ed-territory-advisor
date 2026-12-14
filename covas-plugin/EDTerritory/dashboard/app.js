@@ -117,8 +117,8 @@
     if (r.id === "game") {
       const inp = el("input", { type: "text", value: r.chosen || "", placeholder: r.default, "aria-label": "Journal folder" });
       box.append(inp,
-        el("button", { class: "btn small", type: "button", onclick: () => setupAct({ action: "journal_dir", path: inp.value }) }, "Use this folder"),
-        r.chosen ? el("button", { class: "btn small ghost", type: "button", onclick: () => setupAct({ action: "journal_dir", path: "" }) }, "Back to the default") : null);
+        el("button", { class: "btn small", type: "button", onclick: () => setupAct({ action: "journal_dir", path: inp.value }) }, "Use this folder"));
+      if (r.chosen) box.append(el("button", { class: "btn small ghost", type: "button", onclick: () => setupAct({ action: "journal_dir", path: "" }) }, "Back to the default"));
       if (r.pending) box.append(el("span", { class: "note" }, r.pending));
     } else if (r.id === "advisor" && r.models) {
       const on = el("input", { type: "checkbox", checked: r.on, onchange: () => setupAct({ action: "advisor", on: on.checked }) });
@@ -2539,6 +2539,12 @@
       ["direct", "dilution", "dilution_then_direct", "election_only", "combat_only", "starve_negative", "quiet_minimum"]
         .forEach((s) => sel.append(el("option", { value: s }, title(s))));
     } catch (e) { /* ignore */ }
+    let firstRun = false;
+    try {   // the app's first run opens Setup at once, before the slower overview
+      const su = await api("/api/setup");
+      firstRun = !!(su.app && su.first_run);
+      if (firstRun) show("setup");
+    } catch (e) { /* older host: no setup */ }
     await loadOverview();
     pollComms();
     setInterval(loadOverview, 6000);
@@ -2548,10 +2554,6 @@
     setInterval(() => { if ($("#v-campaign").classList.contains("on")) loadPlans(); }, 30000);
     let tab = "campaign";
     try { tab = localStorage.getItem("edt-tab") || "campaign"; } catch (e) { /* ignore */ }
-    try {   // the app's first run opens Setup
-      const su = await api("/api/setup");
-      if (su.app && su.first_run) tab = "setup";
-    } catch (e) { /* older host: no setup */ }
-    show($("#v-" + tab) ? tab : "campaign");
+    show(firstRun ? "setup" : ($("#v-" + tab) ? tab : "campaign"));
   })();
 })();

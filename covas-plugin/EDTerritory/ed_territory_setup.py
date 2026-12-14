@@ -123,7 +123,18 @@ def _game_row(data_dir: str) -> dict:
     return dict(row, state="ok", text=" ".join(parts))
 
 
+_binds_cache: dict[str, Any] = {"t": 0.0, "row": None}
+
+
 def _binds_row() -> dict:
+    """Kept 30 s: reading every board action's bind takes about half a second."""
+    c = _binds_cache
+    if c["row"] is None or time.time() - c["t"] > 30:
+        c.update(row=_binds_read(), t=time.time())
+    return c["row"]
+
+
+def _binds_read() -> dict:
     row = {"id": "binds", "label": "Key binds", "tab": "controls"}
     try:
         import ed_territory_sense as tsense
@@ -154,8 +165,12 @@ def _voice_row(dash) -> dict:
     v = getattr(dash, "voice", None)
     if not v:
         return dict(row, state="optional", text="Voice runs in the Territory Advisor app.")
-    st = v.status()
-    eng = st.get("engines") or {}
+    import ed_territory_voice as tvoice
+    # Not v.status(): it lists every installed voice, 2 to 3 s on a cold call; this row needs only these.
+    with v.lock:
+        settings = dict(v.settings)
+    eng = {"windows": tvoice.windows_available(), "edge": tvoice.edge_available()}
+    st = {"settings": settings, "engine": v.engine_name()}
     have = [n for n, k in (("Windows voices", "windows"), ("Microsoft Edge voices", "edge")) if eng.get(k)]
     if not have:
         return dict(row, state="warn", text="No voice engine works on this PC.")
@@ -241,12 +256,31 @@ def _extras_row() -> dict:
     return {"id": "extras", "label": "Other apps", "state": "optional", "text": text}
 
 
-def _map_row(dash) -> dict:
-    row = {"id": "map", "label": "Map data", "tab": "map"}
+_map_cache: dict[str, Any] = {"t": 0.0, "data": None, "running": False}
+
+
+def _map_check(dash) -> None:
     try:
-        st = dash.seeder.status()
+        data = dash.seeder.status()
     except Exception as e:
-        return dict(row, state="warn", text=f"Could not read the map data: {e}")
+        data = {"error": str(e)}
+    _map_cache.update(t=time.time(), data=data, running=False)
+
+
+def _map_row(dash) -> dict:
+    """Counting seeded systems takes 3 to 4 s while the galaxy feed writes, so it runs in the background, kept 10
+    minutes (a running import is checked every 5 s)."""
+    row = {"id": "map", "label": "Map data", "tab": "map"}
+    c = _map_cache
+    busy = ((c["data"] or {}).get("job") or {}).get("state") == "running"
+    if time.time() - c["t"] > (5 if busy else 600) and not c["running"]:
+        c["running"] = True
+        threading.Thread(target=_map_check, args=(dash,), daemon=True, name="ed-setup-map").start()
+    st = c["data"]
+    if st is None:
+        return dict(row, state="optional", text="Checking...", checking=True)
+    if st.get("error"):
+        return dict(row, state="warn", text=f"Could not read the map data: {st['error']}")
     job, seed = st.get("job") or {}, st.get("seed") or {}
     if job.get("state") == "running":
         return dict(row, state="warn", text="Importing map data now.")
@@ -259,13 +293,30 @@ def _map_row(dash) -> dict:
                                             "system (Spansh with Powerplay, or EDSM).")
 
 
-def _pad_row() -> dict:
-    row = {"id": "pad", "label": "Virtual pad (pilot, beta)", "tab": "pilot"}
+_pad_cache: dict[str, Any] = {"t": 0.0, "data": None, "running": False}
+
+
+def _pad_check() -> None:
     try:
         import ed_territory_pad as tpad
-        st = tpad.status()
+        data = tpad.status()
     except Exception as e:
-        return dict(row, state="optional", text=f"Not available ({e}).")
+        data = {"error": str(e)}
+    _pad_cache.update(t=time.time(), data=data, running=False)
+
+
+def _pad_row() -> dict:
+    """The pad's checks (driver, Python 3.14, Elite running) take 1 to 3 s, so they run in the background, kept 60 s."""
+    row = {"id": "pad", "label": "Virtual pad (pilot, beta)", "tab": "pilot"}
+    c = _pad_cache
+    if time.time() - c["t"] > 60 and not c["running"]:
+        c["running"] = True
+        threading.Thread(target=_pad_check, daemon=True, name="ed-setup-pad").start()
+    st = c["data"]
+    if st is None:
+        return dict(row, state="optional", text="Checking...", checking=True)
+    if st.get("error"):
+        return dict(row, state="optional", text=f"Not available ({st['error']}).")
     if st.get("pad_turning"):
         return dict(row, state="ok" if st.get("running") else "warn",
                     text="On." if st.get("running") else "On, but the pad server is not running: start it before Elite.")
@@ -277,10 +328,13 @@ def status(dash, app_mode: bool, settings: dict) -> dict:
     for fn in (lambda: _game_row(dash.data_dir), _binds_row, lambda: _voice_row(dash), lambda: _mic_row(dash),
                lambda: _advisor_row(dash, settings), lambda: _autostart_row(app_mode), lambda: _map_row(dash),
                _extras_row, _pad_row):
+        t0 = time.perf_counter()
         try:
-            rows.append(fn())
+            r = fn()
         except Exception as e:
-            rows.append({"id": "error", "label": "Check failed", "state": "warn", "text": f"{type(e).__name__}: {e}"})
+            r = {"id": "error", "label": "Check failed", "state": "warn", "text": f"{type(e).__name__}: {e}"}
+        r["ms"] = round((time.perf_counter() - t0) * 1000)   # how long each check took, to keep the page quick
+        rows.append(r)
     s = load(dash.data_dir)
     return {"first_run": not s.get("done"), "app": app_mode, "rows": rows,
             "todo": sum(1 for r in rows if r.get("state") == "todo")}
@@ -327,6 +381,9 @@ def action(dash, app_mode: bool, body: dict, settings_get, settings_save) -> dic
         return {"ok": True}
     if a == "recheck":
         _claude_cache["t"] = 0.0
+        _pad_cache["t"] = 0.0
+        _binds_cache["row"] = None
+        _map_cache["t"] = 0.0
         claude_status(wait=True)
         return {"ok": True}
     if a == "done":
