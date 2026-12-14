@@ -192,6 +192,41 @@
           <ul class="vo-log" id="vo-log"></ul>
         </div>
       </div>
+      <div class="block" id="li-block">
+        <h2>Listening</h2>
+        <p class="note">Talk to the ship: "gear down", "lights", "plot to Sol", "status", "stop talking". Speech is turned
+          into text on this PC and never recorded or sent anywhere. With push-to-talk, hold your button while you speak;
+          pick one the game does not use. Always listening works best with headphones.</p>
+        <p class="ct-line" id="li-line" role="status"></p>
+        <div id="li-controls">
+          <div class="inline vo-set">
+            <label><input type="checkbox" id="li-on"> Listen</label>
+            <label for="li-mode">How</label>
+            <select id="li-mode">
+              <option value="ptt">Push-to-talk</option>
+              <option value="auto">Always listening</option>
+            </select>
+            <span id="li-ptt-name"></span>
+            <button class="btn small" type="button" id="li-learn">Set push-to-talk button</button>
+          </div>
+          <div class="inline vo-set">
+            <label for="li-device">Microphone</label>
+            <select id="li-device"></select>
+            <label for="li-model">Speech model</label>
+            <select id="li-model"></select>
+          </div>
+          <div class="inline vo-set" id="li-sens-row">
+            <label for="li-sens">Sensitivity</label>
+            <input type="range" id="li-sens" min="0" max="100" step="5">
+          </div>
+          <div class="inline vo-set">
+            <span>Level</span>
+            <meter id="li-level" min="-70" max="-10" low="-55" high="-20" optimum="-30" value="-70"></meter>
+            <span id="li-level-db"></span>
+          </div>
+          <ul class="vo-log" id="li-heard"></ul>
+        </div>
+      </div>
     </section>
 
     <section class="view" id="v-pilot">

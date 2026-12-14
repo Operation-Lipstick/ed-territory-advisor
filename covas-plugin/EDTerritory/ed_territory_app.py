@@ -131,6 +131,7 @@ class App:
         self.sensor = None
         self.logger = None
         self.voice = None
+        self.ears = None
         self.stop_flag = threading.Event()
         self.note = ""
         self.on_quit: Callable[[], None] | None = None   # the tray closes itself through this
@@ -161,6 +162,14 @@ class App:
         import ed_territory_voice as tvoice
         self.voice = tvoice.Voice(self.data)   # off until the player turns it on in the Voice tab
         self.dashboard.voice = self.voice
+        import ed_territory_listen as tlisten
+        dash = self.dashboard
+        # The microphone (off until the player turns it on): what it hears is the player's own words, so it runs
+        # instant commands as the player, then goes to the advisor.
+        self.ears = tlisten.Listener(self.data, on_text=lambda t: dash.command(t, instant=True),
+                                     on_talk=self.voice.stop, speaking_fn=lambda: bool(self.voice.speaking),
+                                     names_fn=self._place_names).start()
+        self.dashboard.ears = self.ears
         comms = self.dashboard.comms.add
 
         def advisor(who: str, text: str) -> None:
@@ -219,6 +228,27 @@ class App:
         if self.dashboard:
             log(self.dashboard.open_window(page))
 
+    def _place_names(self) -> list[str]:
+        """Names the player is likely to say, as hints for speech to text: where the ship is and is going,
+        the campaign's home and targets, and recently visited systems."""
+        names: list[str] = []
+        try:
+            s = self.sensor.strip(None) if self.sensor else {}
+            names += [s.get(k) for k in ("system", "station", "next_system", "destination", "body")]
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            camp = core.load_campaign(self.data)
+            names.append(camp.get("home_system"))
+            names += list(camp.get("targets") or [])
+            for e in reversed(camp.get("log") or []):
+                names.append(e.get("system"))
+                if len(names) > 60:
+                    break
+        except Exception:  # noqa: BLE001
+            pass
+        return [n for n in dict.fromkeys(names) if isinstance(n, str) and n]
+
     def stop(self) -> None:
         if self.stop_flag.is_set() and not self.dashboard:
             return
@@ -229,6 +259,8 @@ class App:
                             (self.sensor.on_event, self.voice and self.voice.sensor_event)):
                 if cb in lst:
                     lst.remove(cb)
+        if self.ears:
+            self._quiet(self.ears.close)
         if self.voice:
             self._quiet(self.voice.close)
         if self.listener:

@@ -2374,8 +2374,71 @@
     setTimeout(loadVoice, 300);
   });
   $("#vo-stop").addEventListener("click", async () => { try { await api("/api/voice/stop", {}); } catch (e) { /* shown on next load */ } loadVoice(); });
-  loaders.voice = () => { voLast = ""; loadVoice(); };
+  loaders.voice = () => { voLast = ""; liLast = ""; loadVoice(); loadListen(); };
   setInterval(() => { if ($("#v-voice").classList.contains("on")) loadVoice(); }, 2000);
+
+  // Listening: microphone, push-to-talk and speech to text (stand-alone app only).
+  let liLast = "";
+  async function saveListen(changes) {
+    try { showListen(await api("/api/listen", changes)); } catch (e) { $("#li-line").textContent = e.message; }
+  }
+  async function loadListen() {
+    try { showListen(await api("/api/listen")); } catch (e) { $("#li-line").textContent = e.message; }
+  }
+  function showListen(d) {
+    if (d.available === false) {
+      $("#li-line").textContent = d.text;
+      $("#li-controls").hidden = true;
+      return;
+    }
+    $("#li-controls").hidden = false;
+    const s = d.settings;
+    const missing = [];
+    if (!d.packages.sounddevice) missing.push("sounddevice");
+    if (!d.packages.faster_whisper) missing.push("faster-whisper");
+    const model = d.model.state === "loading" ? " Loading the speech model..." :
+      d.model.state === "failed" ? ` The speech model did not load: ${d.model.error}` : "";
+    $("#li-line").textContent = (missing.length ? `Listening needs the ${missing.join(" and ")} package. ` : "") +
+      (s.enabled ? `Listening: ${d.state}.` : "Not listening: tick Listen to turn it on.") +
+      (d.learning ? " Press the key, mouse button or joystick button you want for push-to-talk..." : "") +
+      model + (d.error ? ` ${d.error}` : "");
+    $("#li-ptt-name").textContent = s.mode === "ptt" ? (s.ptt ? `Button: ${s.ptt.name}` : "No button set") : "";
+    $("#li-learn").hidden = s.mode !== "ptt";
+    $("#li-sens-row").hidden = s.mode !== "auto";
+    const sig = JSON.stringify([s, d.devices, d.models]);
+    if (sig !== liLast) {
+      liLast = sig;
+      $("#li-on").checked = !!s.enabled;
+      $("#li-mode").value = s.mode;
+      const dev = clear($("#li-device"));
+      dev.append(el("option", { value: "" }, "Windows default"));
+      for (const x of d.devices) dev.append(el("option", { value: String(x.id) }, x.name + (x.default ? " (default)" : "")));
+      dev.value = s.device === null ? "" : String(s.device);
+      const md = clear($("#li-model"));
+      for (const m of d.models) md.append(el("option", { value: m.id }, m.label));
+      md.value = s.model;
+      $("#li-sens").value = s.sensitivity;
+    }
+    const lv = s.enabled ? d.level_db : -70;
+    $("#li-level").value = Math.max(-70, Math.min(-10, lv));
+    $("#li-level-db").textContent = s.enabled ? `${Math.round(lv)} dB` : "";
+    const ul = clear($("#li-heard"));
+    if (!d.heard.length) ul.append(el("li", {}, "Nothing heard yet."));
+    for (const h of d.heard) {
+      const when = new Date(h.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      ul.append(el("li", {}, el("span", { class: "vo-mode" }, h.text ? "heard" : "note"),
+        `${when} ${h.text ? '"' + h.text + '" ' : ""}(${h.note})`));
+    }
+  }
+  $("#li-on").addEventListener("change", (e) => saveListen({ enabled: e.target.checked }));
+  $("#li-mode").addEventListener("change", (e) => saveListen({ mode: e.target.value }));
+  $("#li-device").addEventListener("change", (e) => saveListen({ device: e.target.value === "" ? null : Number(e.target.value) }));
+  $("#li-model").addEventListener("change", (e) => saveListen({ model: e.target.value }));
+  $("#li-sens").addEventListener("change", (e) => saveListen({ sensitivity: Number(e.target.value) }));
+  $("#li-learn").addEventListener("click", async () => {
+    try { showListen(await api("/api/listen/learn", {})); } catch (e) { $("#li-line").textContent = e.message; }
+  });
+  setInterval(() => { if ($("#v-voice").classList.contains("on")) loadListen(); }, 500);
 
   // ------------------------------------------------- live status strip ---
   // One line under the header from the game state core: what the ship is doing, where, fuel, cargo, route.

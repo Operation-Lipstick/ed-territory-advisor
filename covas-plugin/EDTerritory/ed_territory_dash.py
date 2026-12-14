@@ -246,7 +246,9 @@ class Dashboard:
         self.port = port or self._saved_port()
         self.token = self._token()
         self.comms = Comms()
-        self.voice = None   # ed_territory_voice.Voice when the stand-alone app hosts (Step 5)
+        self.voice = None
+        self.ears = None      # microphone listener (stand-alone app only)
+  # ed_territory_voice.Voice when the stand-alone app hosts (Step 5)
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
         self._scn_cache: dict[str, tuple[float, dict]] = {}
@@ -1030,6 +1032,9 @@ def _make_handler(dash: Dashboard):
             if path == "/api/voice":
                 return dash.voice.status() if dash.voice else {
                     "available": False, "text": "Voice runs in the Territory Advisor app (not inside COVAS:NEXT or EDMC)."}
+            if path == "/api/listen":
+                return dash.ears.status() if dash.ears else {
+                    "available": False, "text": "Listening runs in the Territory Advisor app (not inside COVAS:NEXT or EDMC)."}
             # Control boards (stand-alone plan, Step 2): one action list, gated by the live Status.json.
             if path == "/api/controls":
                 return tsense.shared().controls().boards(_clean(q.get("cmdr"), 40) or None)
@@ -1148,6 +1153,12 @@ def _make_handler(dash: Dashboard):
                     return {"ok": dash.voice.say(_clean(body.get("text"), 400) or "")}
                 dash.voice.save(body if isinstance(body, dict) else {})
                 return dash.voice.status()
+            if path in ("/api/listen", "/api/listen/learn"):
+                if not dash.ears:
+                    return {"error": "Listening runs in the Territory Advisor app."}
+                if path == "/api/listen/learn":
+                    return dash.ears.learn()
+                return dash.ears.save(body if isinstance(body, dict) else {})
             if path == "/api/controls/press":
                 try:
                     return tsense.shared().controls().press(_clean(body.get("cmdr"), 40) or None,
