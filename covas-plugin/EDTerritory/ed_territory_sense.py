@@ -161,6 +161,7 @@ class Commander:
         self.hp_since = 0.0                                                 # when the hardpoints last came out
         self.hp_deploys: collections.deque = collections.deque(maxlen=50)   # times they came out with no threat
         self.dead = False
+        self.shut = False                     # the game wrote Shutdown; cleared by the next LoadGame
         self.vision: dict[str, Any] = {}      # this commander's game window, from the vision process
         self.vision_pid: int | None = None
 
@@ -176,6 +177,9 @@ class Commander:
             if e.get("FuelLevel") is not None:
                 self._fuel(now, float(e["FuelLevel"]), None)
             self.dead = False
+            self.shut = False
+        elif ev == "Shutdown":
+            self.shut = True
         elif ev == "Loadout":
             mods = [m for m in e.get("Modules") or [] if isinstance(m, dict)]
             items = {str(m.get("Item", "")).lower(): m for m in mods}
@@ -423,7 +427,7 @@ class Commander:
     def summary(self) -> dict:
         f = set(self.flags)
         f2 = set(self.flags2)
-        state = ("dead" if self.dead else "in taxi" if "in_taxi" in f2 else "on foot" if "on_foot" in f2
+        state = ("game closed" if self.shut else "dead" if self.dead else "in taxi" if "in_taxi" in f2 else "on foot" if "on_foot" in f2
                  else "docked" if "docked" in f else "landed" if "landed" in f
                  else "jumping" if "fsd_jump" in f else "supercruise" if "supercruise" in f
                  else "normal space" if self.flags else "menu or unknown")

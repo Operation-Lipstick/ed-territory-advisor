@@ -565,7 +565,7 @@
       row("Scans", s.scans && s.scans.honked ? `${s.scans.bodies} bodies${s.scans.all_found ? ", all found" : ""}${s.scans.scanned ? `, ${s.scans.scanned} scanned` : ""}` : ""),
       row("Damaged modules", Object.entries(sh.module_health_low || {}).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(", ")),
       row("Readings", `status ${s.status_age_s ?? "?"} s ago, journal ${s.journal_age_s ?? "?"} s ago`));
-    renderVideo(d.video || {}, s.hud);
+    renderVideo(d.video || {}, s.hud, s);
     renderPilot(d.pilot);
     if (d.selected !== live.cmdr) { live.feed = []; live.cmdr = d.selected; }
     live.feed = (d.events || []).concat(live.feed).slice(0, 200);
@@ -574,8 +574,17 @@
       el("tr", { class: e.kind === "alert" ? "lv-alert" : "" }, el("td", { class: "num" }, fmtT(e.t)), el("td", {}, e.kind), el("td", {}, e.text)))
       : [el("tr", {}, el("td", {}, "Nothing new since the sensor started."))]));
   }
+  // Why there is no compass reading: only "not found" while flying, where it should be there.
+  function compassWhy(h, s) {
+    const f = new Set(s.flags || []);
+    if (s.state === "game closed") return "not looked for: the game has shut down (its window is still open)";
+    if (!h.brightness && !h.change) return "not looked for: the game window is black (closing, loading or minimised)";
+    if (!f.size || ["docked", "landed", "fsd_jump"].some((k) => f.has(k)) || f.has("in_srv") || f.has("in_fighter"))
+      return `not looked for while ${s.state || "in menus"}`;
+    return `not found${h.compass_missing_s ? ` for ${h.compass_missing_s} s` : ""}`;
+  }
   const fmtGB = (b) => `${(Number(b || 0) / 2 ** 30).toFixed(2)} GB`;
-  function renderVideo(v, h) {
+  function renderVideo(v, h, s) {
     const wins = v.windows || [];
     $("#lv-video-how").textContent = v.running
       ? `watching ${wins.length} game window${wins.length === 1 ? "" : "s"}: ${wins.map((w) => `${w.commander || "pid " + w.pid} ${w.fps} fps`).join(", ")}`
@@ -584,7 +593,7 @@
     clear($("#lv-hud")).append(...(h ? [
       row("Capture", h.error ? h.error : `${h.fps} fps, ${h.client ? h.client.join("x") : "?"}, last frame ${h.age_s} s ago, ${h.buffer_s} s held in memory`),
       row("Compass", c ? `target ${c.front ? "ahead" : "behind"}, ${c.dx < 0 ? "left" : "right"} ${Math.abs(c.dx).toFixed(2)}, ${c.dy < 0 ? "up" : "down"} ${Math.abs(c.dy).toFixed(2)} (of the ring's radius), confidence ${c.conf}${c.white ? ", read through glare" : ""}${c.stale ? ", last seen" : ""}`
-        : `not found${h.compass_missing_s ? ` for ${h.compass_missing_s} s` : ""}`),
+        : compassWhy(h, s || {})),
       row("DISENGAGE", dis ? (dis.on ? "showing" : "not showing") : ""),
       row("Glare", h.glare !== undefined ? `${Math.round(h.glare * 100)}% of the view near white` : ""),
     ] : [row("Window", v.running ? "No game window matched to this commander." : "The video is not running.")]));
