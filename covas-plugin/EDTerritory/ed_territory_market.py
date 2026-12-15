@@ -227,19 +227,26 @@ def names(data_dir: str | None = None) -> dict[str, dict]:
         if time.time() - _names["t"] < 3600 and _names["map"]:
             return _names["map"]
     out: dict[str, dict] = {}
+    ardent: set[str] = set()
     try:
         rows = _get(f"{ARDENT}/commodities", 24 * 3600)
     except Exception:
         rows = []
     for r in rows if isinstance(rows, list) else []:
         n = str(r.get("commodityName") or "")
-        if " " in n:
-            out.setdefault(act._norm(n), {"name": _clean(n, 60).capitalize(), "category": "Other"})
+        if " " in n and act._norm(n) not in out:
+            out[act._norm(n)] = {"name": _clean(n, 60).capitalize(), "category": "Other"}
+            ardent.add(act._norm(n))
     for r in _fdev_rows(data_dir):
         out[r["key"]] = {"name": r["name"], "category": _cat(r["category"])}
     for s in snapshot(data_dir).values():
         for it in s.get("items") or []:
             out[it["key"]] = {"name": it["name"], "category": _cat(it["category"])}
+    # Ardent's spaced names are only a fallback: drop one when a real symbol has the same name, else the list shows
+    # the good twice and the copy finds nothing ("hardwarediagnosticsensor" against the real "diagnosticsensor").
+    real = {v["name"].lower() for k, v in out.items() if k not in ardent}
+    for k in [k for k in ardent if k in out and out[k]["name"].lower() in real]:
+        del out[k]
     by_name = {v["name"].lower(): k for k, v in out.items()}
     with _lock:
         _names.update(t=time.time(), map=out, by_name=by_name)
@@ -910,6 +917,19 @@ def commodities(data_dir: str | None = None) -> list[dict]:
     return sorted(({"key": k, **v} for k, v in nm.items()), key=lambda d: d["name"])
 
 
+WIDER_LY = (500, 1000)   # rare goods (Hardware Diagnostic Sensor: nearest station seller 263 ly out on 12-15)
+
+
+def _widen(find, origin: str, key: str, pad: int, ly: int) -> tuple[list[dict], int]:
+    """Markets within the chosen range; when there are none, the same search out to 500 and then 1000 ly."""
+    rows = find(origin, key, pad, ly)
+    for far in WIDER_LY:
+        if rows or far <= ly:
+            break
+        rows, ly = find(origin, key, pad, far), far
+    return rows[:12], ly
+
+
 def commodity(key: str, data_dir: str | None = None, near: str | None = None) -> dict:
     """Where to buy and where to sell one good, nearest first, around you (or the sell station)."""
     key = act._norm(key)
@@ -924,8 +944,8 @@ def commodity(key: str, data_dir: str | None = None, near: str | None = None) ->
     pad = act.ship().get("pad") or 1
     ly = radius(data_dir)
     try:
-        srcs = _sellers(origin, key, pad, ly)[:12]
-        dsts = _buyers(origin, key, pad, ly)[:12]
+        srcs, buy_ly = _widen(_sellers, origin, key, pad, ly)
+        dsts, sell_ly = _widen(_buyers, origin, key, pad, ly)
     except Exception as e:
         return {"error": f"Market lookup failed ({str(e)[:120]})."}
     al = _alignments(sorted({(r["system"], r["station"]) for r in srcs + dsts}), data_dir)
@@ -940,5 +960,6 @@ def commodity(key: str, data_dir: str | None = None, near: str | None = None) ->
                 at_target = {"station": target["station"], "sell": it["sell"], "demand": it["demand"],
                              "buy": it["buy"], "stock": it["stock"]}
     return {"key": key, "name": info["name"], "category": info["category"], "origin": origin, "ly": ly,
+            "buy_ly": buy_ly, "sell_ly": sell_ly,
             "buy_from": srcs, "sell_to": dsts, "at_target": at_target,
             "mission": mission_goods().get(key) or None}

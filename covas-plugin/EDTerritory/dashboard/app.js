@@ -2129,6 +2129,9 @@
         `${j.at_target.station}: ` + (j.at_target.sell ? `buys at ${cr(j.at_target.sell)} (wants ${cr(j.at_target.demand)})` : "does not buy it")
         + (j.at_target.stock ? `, sells at ${cr(j.at_target.buy)} (${cr(j.at_target.stock)} in stock)` : "") + "."));
     }
+    // Nothing in the chosen range: the server searched further out, and says how far.
+    const wider = (far, verb) => (far && far > j.ly
+      ? el("p", { class: "note" }, `No station within ${j.ly} ly ${verb} it, so this searched out to ${far} ly.`) : null);
     const table = (rows, qtyKey, qtyHead) => {
       if (!rows.length) return el("p", { class: "empty" }, "None in range that fits your ship.");
       return el("table", { class: "grid mk-grid" },
@@ -2141,8 +2144,8 @@
           el("td", {}, alignCell(r.align))))));
     };
     box.append(
-      el("h3", {}, "Where to buy it, nearest first"), table(j.buy_from, "stock", "Stock"),
-      el("h3", {}, "Where to sell it, best price first"), table(j.sell_to, "demand", "Demand"));
+      el("h3", {}, "Where to buy it, nearest first"), wider(j.buy_ly, "sells"), table(j.buy_from, "stock", "Stock"),
+      el("h3", {}, "Where to sell it, best price first"), wider(j.sell_ly, "buys"), table(j.sell_to, "demand", "Demand"));
   }
 
   // ---------------------------------------------------------- station panel ---
