@@ -239,6 +239,148 @@
       readOrder(box);
     });
   }
+  // ---------------------------------------------------------- game keys ---
+  // Move around the page with the game's own menu keys, read from the player's binds file:
+  // CyclePrevious/NextPanel switch the side menu's groups, CyclePrevious/NextPage the pages in the top bar,
+  // the UI arrows move between controls by where they sit, UI_Select presses, UI_Back goes back a page.
+  // Keyboard and game pad. Nothing happens while typing in a box.
+  const UIK = { keys: {} };
+  const held = new Set();
+  const CODE_NAMES = {
+    ControlLeft: "ctrl", ControlRight: "rctrl", ShiftLeft: "shift", ShiftRight: "rshift", AltLeft: "alt", AltRight: "ralt",
+    ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Equal: "equals",
+    BracketLeft: "leftbracket", BracketRight: "rightbracket", Quote: "apostrophe", Backquote: "grave",
+    NumpadAdd: "numpad_add", NumpadSubtract: "numpad_subtract", NumpadMultiply: "numpad_multiply",
+    NumpadDivide: "numpad_divide", NumpadDecimal: "numpad_decimal", NumpadEnter: "numpad_enter",
+  };
+  const MODS = new Set(["ctrl", "rctrl", "shift", "rshift", "alt", "ralt"]);
+  function codeName(code) {
+    if (CODE_NAMES[code]) return CODE_NAMES[code];
+    let m;
+    if ((m = /^Key([A-Z])$/.exec(code))) return m[1].toLowerCase();
+    if ((m = /^Digit(\d)$/.exec(code))) return m[1];
+    if ((m = /^Numpad(\d)$/.exec(code))) return "numpad_" + m[1];
+    return String(code || "").toLowerCase();   // space, enter, backspace, home, insert, pageup, f1, tab, minus, comma ...
+  }
+  // Standard game pad buttons, by the names the game writes in its binds file.
+  const PAD = { 0: "pad_a", 1: "pad_b", 2: "pad_x", 3: "pad_y", 4: "pad_lbumper", 5: "pad_rbumper", 6: "pad_ltrigger",
+    7: "pad_rtrigger", 8: "pad_back", 9: "pad_start", 10: "pad_lthumb", 11: "pad_rthumb",
+    12: "pad_dpadup", 13: "pad_dpaddown", 14: "pad_dpadleft", 15: "pad_dpadright" };
+  function actionFor(main, pad) {
+    for (const [a, list] of Object.entries(UIK.keys)) {
+      for (const b of list) {
+        const k = b.keys || [];
+        if (!k.length || k[k.length - 1] !== main) continue;
+        if (pad) { if (b.device !== "Keyboard" && k.length === 1) return a; continue; }
+        if (b.device !== "Keyboard") continue;
+        const mods = k.slice(0, -1);
+        if (mods.every((m) => held.has(m)) && [...held].every((h) => mods.includes(h))) return a;
+      }
+    }
+    return null;
+  }
+  const typing = (n) => !!n && (n.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName));
+  const visible = (n) => n.getClientRects().length > 0 && !n.closest("[hidden]");
+  function focusables() {
+    return $$("button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex='-1'])")
+      .filter((n) => !n.disabled && visible(n) && !n.closest(".mk-drawer[hidden]"));
+  }
+  function moveFocus(dir) {
+    const all = focusables();
+    const cur = document.activeElement && all.includes(document.activeElement) ? document.activeElement : null;
+    if (!cur) { const first = $(".main .view.on") && focusables().find((n) => $(".main").contains(n)); if (first) first.focus(); return; }
+    const r = cur.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let best = null, bestScore = Infinity;
+    for (const n of all) {
+      if (n === cur) continue;
+      const c = n.getBoundingClientRect();
+      const x = c.left + c.width / 2, y = c.top + c.height / 2;
+      let main, side;
+      if (dir === "up") { if (c.bottom > r.top + 1) continue; main = cy - y; side = Math.abs(x - cx); }
+      else if (dir === "down") { if (c.top < r.bottom - 1) continue; main = y - cy; side = Math.abs(x - cx); }
+      else if (dir === "left") { if (c.right > r.left + 1) continue; main = cx - x; side = Math.abs(y - cy); }
+      else { if (c.left < r.right - 1) continue; main = x - cx; side = Math.abs(y - cy); }
+      const score = main + side * 2;
+      if (score < bestScore) { bestScore = score; best = n; }
+    }
+    if (best) { best.focus(); best.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+  }
+  function cycle(list, step) {
+    if (!list.length) return;
+    const i = list.findIndex((n) => n.classList.contains("on"));
+    const n = list[(i + step + list.length) % list.length];
+    n.click(); n.focus();
+  }
+  const tabHist = [];
+  function uiAction(a) {
+    if (a === "CycleNextPanel" || a === "CyclePreviousPanel") cycle($$(".tabs .grp"), a === "CycleNextPanel" ? 1 : -1);
+    else if (a === "CycleNextPage" || a === "CyclePreviousPage") cycle($$(".subtabs .tab").filter((t) => !t.hidden), a === "CycleNextPage" ? 1 : -1);
+    else if (a === "UI_Up") moveFocus("up");
+    else if (a === "UI_Down") moveFocus("down");
+    else if (a === "UI_Left") moveFocus("left");
+    else if (a === "UI_Right") moveFocus("right");
+    else if (a === "UI_Select") {
+      const n = document.activeElement;
+      if (n && n !== document.body && !typing(n)) n.click(); else moveFocus("down");
+    } else if (a === "UI_Back") {
+      const drawer = $("#mk-station");
+      if (drawer && !drawer.hidden) { drawer.hidden = true; return; }
+      const prev = tabHist.pop();
+      if (prev) { show(prev); tabHist.pop(); }
+    }
+  }
+  document.addEventListener("keydown", (e) => {
+    const name = codeName(e.code);
+    if (MODS.has(name)) { held.add(name); return; }
+    if (typing(e.target) || e.metaKey) return;
+    const a = actionFor(name, false);
+    if (!a) return;
+    e.preventDefault();
+    uiAction(a);
+  });
+  document.addEventListener("keyup", (e) => held.delete(codeName(e.code)));
+  window.addEventListener("blur", () => held.clear());
+  // Pages visited, for UI_Back.
+  {
+    let last = null;
+    const was = show;
+    show = function (tab) {
+      if (last && last !== tab) { tabHist.push(last); if (tabHist.length > 30) tabHist.shift(); }
+      last = tab;
+      return was(tab);
+    };
+  }
+  // Game pad: read the buttons while one is connected, acting on each new press.
+  let padPrev = {}, padOn = false;
+  function padPoll() {
+    const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+    if (!pads.length) { padOn = false; return; }
+    for (const p of pads) {
+      p.buttons.forEach((b, i) => {
+        const id = p.index + ":" + i, down = b.pressed;
+        if (down && !padPrev[id] && PAD[i] && !typing(document.activeElement)) { const a = actionFor(PAD[i], true); if (a) uiAction(a); }
+        padPrev[id] = down;
+      });
+    }
+    requestAnimationFrame(padPoll);
+  }
+  window.addEventListener("gamepadconnected", () => { if (!padOn) { padOn = true; requestAnimationFrame(padPoll); } });
+  function keyText(a) {
+    const b = (UIK.keys[a] || []).find((x) => x.device === "Keyboard") || (UIK.keys[a] || [])[0];
+    if (!b) return "";
+    return b.keys.map((k) => k.replace(/^pad_/, "pad ").replace(/^numpad_/, "numpad ").replace(/^(r?)(ctrl|shift|alt)$/, (m, r, x) => (r ? "right " : "") + x)).join("+").toUpperCase();
+  }
+  async function loadUiKeys() {
+    try { const j = await api("/api/uikeys"); if (j && j.keys) UIK.keys = j.keys; } catch (e) { return; }
+    const p = [keyText("CyclePreviousPanel"), keyText("CycleNextPanel")].filter(Boolean).join(" ");
+    const g = [keyText("CyclePreviousPage"), keyText("CycleNextPage")].filter(Boolean).join(" ");
+    const hint = $("#game-keys");
+    if (hint) hint.textContent = (p || g) ? `Game keys: ${p ? p + " groups" : ""}${p && g ? ", " : ""}${g ? g + " pages" : ""}` : "";
+    $$(".tabs .grp").forEach((n) => { if (p) n.title = `${p} to switch groups`; });
+  }
+  menuNav.insertBefore(el("p", { class: "game-keys", id: "game-keys" }), $("#ver"));
+
   sortable(menuNav, ".grp, .fav");
   sortable(menuBar, ".tw");
   renderSide();
@@ -2854,6 +2996,8 @@
     setInterval(() => { if ($("#v-campaign").classList.contains("on")) loadPlans(); }, 30000);
     let tab = "campaign";
     try { tab = localStorage.getItem("edt-tab") || "campaign"; } catch (e) { /* ignore */ }
+    loadUiKeys();
+    window.addEventListener("focus", loadUiKeys);
     show(firstRun ? "setup" : ($("#v-" + tab) ? tab : "campaign"));
   })();
 })();

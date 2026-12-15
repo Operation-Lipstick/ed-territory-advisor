@@ -661,3 +661,7 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
 .tp-lvl-moderate { color: #ffd24d; }
 .tp-log { list-style: none; padding: 0; margin: 0; font-size: 12px; }
 .tp-log li { padding: 2px 0; }
+
+/* ------------------------------------------------------------ game keys --- */
+.game-keys { margin: 10px 14px 0; color: var(--text-dim); font-size: 10px; letter-spacing: 0.1em; line-height: 1.5; white-space: normal; }
+.game-keys:empty { display: none; }

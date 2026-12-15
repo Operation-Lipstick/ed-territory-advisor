@@ -1106,6 +1106,8 @@ def _make_handler(dash: Dashboard):
                 return tsense.shared().controls().boards(_clean(q.get("cmdr"), 40) or None)
             if path == "/api/controls/binds":
                 return tsense.shared().controls().check()
+            if path == "/api/uikeys":
+                return tsense.shared().controls().ui_keys()
             if path == "/api/game/danger":
                 store = tsense.shared().core.store
                 return {"danger": store.danger(_clean(q.get("cmdr"), 40) or None, _clean(q.get("system"), 64) or None,

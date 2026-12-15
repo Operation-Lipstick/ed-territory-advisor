@@ -553,6 +553,28 @@ class Controls:
     def check(self) -> dict:
         return check(self.binds)
 
+    def ui_keys(self) -> dict:
+        return ui_keys(self.binds)
+
+
+# The game's own menu keys, so the dashboard can be moved around with the same keys as the game's menus.
+UI_ACTIONS = ["UI_Up", "UI_Down", "UI_Left", "UI_Right", "UI_Select", "UI_Back",
+              "CycleNextPanel", "CyclePreviousPanel", "CycleNextPage", "CyclePreviousPage"]
+
+
+def ui_keys(binds: BindSet) -> dict:
+    """{action: [{device, keys}]} for the menu actions, keyboard and game pad only (mouse buttons are left to the mouse)."""
+    out: dict[str, Any] = {"keys": {}, "preset": ""}
+    try:
+        path = binds.file_for("general")
+        out["preset"] = os.path.basename(path) if path else ""
+        for a in UI_ACTIONS:
+            out["keys"][a] = [{"device": b["device"], "keys": b["keys"]} for b in binds.binds("general", a)
+                              if b["device"] != "Mouse"]
+    except Exception as e:   # no binds folder or file: the page keeps its defaults
+        out["error"] = str(e)
+    return out
+
 
 def check(binds: BindSet) -> dict:
     """Every board action's key, the missing ones, and two board actions on one key in the same context."""
