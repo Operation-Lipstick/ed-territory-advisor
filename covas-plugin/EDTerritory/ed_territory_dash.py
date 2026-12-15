@@ -46,7 +46,6 @@ import ed_territory_update as tupdate
 import ed_territory_missions as tmissions
 import ed_territory_active as tactive
 import ed_territory_market as tmarket
-import ed_territory_focus as tfocus
 import ed_territory_route as troute
 import ed_territory_trip as ttrip
 import ed_territory_bodies as tbodies
@@ -668,7 +667,7 @@ class Dashboard:
     def map_plot(self, body: dict) -> dict:
         """Plot a route from the map. Only after the commander clicks, one
         route per click, and only for a name that passes the safety check.
-        Without COVAS:NEXT the page copies the name instead."""
+        Without a game window the page copies the name instead."""
         name = tmap.check_plot_name(body.get("system"), self.data_dir)
         if not name:
             return {"ok": False, "error": "Refused: not a known system name."}
@@ -676,40 +675,22 @@ class Dashboard:
 
     def _plot(self, name: str, cmdr: str | None = None, by: str = "player", fallback: bool = True) -> dict:
         """Plot in the game by our own key presses (ed_territory_plot) when a game window is matched to the
-        commander. Without one (game closed, or the sensor not running) the old way: COVAS:NEXT, else copy."""
+        commander. COVAS:NEXT is never asked. Without a game window, or when the plotter fails, the page copies
+        the name for the galaxy map search (fallback), or gets the error (no fallback)."""
+        why = "No game window found: start the game first."
         try:
             sens = tsense.shared()
             pick = sens._pick(cmdr)
             if pick and sens.window_of(pick):
                 r = sens.plotter(lambda n: tactive.system_pos(n, self.data_dir)).plot(pick, name, by)
                 return {**r, "mode": "game", "system": r.get("system") or name}
+            if pick and (sens.cmdrs.get(pick) and sens.cmdrs[pick].shut):
+                why = "The game is closed."
         except Exception as e:
-            if not fallback:
-                return {"ok": False, "mode": "game", "system": name, "text": f"The plotter failed: {e}"}
+            why = f"The plotter failed: {e}"
         if not fallback:
-            return {"ok": False, "mode": "game", "system": name, "text": "No game window found: start the game first."}
-        return self._plot_via_covas(name)
-
-    def _plot_via_covas(self, name: str) -> dict:
-        """Hand one plot to COVAS:NEXT. It types into the galaxy map, so Elite
-        has to be in front: bring it forward first, because Windows refuses
-        COVAS:NEXT the switch while the dashboard window is in use."""
-        if not self.send_to_covas:
-            return {"ok": True, "mode": "copy", "system": name}
-        try:
-            focus = tfocus.focus_game()
-        except Exception:
-            focus = "refused"
-        try:
-            self.send_to_covas(tmap.plot_message(name))
-        except Exception as e:
-            return {"ok": True, "mode": "copy", "system": name, "note": f"Could not reach COVAS:NEXT ({e})."}
-        out = {"ok": True, "mode": "covas", "system": name, "focus": focus}
-        if focus == "refused":
-            out["note"] = "Windows would not bring Elite to the front. Click into the game now so COVAS:NEXT can type the route."
-        elif focus == "not running":
-            out["note"] = "Elite is not running, so COVAS:NEXT cannot plot in game."
-        return out
+            return {"ok": False, "mode": "game", "system": name, "text": why}
+        return {"ok": True, "mode": "copy", "system": name, "note": why}
 
     def active_plot(self, body: dict) -> dict:
         """Plot one leg of an active mission: a market or a mission station

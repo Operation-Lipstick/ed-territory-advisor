@@ -729,8 +729,7 @@
       note("#pl-plot-note", `Plotting ${name} in the galaxy map...`);
       const r = await api("/api/map/plot", { system: name });
       if (r.mode === "game") { note("#pl-plot-note", r.text, !r.ok); return; }
-      if (r.mode === "copy") { try { await navigator.clipboard.writeText(r.system); } catch (e) { /* ignore */ } note("#pl-plot-note", r.note || `COVAS:NEXT is not linked: ${r.system} copied for the galaxy map.`); }
-      else note("#pl-plot-note", r.note || `COVAS:NEXT is plotting ${r.system}.`);
+      note("#pl-plot-note", await copied(r));
     } catch (e) { note("#pl-plot-note", e.message, true); }
   });
 
@@ -1569,15 +1568,19 @@
       await new Promise((r) => setTimeout(r, 500));
     }
   }
+  // No game window to plot in: the name goes to the clipboard for the galaxy map search, with the reason.
+  async function copied(d) {
+    const why = d.note ? d.note + " " : "";
+    try { await navigator.clipboard.writeText(d.system); return `${why}${d.system} was copied: paste it into the galaxy map search.`; }
+    catch (e) { return `${why}Type ${d.system} into the galaxy map search.`; }
+  }
   async function msRoute(system) {
     if (safeCfg().on) { withMap((m) => { m.routeTo(system); return true; }); return; }
     try {
       note("#ms-note", `Plotting ${system} in the galaxy map...`);
       const d = await api("/api/map/plot", { system });
       if (d.mode === "game") { note("#ms-note", d.text, !d.ok); return; }
-      if (d.mode === "covas") { note("#ms-note", `Sent to COVAS:NEXT: plot a route to ${d.system}.${d.note ? " " + d.note : ""}`, d.focus === "refused" || d.focus === "not running"); return; }
-      try { await navigator.clipboard.writeText(d.system); note("#ms-note", `COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
-      catch (e) { note("#ms-note", `COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
+      note("#ms-note", await copied(d));
     } catch (e) { note("#ms-note", e.message, true); }
   }
 
@@ -1640,9 +1643,7 @@
       say(`Plotting ${system} in the galaxy map...`);
       const d = await api("/api/active/plot", { system });
       if (d.mode === "game") { say(d.text, !d.ok); return; }
-      if (d.mode === "covas") { say(`Sent to COVAS:NEXT: plot a route to ${d.system}.${d.note ? " " + d.note : ""}`, d.focus === "refused" || d.focus === "not running"); return; }
-      try { await navigator.clipboard.writeText(d.system); say(`COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
-      catch (e) { say(`COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
+      say(await copied(d));
     } catch (e) { say(e.message, true); }
   }
   function leftText(s) {

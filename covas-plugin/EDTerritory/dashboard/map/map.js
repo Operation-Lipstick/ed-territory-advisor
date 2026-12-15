@@ -1888,11 +1888,10 @@ function createMap(root, opts) {
       if (!c || !c.a) continue;
       body.append(row(String(c.type || 'Conflict'), `${c.a} ${c.a_days ?? 0} against ${c.b} ${c.b_days ?? 0} days won`));
     }
-    // Always "Plot route": with COVAS:NEXT off it copies the name for the galaxy map
-    // search instead, and the note under the panel says so.
+    // Always "Plot route": the app plots in the game itself; with no game window it copies the name for the
+    // galaxy map search instead, and the note under the panel says so.
     const pb = button(safeCfg.on ? 'Safe route' : 'Plot route',
       () => (safeCfg.on ? safeRoute(d.name) : plot(d.name)), true);
-    if (covas === false) pb.title = 'COVAS:NEXT is not running, so this copies the name to paste into the galaxy map search';
     acts.append(pb);
     if (safeCfg.on) acts.append(button('Plot direct', () => plot(d.name)));
     acts.append(button(d.is_target ? 'Already a target' : 'Add to targets', () => addTarget(d.name)));
@@ -1908,13 +1907,9 @@ function createMap(root, opts) {
       note(`Plotting ${name} in the galaxy map...`);
       const d = await api('/api/map/plot', { system: name });
       if (d.mode === 'game') { note(d.text); if (d.ok) loadRoute(); return; }
-      if (d.mode === 'covas') {
-        note(`Sent to COVAS:NEXT: "Plot a route to ${d.system}." The route shows here once the game has plotted it.${d.note ? ' ' + d.note : ''}`);
-        for (const ms of [4000, 10000, 20000]) setTimeout(loadRoute, ms);   // the game writes NavRoute.json a few seconds later
-        return;
-      }
-      try { await navigator.clipboard.writeText(d.system); note(`COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
-      catch (e) { note(`COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
+      const why = d.note ? d.note + ' ' : '';
+      try { await navigator.clipboard.writeText(d.system); note(`${why}${d.system} was copied: paste it into the galaxy map search.`); }
+      catch (e) { note(`${why}Type ${d.system} into the galaxy map search.`); }
     } catch (e) { note(e.message); }
   }
 
@@ -2044,7 +2039,7 @@ function createMap(root, opts) {
     });
     const nb = q('.m-safe-next');
     nb.disabled = !nx;
-    nb.textContent = covas === false ? 'Copy next leg' : 'Plot next leg';
+    nb.textContent = 'Plot next leg';
     q('.m-safe-legname').textContent = nx ? nx.name : (safe.mode === 'here' ? '' : 'arrived');
     dirty = true;
   }
