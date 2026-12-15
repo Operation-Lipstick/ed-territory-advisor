@@ -44,25 +44,31 @@
 
 <div class="frame">
   <nav class="tabs" aria-label="Sections">
-    <button class="tab on" data-tab="campaign">Campaign</button>
-    <button class="tab" data-tab="missions">Missions</button>
-    <button class="tab" data-tab="market">Market</button>
-    <button class="tab" data-tab="system">System</button>
-    <button class="tab" data-tab="map">Map</button>
-    <button class="tab" data-tab="trip">Trips</button>
-    <button class="tab" data-tab="feed">Galaxy feed</button>
-    <button class="tab" data-tab="sim">Simulator</button>
-    <button class="tab" data-tab="pp">Powerplay</button>
-    <button class="tab" data-tab="squadron">Squadron</button>
-    <button class="tab" data-tab="controls">Controls</button>
-    <button class="tab" data-tab="voice">Voice</button>
-    <button class="tab" data-tab="pilot">Pilot (beta)</button>
-    <button class="tab" data-tab="log">Work log</button>
-    <button class="tab" data-tab="setup">Setup</button>
+    <button class="grp on" type="button" data-grp="territory">Territory</button>
+    <button class="grp" type="button" data-grp="nav">Navigation</button>
+    <button class="grp" type="button" data-grp="ship">Ship</button>
+    <button class="grp" type="button" data-grp="app">App</button>
     <div class="tabs-foot" id="ver"></div>
   </nav>
 
   <main class="main">
+    <div class="subtabs" aria-label="Pages">
+      <button class="tab on" type="button" data-grp="territory" data-tab="campaign">Campaign</button>
+      <button class="tab" type="button" data-grp="territory" data-tab="missions">Missions</button>
+      <button class="tab" type="button" data-grp="territory" data-tab="market">Market</button>
+      <button class="tab" type="button" data-grp="territory" data-tab="pp">Powerplay</button>
+      <button class="tab" type="button" data-grp="territory" data-tab="squadron">Squadron</button>
+      <button class="tab" type="button" data-grp="territory" data-tab="sim">Simulator</button>
+      <button class="tab" type="button" data-grp="nav" data-tab="system" hidden>System</button>
+      <button class="tab" type="button" data-grp="nav" data-tab="map" hidden>Map</button>
+      <button class="tab" type="button" data-grp="nav" data-tab="trip" hidden>Trips</button>
+      <button class="tab" type="button" data-grp="nav" data-tab="feed" hidden>Galaxy feed</button>
+      <button class="tab" type="button" data-grp="ship" data-tab="controls" hidden>Controls</button>
+      <button class="tab" type="button" data-grp="ship" data-tab="pilot" hidden>Pilot (beta)</button>
+      <button class="tab" type="button" data-grp="ship" data-tab="voice" hidden>Voice</button>
+      <button class="tab" type="button" data-grp="app" data-tab="log" hidden>Work log</button>
+      <button class="tab" type="button" data-grp="app" data-tab="setup" hidden>Setup</button>
+    </div>
 
     <!-- CAMPAIGN -->
     <section class="view on" id="v-campaign">
@@ -428,6 +434,7 @@
           <datalist id="mk-names"></datalist>
           <button class="btn" type="submit">Search</button>
         </form>
+        <div class="mk-browse" id="mk-browse" aria-label="Commodities by type"></div>
         <div id="mk-found"></div>
       </div>
 

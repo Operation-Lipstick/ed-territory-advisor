@@ -123,26 +123,81 @@ body.has-strip.has-update .frame { height: calc(100% - 134px); }
 /* ------------------------------------------------------------- layout --- */
 .frame { display: grid; grid-template-columns: 190px minmax(0, 1fr) 380px; height: calc(100% - 64px); }
 .tabs {
-  display: flex; flex-direction: column; gap: 4px; padding: 16px 0 16px 14px;
-  border-right: 1px solid var(--line-faint);
+  display: flex; flex-direction: column; gap: 4px; padding: 16px 0 16px 14px; min-height: 0; overflow-y: auto;
+  border-right: 1px solid var(--line-faint); scrollbar-color: var(--line-dim) transparent;
 }
-.tab {
-  font: inherit; text-align: left; cursor: pointer;
-  color: var(--text); background: transparent; border: 0;
-  padding: 10px 14px; text-transform: uppercase; letter-spacing: 0.16em; font-size: 14px; white-space: nowrap;
+.grp, .tab { font: inherit; cursor: pointer; color: var(--text); background: transparent; border: 0; white-space: nowrap; }
+.grp {
+  text-align: left; padding: 10px 14px; text-transform: uppercase; letter-spacing: 0.16em; font-size: 14px;
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
   border-left: 3px solid transparent;
 }
-.tab:hover { background: var(--glass); border-left-color: var(--line-dim); }
-.tab.on { background: var(--line); color: var(--ink); border-left-color: var(--line); }
-.tab:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+.grp:hover { background: var(--glass); border-left-color: var(--line-dim); }
+.grp.on { background: var(--line); color: var(--ink); border-left-color: var(--line); }
+.grp:focus-visible, .tab:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+.subtabs { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-bottom: 16px; border-bottom: 1px solid var(--line-faint); }
+.tab {
+  padding: 8px 0 7px; text-transform: uppercase; letter-spacing: 0.14em; font-size: 12px;
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.tab[hidden], .tw:has(> .tab[hidden]) { display: none; }
+.tw { display: inline-flex; align-items: center; gap: 2px; }
+.star {
+  font: inherit; font-size: 13px; line-height: 1; cursor: pointer; padding: 4px 3px; border: 0; background: transparent;
+  color: var(--text-dim); opacity: 0.45;
+}
+.tw:hover .star, .star:focus-visible { opacity: 1; }
+.star.on { color: var(--line); opacity: 1; }
+.star:hover { color: var(--text-hi); }
+.star:focus-visible { outline: 1px solid var(--blue); }
+.fav {
+  font: inherit; text-align: left; cursor: pointer; white-space: nowrap; color: var(--text); background: transparent; border: 0;
+  padding: 7px 14px 7px 26px; text-transform: uppercase; letter-spacing: 0.14em; font-size: 12px;
+  border-left: 3px solid transparent;
+}
+.fav:hover { background: var(--glass); border-left-color: var(--line-dim); }
+.fav.on { color: var(--line); border-left-color: var(--line); }
+.fav:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+.tabs .dragging, .subtabs .dragging { opacity: 0.4; }
+.menu-reset {
+  font: inherit; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; cursor: pointer; text-align: left;
+  margin: 12px 14px 0; padding: 4px 0; color: var(--text-dim); background: transparent; border: 0;
+}
+.menu-reset:hover { color: var(--text-hi); }
+
+/* ------------------------------------------------- commodities by type --- */
+.mk-browse { margin: 12px 0 18px; border-top: 1px solid var(--line-faint); }
+.mk-browse > .note { margin: 8px 0; }
+.mk-type { border-bottom: 1px solid var(--line-faint); }
+.mk-type summary {
+  cursor: pointer; padding: 8px 4px; text-transform: uppercase; letter-spacing: 0.14em; font-size: 12px; color: var(--text);
+  display: flex; align-items: baseline; gap: 10px;
+}
+.mk-type summary:hover { color: var(--text-hi); }
+.mk-type summary:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+.mk-type[open] summary { color: var(--line); }
+.mk-type ul { list-style: none; margin: 0 0 10px; padding: 0 4px; columns: 3 200px; column-gap: 20px; }
+.mk-type li { display: flex; align-items: center; gap: 2px; break-inside: avoid; }
+.mk-type .star { opacity: 0.6; }
+.mk-type .star.on { opacity: 1; }
+.mk-good {
+  font: inherit; font-size: 13px; text-align: left; cursor: pointer; padding: 3px 2px; border: 0; background: transparent;
+  color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mk-good:hover { color: var(--text-hi); text-decoration: underline; }
+.mk-good:focus-visible { outline: 1px solid var(--blue); }
+.mk-found-h .star { font-size: 16px; vertical-align: 1px; margin-right: 4px; }
+.tab:hover { color: var(--text-hi); }
+.tab.on { color: var(--line); border-bottom-color: var(--line); }
 .tabs-foot { margin-top: auto; color: var(--text-dim); font-size: 11px; letter-spacing: 0.12em; padding: 0 14px; }
 
 .main { overflow-y: auto; padding: 18px 28px 40px; scrollbar-color: var(--line-dim) transparent; }
 .view { display: none; max-width: 1100px; }
 .view.on { display: block; animation: rise 0.18s ease-out; }
-body.map-on .main { padding: 0; overflow: hidden; }
+body.map-on .main { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+body.map-on .subtabs { margin: 0; padding: 0 20px; }
 #v-map { max-width: none; height: 100%; }
+body.map-on #v-map { height: auto; flex: 1; min-height: 0; }
 #v-map.on { animation: none; }
 #map-root { height: 100%; }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }

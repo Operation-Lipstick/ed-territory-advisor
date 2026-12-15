@@ -92,14 +92,157 @@
 
   // -------------------------------------------------------------- tabs ---
   const loaders = {};
+  // The side menu holds the groups; the bar at the top of the page holds the group's pages.
+  const lastIn = {};
   function show(tab) {
-    $$(".tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+    const btn = $(`.tab[data-tab="${tab}"]`);
+    const grp = btn ? btn.dataset.grp : "";
+    if (grp) lastIn[grp] = tab;
+    $$(".grp").forEach((b) => b.classList.toggle("on", b.dataset.grp === grp));
+    $$(".fav").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+    $$(".tab").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.hidden = b.dataset.grp !== grp; });
     $$(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + tab));
     try { localStorage.setItem("edt-tab", tab); } catch (e) { /* ignore */ }
     document.body.classList.toggle("map-on", tab === "map");
     if (loaders[tab]) loaders[tab]();
   }
   $$(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+  $$(".grp").forEach((g) => g.addEventListener("click", () => {
+    const first = $(`.tab[data-grp="${g.dataset.grp}"]`);
+    show(lastIn[g.dataset.grp] || (first && first.dataset.tab));
+  }));
+
+  // ------------------------------------------------------- menu layout ---
+  // The player's own menu, kept in this browser: the side menu's order ("g:<group>" for a group,
+  // "p:<page>" for a page starred into it) and each group's page order. Drag to reorder, or Alt+arrows.
+  const MENU_KEY = "edt-menu";
+  const menuNav = $(".tabs"), menuBar = $(".subtabs");
+  const GROUPS = $$(".grp").map((g) => g.dataset.grp);
+  const PAGES = $$(".tab").map((t) => t.dataset.tab);
+  const tabOf = (p) => $(`.tab[data-tab="${p}"]`);
+  let layout = { side: GROUPS.map((g) => "g:" + g), pages: {} };
+  try {
+    const m = JSON.parse(localStorage.getItem(MENU_KEY) || "null");
+    if (m && Array.isArray(m.side)) {
+      const side = m.side.filter((id, i, a) => a.indexOf(id) === i &&
+        ((id.startsWith("g:") && GROUPS.includes(id.slice(2))) || (id.startsWith("p:") && PAGES.includes(id.slice(2)))));
+      GROUPS.forEach((g) => { if (!side.includes("g:" + g)) side.push("g:" + g); });
+      layout = { side, pages: (m.pages && typeof m.pages === "object") ? m.pages : {} };
+    }
+  } catch (e) { /* ignore */ }
+  function saveMenu() {
+    try { localStorage.setItem(MENU_KEY, JSON.stringify(layout)); } catch (e) { /* ignore */ }
+    $("#menu-reset").hidden = false;
+  }
+
+  // Each page button in the top bar gets a star beside it, in one draggable wrapper.
+  $$(".tab").forEach((t) => {
+    const w = el("span", { class: "tw", draggable: "true", "data-id": "p:" + t.dataset.tab });
+    t.replaceWith(w);
+    w.append(t, el("button", { class: "star", type: "button", "data-tab": t.dataset.tab, onclick: () => toggleFav(t.dataset.tab) }));
+  });
+  menuNav.insertBefore(el("button", { class: "menu-reset", type: "button", id: "menu-reset", hidden: "", onclick: resetMenu }, "Reset menu"), $("#ver"));
+
+  function renderSide() {
+    $$(".fav").forEach((f) => f.remove());
+    const reset = $("#menu-reset");
+    for (const id of layout.side) {
+      let node;
+      if (id.startsWith("g:")) node = $(`.grp[data-grp="${id.slice(2)}"]`);
+      else {
+        const p = id.slice(2);
+        node = el("button", { class: "fav", type: "button", "data-tab": p, title: "Starred page", onclick: () => show(p) }, tabOf(p).textContent);
+      }
+      node.draggable = true;
+      node.dataset.id = id;
+      menuNav.insertBefore(node, reset);
+    }
+    for (const g of GROUPS) {
+      for (const p of (layout.pages[g] || [])) { const t = tabOf(p); if (t && t.dataset.grp === g) menuBar.append(t.parentElement); }
+      // pages not in the saved order keep their place at the end
+    }
+    $$(".star").forEach((s) => {
+      const on = layout.side.includes("p:" + s.dataset.tab);
+      s.textContent = on ? "★" : "☆";
+      s.classList.toggle("on", on);
+      s.setAttribute("aria-pressed", on ? "true" : "false");
+      s.title = (on ? "Remove " : "Add ") + tabOf(s.dataset.tab).textContent + (on ? " from" : " to") + " the side menu";
+      s.setAttribute("aria-label", s.title);
+    });
+    const cur = $(".tab.on");
+    $$(".fav").forEach((b) => b.classList.toggle("on", !!cur && b.dataset.tab === cur.dataset.tab));
+  }
+  function toggleFav(p) {
+    const id = "p:" + p;
+    const i = layout.side.indexOf(id);
+    if (i >= 0) layout.side.splice(i, 1); else layout.side.push(id);
+    saveMenu(); renderSide();
+  }
+  function resetMenu() {
+    layout = { side: GROUPS.map((g) => "g:" + g), pages: {} };
+    try { localStorage.removeItem(MENU_KEY); } catch (e) { /* ignore */ }
+    // page order back to the page's own
+    PAGES.forEach((p) => menuBar.append(tabOf(p).parentElement));
+    renderSide();
+    $("#menu-reset").hidden = true;
+  }
+  function readOrder(box) {
+    if (box === menuNav) layout.side = $$(".tabs [data-id]").map((n) => n.dataset.id);
+    else {
+      const cur = $(".tab.on");
+      const g = cur && cur.dataset.grp;
+      if (g) layout.pages[g] = $$(".subtabs .tw").map((w) => w.firstChild).filter((t) => t.dataset.grp === g).map((t) => t.dataset.tab);
+    }
+    saveMenu();
+  }
+
+  // Drag and drop, within one box only. In the side menu items stack down (or across on a narrow window).
+  function sortable(box, sel) {
+    let dragged = null;
+    const across = () => getComputedStyle(box).flexDirection.startsWith("row");
+    box.addEventListener("dragstart", (e) => {
+      const it = e.target.closest && e.target.closest(sel);
+      if (!it || !box.contains(it)) return;
+      dragged = it;
+      it.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+      try { e.dataTransfer.setData("text/plain", it.dataset.id || ""); } catch (err) { /* ignore */ }
+    });
+    box.addEventListener("dragover", (e) => {
+      if (!dragged) return;
+      e.preventDefault();
+      const over = e.target.closest && e.target.closest(sel);
+      if (!over || over === dragged || !box.contains(over) || over.hidden) return;
+      const r = over.getBoundingClientRect();
+      const after = across() ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+      box.insertBefore(dragged, after ? over.nextSibling : over);
+    });
+    box.addEventListener("drop", (e) => { if (dragged) e.preventDefault(); });
+    box.addEventListener("dragend", () => {
+      if (!dragged) return;
+      dragged.classList.remove("dragging");
+      dragged = null;
+      readOrder(box);
+    });
+    // Keyboard: Alt with an arrow key moves the focused item one place.
+    box.addEventListener("keydown", (e) => {
+      if (!e.altKey || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+      const it = e.target.closest && e.target.closest(sel);
+      if (!it || !box.contains(it)) return;
+      e.preventDefault();
+      const back = e.key === "ArrowUp" || e.key === "ArrowLeft";
+      const sibs = $$(sel).filter((n) => box.contains(n) && !n.hidden && !(n.matches(".tw") && n.firstChild.hidden));
+      const j = sibs.indexOf(it) + (back ? -1 : 1);
+      if (j < 0 || j >= sibs.length) return;
+      box.insertBefore(it, back ? sibs[j] : sibs[j].nextSibling);
+      e.target.focus();
+      readOrder(box);
+    });
+  }
+  sortable(menuNav, ".grp, .fav");
+  sortable(menuBar, ".tw");
+  renderSide();
+  try { if (localStorage.getItem(MENU_KEY)) $("#menu-reset").hidden = false; } catch (e) { /* ignore */ }
 
   // ------------------------------------------------------------- setup ---
   // Stand-alone plan Step 4: one row per part of the app, from /api/setup. Opens by itself on the app's first run.
@@ -1758,6 +1901,55 @@
     try { MK.names = (await api("/api/market/commodities")).rows || []; } catch (e) { return; }
     const dl = clear($("#mk-names"));
     for (const c of MK.names) dl.append(el("option", { value: c.name }));
+    renderBrowse();
+  }
+
+  // Under the search box: every commodity by type, each type folding open, and a star on each
+  // commodity. Starred ones gather in Favorites at the top. Kept in this browser.
+  const GOODS_KEY = "edt-fav-goods";
+  let favGoods = [];
+  try { favGoods = JSON.parse(localStorage.getItem(GOODS_KEY) || "[]").filter((k) => typeof k === "string"); } catch (e) { /* ignore */ }
+  const browseOpen = new Set(["★"]);
+  function goodStar(c) {
+    const on = favGoods.includes(c.key);
+    return el("button", { class: "star" + (on ? " on" : ""), type: "button", "aria-pressed": on ? "true" : "false",
+      title: (on ? "Remove " : "Add ") + c.name + (on ? " from" : " to") + " favorites", "aria-label": (on ? "Remove " : "Add ") + c.name + (on ? " from" : " to") + " favorites",
+      onclick: (e) => { e.stopPropagation(); toggleGood(c.key); } }, on ? "★" : "☆");
+  }
+  function toggleGood(key) {
+    const i = favGoods.indexOf(key);
+    if (i >= 0) favGoods.splice(i, 1); else favGoods.push(key);
+    try { localStorage.setItem(GOODS_KEY, JSON.stringify(favGoods)); } catch (e) { /* ignore */ }
+    renderBrowse();
+    const h = $("#mk-found .mk-found-h .star");
+    if (h && h.dataset.key) h.replaceWith(foundStar(h.dataset.key));
+  }
+  function foundStar(key) {
+    const c = MK.names.find((x) => x.key === key);
+    if (!c) return null;
+    const s = goodStar(c);
+    s.dataset.key = key;
+    return s;
+  }
+  function renderBrowse() {
+    const box = $("#mk-browse");
+    if (!box || !MK.names.length) return;
+    const pick = (c) => { $("#mk-q").value = c.name; searchCommodity(c.name); };
+    const item = (c) => el("li", {}, goodStar(c), el("button", { class: "mk-good", type: "button", onclick: () => pick(c) }, c.name));
+    const fold = (id, title, rows) => {
+      const d = el("details", { class: "mk-type" }, el("summary", {}, title, el("span", { class: "mk-sub" }, String(rows.length))),
+        el("ul", {}, rows.map(item)));
+      d.open = browseOpen.has(id);
+      d.addEventListener("toggle", () => { if (d.open) browseOpen.add(id); else browseOpen.delete(id); });
+      return d;
+    };
+    clear(box);
+    const favs = MK.names.filter((c) => favGoods.includes(c.key));
+    box.append(favs.length ? fold("★", "Favorites", favs)
+      : el("p", { class: "note" }, "Star a commodity to keep it in Favorites at the top."));
+    const types = {};
+    for (const c of MK.names) (types[c.category || "Other"] = types[c.category || "Other"] || []).push(c);
+    for (const t of Object.keys(types).sort()) box.append(fold(t, t, types[t]));
   }
 
   async function searchCommodity(text) {
@@ -1774,7 +1966,8 @@
     catch (e) { clear(box).append(el("p", { class: "note err" }, e.message)); return; }
     if (j.error) { clear(box).append(el("p", { class: "note err" }, j.error)); return; }
     clear(box);
-    box.append(el("h3", { class: "mk-found-h" }, j.name, missionTag(j.mission),
+    const jk = (MK.names.find((c) => c.name.toLowerCase() === String(j.name || "").toLowerCase()) || hit || {}).key;
+    box.append(el("h3", { class: "mk-found-h" }, jk ? foundStar(jk) : null, j.name, missionTag(j.mission),
       el("span", { class: "mk-sub" }, `${j.category}. Within ${j.ly} ly of ${j.origin} (change the range in Location).`)));
     if (j.at_target) {
       box.append(el("p", { class: "plans-status" },
