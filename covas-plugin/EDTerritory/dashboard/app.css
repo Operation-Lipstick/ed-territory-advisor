@@ -166,20 +166,25 @@ body.has-strip.has-update .frame { height: calc(100% - 134px); }
 .menu-reset:hover { color: var(--text-hi); }
 
 /* ------------------------------------------------- commodities by type --- */
-.mk-browse { margin: 12px 0 18px; border-top: 1px solid var(--line-faint); }
+.mk-browse { margin: 12px 0 18px; }
 .mk-browse > .note { margin: 8px 0; }
-.mk-type { border-bottom: 1px solid var(--line-faint); }
-.mk-type summary {
-  cursor: pointer; padding: 8px 4px; text-transform: uppercase; letter-spacing: 0.14em; font-size: 12px; color: var(--text);
-  display: flex; align-items: baseline; gap: 10px;
+.mk-types { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.mk-type-btn {
+  font: inherit; cursor: pointer; display: inline-flex; align-items: baseline; gap: 8px;
+  padding: 6px 10px; border: 1px solid var(--line-faint); background: transparent; color: var(--text);
+  text-transform: uppercase; letter-spacing: 0.12em; font-size: 11px; white-space: nowrap;
 }
-.mk-type summary:hover { color: var(--text-hi); }
-.mk-type summary:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
-.mk-type[open] summary { color: var(--line); }
-.mk-type ul { list-style: none; margin: 0 0 10px; padding: 0 4px; columns: 3 200px; column-gap: 20px; }
-.mk-type li { display: flex; align-items: center; gap: 2px; break-inside: avoid; }
-.mk-type .star { opacity: 0.6; }
-.mk-type .star.on { opacity: 1; }
+.mk-type-btn:hover { color: var(--text-hi); border-color: var(--line-dim); }
+.mk-type-btn.on { color: var(--ink); background: var(--line); border-color: var(--line); }
+.mk-type-btn.on .mk-sub { color: var(--ink); }
+.mk-type-btn:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
+.mk-type-list {
+  list-style: none; margin: 10px 0 0; padding: 8px 4px 10px; border-top: 1px solid var(--line-faint); border-bottom: 1px solid var(--line-faint);
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 16px;
+}
+.mk-type-list li { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.mk-type-list .star { opacity: 0.6; }
+.mk-type-list .star.on { opacity: 1; }
 .mk-good {
   font: inherit; font-size: 13px; text-align: left; cursor: pointer; padding: 3px 2px; border: 0; background: transparent;
   color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

@@ -1909,7 +1909,7 @@
   const GOODS_KEY = "edt-fav-goods";
   let favGoods = [];
   try { favGoods = JSON.parse(localStorage.getItem(GOODS_KEY) || "[]").filter((k) => typeof k === "string"); } catch (e) { /* ignore */ }
-  const browseOpen = new Set(["★"]);
+  let browseCur = "★";   // the open type ("" for none); Favorites open at first
   function goodStar(c) {
     const on = favGoods.includes(c.key);
     return el("button", { class: "star" + (on ? " on" : ""), type: "button", "aria-pressed": on ? "true" : "false",
@@ -1936,20 +1936,23 @@
     if (!box || !MK.names.length) return;
     const pick = (c) => { $("#mk-q").value = c.name; searchCommodity(c.name); };
     const item = (c) => el("li", {}, goodStar(c), el("button", { class: "mk-good", type: "button", onclick: () => pick(c) }, c.name));
-    const fold = (id, title, rows) => {
-      const d = el("details", { class: "mk-type" }, el("summary", {}, title, el("span", { class: "mk-sub" }, String(rows.length))),
-        el("ul", {}, rows.map(item)));
-      d.open = browseOpen.has(id);
-      d.addEventListener("toggle", () => { if (d.open) browseOpen.add(id); else browseOpen.delete(id); });
-      return d;
-    };
-    clear(box);
     const favs = MK.names.filter((c) => favGoods.includes(c.key));
-    box.append(favs.length ? fold("★", "Favorites", favs)
-      : el("p", { class: "note" }, "Star a commodity to keep it in Favorites at the top."));
     const types = {};
     for (const c of MK.names) (types[c.category || "Other"] = types[c.category || "Other"] || []).push(c);
-    for (const t of Object.keys(types).sort()) box.append(fold(t, t, types[t]));
+    const groups = [];
+    if (favs.length) groups.push({ id: "\u2605", title: "Favorites", rows: favs });
+    for (const t of Object.keys(types).sort()) groups.push({ id: t, title: t, rows: types[t] });
+    if (browseCur && !groups.some((g) => g.id === browseCur)) browseCur = "";
+    // Types in a row, left to right; the open one's commodities below, also left to right.
+    const row = el("div", { class: "mk-types" }, groups.map((g) => el("button", {
+      class: "mk-type-btn" + (g.id === browseCur ? " on" : ""), type: "button",
+      "aria-expanded": g.id === browseCur ? "true" : "false", "aria-controls": "mk-type-list",
+      onclick: () => { browseCur = browseCur === g.id ? "" : g.id; renderBrowse(); },
+    }, g.title, el("span", { class: "mk-sub" }, String(g.rows.length)))));
+    clear(box).append(row);
+    const open = groups.find((g) => g.id === browseCur);
+    if (open) box.append(el("ul", { class: "mk-type-list", id: "mk-type-list", "aria-label": open.title }, open.rows.map(item)));
+    if (!favs.length) box.append(el("p", { class: "note" }, "Star a commodity to keep it in Favorites, first in the row."));
   }
 
   async function searchCommodity(text) {
