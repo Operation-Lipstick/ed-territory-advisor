@@ -1908,7 +1908,7 @@ function createMap(root, opts) {
       const d = await api('/api/map/plot', { system: name });
       if (d.mode === 'game') { note(d.text); if (d.ok) loadRoute(); return; }
       const why = d.note ? d.note + ' ' : '';
-      try { await navigator.clipboard.writeText(d.system); note(`${why}${d.system} was copied: paste it into the galaxy map search.`); }
+      try { await navigator.clipboard.writeText(d.system); note(`${why}${d.waiting ? 'It is also copied, if you would rather paste it yourself.' : d.system + ' was copied: paste it into the galaxy map search.'}`); }
       catch (e) { note(`${why}Type ${d.system} into the galaxy map search.`); }
     } catch (e) { note(e.message); }
   }

@@ -113,6 +113,9 @@ def _num(v: Any, lo: float, hi: float, default: float) -> float:
 
 # ------------------------------------------------------------------ comms ---
 
+WAIT_PLOT_S = 3 * 3600   # how long a plot clicked while the game was closed waits for the game
+
+
 class Comms:
     """Recent lines for the comms panel: what the commander said or typed, what
     the assistant answered, results of local commands and live alerts."""
@@ -246,6 +249,8 @@ class Dashboard:
         self.port = port or self._saved_port()
         self.token = self._token()
         self.comms = Comms()
+        self._waiting_plot: dict | None = None   # a plot clicked while the game was closed: {system, cmdr, t}
+        self._waiting_lock = threading.Lock()
         self.voice = None
         self.ears = None      # microphone listener (stand-alone app only)
         self.ai = None        # ed_territory_ai.Advisor when the stand-alone app hosts (Step 5)
@@ -675,8 +680,9 @@ class Dashboard:
 
     def _plot(self, name: str, cmdr: str | None = None, by: str = "player", fallback: bool = True) -> dict:
         """Plot in the game by our own key presses (ed_territory_plot) when a game window is matched to the
-        commander. COVAS:NEXT is never asked. Without a game window, or when the plotter fails, the page copies
-        the name for the galaxy map search (fallback), or gets the error (no fallback)."""
+        commander: the plotter opens the galaxy map and types the name into its search. COVAS:NEXT is never asked.
+        Without a game window (fallback): the name is copied for the galaxy map search, and the plot waits and
+        types itself in once the game is running and the commander is in the ship. No fallback: the error."""
         why = "No game window found: start the game first."
         try:
             sens = tsense.shared()
@@ -690,7 +696,52 @@ class Dashboard:
             why = f"The plotter failed: {e}"
         if not fallback:
             return {"ok": False, "mode": "game", "system": name, "text": why}
-        return {"ok": True, "mode": "copy", "system": name, "note": why}
+        self._wait_plot(name, cmdr)
+        return {"ok": True, "mode": "copy", "system": name, "waiting": True,
+                "note": f"{why} The route to {name} will be typed into the galaxy map search and plotted when you are "
+                        f"back in your ship (for the next {WAIT_PLOT_S // 3600} hours)."}
+
+    def _wait_plot(self, name: str, cmdr: str | None) -> None:
+        """Keep the last plot clicked without a game; one watcher thread plots it when the game is ready."""
+        with self._waiting_lock:
+            start = self._waiting_plot is None
+            self._waiting_plot = {"system": name, "cmdr": cmdr, "t": time.time()}
+        if start:
+            threading.Thread(target=self._waiting_loop, daemon=True, name="ed-territory-plot-wait").start()
+
+    def _waiting_loop(self) -> None:
+        ready_since = 0.0
+        while True:
+            time.sleep(5)
+            with self._waiting_lock:
+                w = self._waiting_plot
+                if not w or time.time() - w["t"] > WAIT_PLOT_S:
+                    self._waiting_plot = None
+                    return
+            try:
+                sens = tsense.running()
+                pick = sens._pick(w["cmdr"]) if sens else None
+                c = sens.cmdrs.get(pick) if pick else None
+                ok = bool(c and not c.shut and sens.window_of(pick))
+                if ok:
+                    _, why = sens.plotter(lambda n: tactive.system_pos(n, self.data_dir)).check(pick, w["system"])
+                    ok = why is None
+            except Exception:
+                ok = False
+            if not ok:
+                ready_since = 0.0
+                continue
+            # In the ship with a game window: give the game 10 s to settle after loading before pressing keys.
+            ready_since = ready_since or time.time()
+            if time.time() - ready_since < 10:
+                continue
+            with self._waiting_lock:
+                if self._waiting_plot is not w:
+                    continue          # a newer click replaced it: wait for that one instead
+                self._waiting_plot = None
+            r = self._plot(w["system"], w["cmdr"], "player", fallback=False)
+            self.comms.add("trip", r.get("text") or f"Plotted to {w['system']}.")
+            return
 
     def active_plot(self, body: dict) -> dict:
         """Plot one leg of an active mission: a market or a mission station

@@ -1571,7 +1571,7 @@
   // No game window to plot in: the name goes to the clipboard for the galaxy map search, with the reason.
   async function copied(d) {
     const why = d.note ? d.note + " " : "";
-    try { await navigator.clipboard.writeText(d.system); return `${why}${d.system} was copied: paste it into the galaxy map search.`; }
+    try { await navigator.clipboard.writeText(d.system); return `${why}${d.waiting ? "It is also copied, if you would rather paste it yourself." : d.system + " was copied: paste it into the galaxy map search."}`; }
     catch (e) { return `${why}Type ${d.system} into the galaxy map search.`; }
   }
   async function msRoute(system) {
