@@ -1172,7 +1172,14 @@ def _make_handler(dash: Dashboard):
                 return tmarket.system_markets(_clean(q.get("system"), 64), _clean(q.get("body"), 80),
                                               _clean(q.get("sector"), 64), dash.data_dir)
             if path == "/api/market/commodities":
-                return {"rows": tmarket.commodities(dash.data_dir), "carriers": tmarket.carriers(dash.data_dir)}
+                return {"rows": tmarket.commodities(dash.data_dir) + tmarket.materials(dash.data_dir),
+                        "carriers": tmarket.carriers(dash.data_dir)}
+            if path == "/api/market/material":
+                try:
+                    have = (tsense.shared().game(None, ["materials"]).get("sections") or {}).get("materials", {}).get("items")
+                except Exception:
+                    have = None
+                return tmarket.material(_clean(q.get("key"), 80), dash.data_dir, have)
             if path == "/api/market/commodity":
                 return tmarket.commodity(_clean(q.get("key"), 60), dash.data_dir, _clean(q.get("near"), 64) or None)
             if path == "/api/map/saferoute":

@@ -975,3 +975,105 @@ def commodity(key: str, data_dir: str | None = None, near: str | None = None) ->
             "buy_ly": buy_ly, "sell_ly": sell_ly, "carriers": carriers, "rare": bool(info.get("rare")),
             "buy_from": srcs, "sell_to": dsts, "at_target": at_target,
             "mission": mission_goods().get(key) or None}
+
+
+# ------------------------------------------------- engineering materials ---
+# Not sold at markets: a material trader swaps one material for another of the same type. Which type a trader
+# takes follows its station's economy. Guardian and Thargoid materials can't be traded at all.
+
+TRADER_ECONOMY = {"Raw": ("Extraction", "Refinery"), "Manufactured": ("Industrial",),
+                  "Encoded": ("HighTech", "Military")}
+GRADE_CAP = {1: 300, 2: 250, 3: 200, 4: 150, 5: 100}
+MAT_HOW = {
+    "Raw": "Found on planet surfaces (drive the SRV, or mine outcrops and crystals) and in Raw material signal sources.",
+    "Manufactured": "Dropped by ships you destroy, found in High Grade Emissions signals, wreckage and settlements.",
+    "Encoded": "Scan ships, wakes, data points, beacons and Encoded emissions signals.",
+}
+SPECIAL_HOW = "A Guardian or Thargoid material: material traders don't take it. Collect it at Guardian sites or Thargoid sites and wrecks."
+
+
+def _fdev_materials(data_dir: str | None) -> list[dict]:
+    """EDCD FDevIDs material list: symbol, name, type, group and grade, cached a week."""
+    path = core._side_file(data_dir, "material_names.json")
+    cached = core._read_json(path, {})
+    if isinstance(cached, dict) and time.time() - cached.get("t", 0) < NAMES_TTL and cached.get("rows"):
+        return cached["rows"]
+    rows: list[dict] = []
+    try:
+        req = urllib.request.Request(f"{FDEVIDS}/material.csv", headers={"User-Agent": core.USER_AGENT})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            text = resp.read(500_000).decode("utf-8", "replace")
+        for r in csv.DictReader(io.StringIO(text)):
+            kind = str(r.get("type") or "")
+            if not r.get("symbol") or not r.get("name") or kind not in TRADER_ECONOMY:
+                continue
+            grp = str(r.get("category") or "")
+            rows.append({"symbol": str(r["symbol"]).lower(), "name": _clean(r["name"], 60), "kind": kind,
+                         "group": "" if grp in ("", "None") else (f"Raw group {grp}" if kind == "Raw" else _clean(grp, 40)),
+                         "grade": int(r.get("rarity") or 0) or None})
+    except Exception:
+        rows = []
+    if rows:
+        try:
+            core._write_json(path, {"t": time.time(), "rows": rows})
+        except OSError:
+            pass
+        return rows
+    return (cached or {}).get("rows") or []
+
+
+def materials(data_dir: str | None = None) -> list[dict]:
+    """Every engineering material for the search box. Keys start with 'mat:' so Tungsten the material and
+    Tungsten the commodity stay apart."""
+    return [{"key": "mat:" + m["symbol"], "name": m["name"], "category": m["kind"] + " materials",
+             "material": True, "grade": m["grade"], "group": m["group"]}
+            for m in sorted(_fdev_materials(data_dir), key=lambda m: m["name"])]
+
+
+def _traders(system: str, kind: str, pad: int) -> list[dict]:
+    """Material traders for one type near a system, nearest first. Ardent gives the 20 nearest of every type."""
+    rows = _get(f"{ARDENT}/system/name/{urllib.parse.quote(system)}/nearest/material-trader")
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if r.get("primaryEconomy") not in TRADER_ECONOMY[kind]:
+            continue
+        try:
+            if int(r.get("maxLandingPadSize") or 0) < pad:
+                continue
+        except (TypeError, ValueError):
+            continue
+        row = _market_row(r, price=0)
+        row["economy"] = "High Tech" if r.get("primaryEconomy") == "HighTech" else _clean(r.get("primaryEconomy"), 20)
+        out.append(row)
+    out.sort(key=lambda r: (r["ly"], r["ls"]))
+    return out[:8]
+
+
+def material(key: str, data_dir: str | None = None, have: dict | None = None) -> dict:
+    """One engineering material: its type and grade, how many you hold, how to get it, and the nearest material
+    traders that take its type. have: the game state's materials items (journal name -> count)."""
+    sym = str(key or "").lower().removeprefix("mat:")
+    m = next((x for x in _fdev_materials(data_dir) if x["symbol"] == sym), None)
+    if not m:
+        return {"error": "Unknown material."}
+    import ed_territory_map as tmap
+    origin = (tmap.current_route().get("here") or {}).get("name")
+    pad = act.ship().get("pad") or 1
+    count = None
+    if isinstance(have, dict):
+        count = int((have.get(sym) or {}).get("count") or 0)
+    out = {"key": "mat:" + sym, "name": m["name"], "material": True, "kind": m["kind"], "group": m["group"],
+           "grade": m["grade"], "cap": GRADE_CAP.get(m["grade"]), "have": count, "origin": origin,
+           "how": MAT_HOW[m["kind"]] if m["group"] else SPECIAL_HOW, "tradeable": bool(m["group"]),
+           "trader_economy": " or ".join("High Tech" if e == "HighTech" else e for e in TRADER_ECONOMY[m["kind"]]),
+           "traders": []}
+    if not m["group"]:
+        return out
+    if not origin:
+        out["error"] = "Your location is not known yet, so no traders were looked up."
+        return out
+    try:
+        out["traders"] = _traders(origin, m["kind"], pad)
+    except Exception as e:
+        out["error"] = f"Trader lookup failed ({str(e)[:120]})."
+    return out

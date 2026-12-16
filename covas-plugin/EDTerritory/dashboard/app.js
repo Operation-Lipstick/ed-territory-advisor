@@ -2086,16 +2086,24 @@
   function renderBrowse() {
     const box = $("#mk-browse");
     if (!box || !MK.names.length) return;
-    const pick = (c) => { $("#mk-q").value = c.name; searchCommodity(c.name); };
+    const pick = (c) => { $("#mk-q").value = c.name; searchCommodity(c.name, c); };
     const item = (c) => el("li", {}, goodStar(c), el("button", { class: "mk-good", type: "button", onclick: () => pick(c) }, c.name));
     const favs = MK.names.filter((c) => favGoods.includes(c.key));
     const types = {};
     const rares = MK.names.filter((c) => c.rare);
-    for (const c of MK.names) if (!c.rare) (types[c.category || "Other"] = types[c.category || "Other"] || []).push(c);
+    const mats = {};
+    for (const c of MK.names) {
+      if (c.material) (mats[c.category] = mats[c.category] || []).push(c);
+      else if (!c.rare) (types[c.category || "Other"] = types[c.category || "Other"] || []).push(c);
+    }
     const groups = [];
     if (favs.length) groups.push({ id: "\u2605", title: "Favorites", rows: favs });
     if (rares.length) groups.push({ id: "\u2726rare", title: "Rare goods", rows: rares });
     for (const t of Object.keys(types).sort()) groups.push({ id: t, title: t, rows: types[t] });
+    // Engineering materials last: not sold at markets, the search shows material traders for them.
+    for (const t of ["Raw materials", "Manufactured materials", "Encoded materials"]) {
+      if (mats[t]) groups.push({ id: "\u2699" + t, title: t, rows: mats[t] });
+    }
     if (browseCur && !groups.some((g) => g.id === browseCur)) browseCur = "";
     // Types in a row, left to right; the open one's commodities below, also left to right.
     const row = el("div", { class: "mk-types" }, groups.map((g) => el("button", {
@@ -2112,14 +2120,16 @@
   $("#mk-carriers").addEventListener("change", async (ev) => {
     try { await api("/api/market/carriers", { on: ev.target.checked }); }
     catch (e) { ev.target.checked = !ev.target.checked; note("#mk-note", e.message, true); return; }
-    if (MK.lastSearch) searchCommodity(MK.lastSearch);
+    if (MK.lastSearch) searchCommodity(MK.lastSearch, MK.lastPick);
   });
-  async function searchCommodity(text) {
+  async function searchCommodity(text, picked) {
     const t = (text || "").trim().toLowerCase();
     if (!t) return;
-    const hit = MK.names.find((c) => c.name.toLowerCase() === t)
+    const hit = picked || MK.names.find((c) => c.name.toLowerCase() === t)
       || MK.names.find((c) => c.name.toLowerCase().startsWith(t))
       || MK.names.find((c) => c.name.toLowerCase().includes(t));
+    if (hit && hit.material) { MK.lastSearch = text; MK.lastPick = hit; return searchMaterial(hit); }
+    MK.lastPick = null;
     const key = hit ? hit.key : t.replace(/[^a-z0-9]/g, "");
     const box = clear($("#mk-found"));
     box.append(el("p", { class: "note" }, `Looking up ${hit ? hit.name : text}...`));
@@ -2154,6 +2164,35 @@
     box.append(
       el("h3", {}, "Where to buy it, nearest first"), wider(j.buy_ly, "sells"), table(j.buy_from, "stock", "Stock"),
       el("h3", {}, "Where to sell it, best price first"), wider(j.sell_ly, "buys"), table(j.sell_to, "demand", "Demand"));
+  }
+
+  // An engineering material: no market sells it, so show what it is, how many you hold, how to get it,
+  // and the nearest material traders that take its type.
+  async function searchMaterial(m) {
+    const box = clear($("#mk-found"));
+    box.append(el("p", { class: "note" }, `Looking up ${m.name}...`));
+    let j;
+    try { j = await api("/api/market/material?key=" + encodeURIComponent(m.key)); }
+    catch (e) { clear(box).append(el("p", { class: "note err" }, e.message)); return; }
+    clear(box);
+    if (!j.name) { box.append(el("p", { class: "note err" }, j.error || "Not found.")); return; }
+    const what = `${j.kind} material, grade ${j.grade}` + (j.group ? `, ${j.group}` : "") + ".";
+    box.append(el("h3", { class: "mk-found-h" }, foundStar(j.key), j.name, el("span", { class: "mk-sub" }, what)));
+    if (j.have !== null && j.have !== undefined) {
+      box.append(el("p", { class: "plans-status" }, `You hold ${j.have}` + (j.cap ? ` of ${j.cap}.` : ".")));
+    }
+    box.append(el("p", {}, j.how));
+    if (!j.tradeable) return;
+    box.append(el("p", { class: "mk-sub" },
+      `Engineering materials are not sold at markets. A ${j.kind.toLowerCase()} material trader (at ${j.trader_economy} stations) swaps `
+      + `${j.kind.toLowerCase()} materials you hold for this one: 6 of a grade buy 1 of the next grade up, 1 buys 3 of the `
+      + "grade below, and swapping from another group costs 6 times as much."));
+    box.append(el("h3", {}, `${j.kind} material traders, nearest first` + (j.origin ? ` from ${j.origin}` : "")));
+    if (j.error) { box.append(el("p", { class: "note err" }, j.error)); return; }
+    if (!j.traders.length) { box.append(el("p", { class: "empty" }, `No ${j.kind.toLowerCase()} material trader that fits your ship among the 20 nearest traders.`)); return; }
+    box.append(el("table", { class: "grid mk-grid" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Station"), el("th", {}, "Economy"))),
+      el("tbody", {}, j.traders.map((r) => el("tr", {}, el("td", {}, placeCell(r)), el("td", {}, r.economy))))));
   }
 
   // ---------------------------------------------------------- station panel ---
