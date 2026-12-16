@@ -502,6 +502,8 @@ ul.plain li::before { content: ""; position: absolute; left: 2px; top: 12px; wid
 /* ------------------------------------------------------------- market --- */
 .mk-search { display: flex; gap: 10px; margin: 6px 0 4px; }
 .mk-search input { flex: 1; font-size: 16px; padding: 10px 14px; letter-spacing: 0.04em; }
+.mk-search .mk-opt { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; }
+.mk-search .mk-opt input { flex: none; padding: 0; width: auto; }
 .mk-filter { width: 220px; }
 h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; padding: 4px 8px; }
 .mk-grid td { vertical-align: top; }

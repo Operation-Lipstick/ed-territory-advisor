@@ -2050,7 +2050,7 @@
 
   // -------------------------------------------------------- find a commodity ---
   async function loadNames() {
-    try { MK.names = (await api("/api/market/commodities")).rows || []; } catch (e) { return; }
+    try { const r = await api("/api/market/commodities"); MK.names = r.rows || []; $("#mk-carriers").checked = !!r.carriers; } catch (e) { return; }
     const dl = clear($("#mk-names"));
     for (const c of MK.names) dl.append(el("option", { value: c.name }));
     renderBrowse();
@@ -2090,9 +2090,11 @@
     const item = (c) => el("li", {}, goodStar(c), el("button", { class: "mk-good", type: "button", onclick: () => pick(c) }, c.name));
     const favs = MK.names.filter((c) => favGoods.includes(c.key));
     const types = {};
-    for (const c of MK.names) (types[c.category || "Other"] = types[c.category || "Other"] || []).push(c);
+    const rares = MK.names.filter((c) => c.rare);
+    for (const c of MK.names) if (!c.rare) (types[c.category || "Other"] = types[c.category || "Other"] || []).push(c);
     const groups = [];
     if (favs.length) groups.push({ id: "\u2605", title: "Favorites", rows: favs });
+    if (rares.length) groups.push({ id: "\u2726rare", title: "Rare goods", rows: rares });
     for (const t of Object.keys(types).sort()) groups.push({ id: t, title: t, rows: types[t] });
     if (browseCur && !groups.some((g) => g.id === browseCur)) browseCur = "";
     // Types in a row, left to right; the open one's commodities below, also left to right.
@@ -2107,6 +2109,11 @@
     if (!favs.length) box.append(el("p", { class: "note" }, "Star a commodity to keep it in Favorites, first in the row."));
   }
 
+  $("#mk-carriers").addEventListener("change", async (ev) => {
+    try { await api("/api/market/carriers", { on: ev.target.checked }); }
+    catch (e) { ev.target.checked = !ev.target.checked; note("#mk-note", e.message, true); return; }
+    if (MK.lastSearch) searchCommodity(MK.lastSearch);
+  });
   async function searchCommodity(text) {
     const t = (text || "").trim().toLowerCase();
     if (!t) return;
@@ -2123,7 +2130,8 @@
     clear(box);
     const jk = (MK.names.find((c) => c.name.toLowerCase() === String(j.name || "").toLowerCase()) || hit || {}).key;
     box.append(el("h3", { class: "mk-found-h" }, jk ? foundStar(jk) : null, j.name, missionTag(j.mission),
-      el("span", { class: "mk-sub" }, `${j.category}. Within ${j.ly} ly of ${j.origin} (change the range in Location).`)));
+      el("span", { class: "mk-sub" }, `${j.rare ? "Rare good, " + j.category.toLowerCase() : j.category}. Within ${j.ly} ly of ${j.origin} (change the range in Location)${j.carriers ? ", fleet carriers included" : ""}.`)));
+    MK.lastSearch = text;
     if (j.at_target) {
       box.append(el("p", { class: "plans-status" },
         `${j.at_target.station}: ` + (j.at_target.sell ? `buys at ${cr(j.at_target.sell)} (wants ${cr(j.at_target.demand)})` : "does not buy it")
@@ -2138,7 +2146,7 @@
         el("thead", {}, el("tr", {}, el("th", {}, "Station"), el("th", { class: "num" }, "Price"), el("th", { class: "num" }, qtyHead),
           el("th", {}, "Alignment"))),
         el("tbody", {}, rows.map((r) => el("tr", {},
-          el("td", {}, placeCell(r)),
+          el("td", {}, placeCell(r), r.carrier ? el("span", { class: "mk-sub" }, "Fleet carrier: it can jump away") : null),
           el("td", { class: "num" }, cr(r.price), el("span", { class: "mk-sub" }, ageText(r.age_days, r.updated))),
           el("td", { class: "num" }, cr(r[qtyKey])),
           el("td", {}, alignCell(r.align))))));

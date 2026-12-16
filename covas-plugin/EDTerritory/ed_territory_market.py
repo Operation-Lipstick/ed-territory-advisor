@@ -195,7 +195,7 @@ def snapshot(data_dir: str | None = None, jdir: str | None = None) -> dict:
 
 def _fdev_rows(data_dir: str | None) -> list[dict]:
     """EDCD FDevIDs commodity and rare commodity lists (symbol, category, name), cached a week."""
-    path = core._side_file(data_dir, "commodity_names.json")
+    path = core._side_file(data_dir, "commodity_names2.json")   # 2: rows say which goods are rare
     cached = core._read_json(path, {})
     if isinstance(cached, dict) and time.time() - cached.get("t", 0) < NAMES_TTL and cached.get("rows"):
         return cached["rows"]
@@ -208,7 +208,7 @@ def _fdev_rows(data_dir: str | None) -> list[dict]:
             for r in csv.DictReader(io.StringIO(text)):
                 if r.get("symbol") and r.get("name"):
                     rows.append({"key": act._norm(r["symbol"]), "name": _clean(r["name"], 60),
-                                 "category": _cat(r.get("category"))})
+                                 "category": _cat(r.get("category")), "rare": f.startswith("rare")})
         except Exception:
             continue
     if rows:
@@ -238,10 +238,10 @@ def names(data_dir: str | None = None) -> dict[str, dict]:
             out[act._norm(n)] = {"name": _clean(n, 60).capitalize(), "category": "Other"}
             ardent.add(act._norm(n))
     for r in _fdev_rows(data_dir):
-        out[r["key"]] = {"name": r["name"], "category": _cat(r["category"])}
+        out[r["key"]] = {"name": r["name"], "category": _cat(r["category"]), **({"rare": True} if r.get("rare") else {})}
     for s in snapshot(data_dir).values():
         for it in s.get("items") or []:
-            out[it["key"]] = {"name": it["name"], "category": _cat(it["category"])}
+            out[it["key"]] = {**out.get(it["key"], {}), "name": it["name"], "category": _cat(it["category"])}
     # Ardent's spaced names are only a fallback: drop one when a real symbol has the same name, else the list shows
     # the good twice and the copy finds nothing ("hardwarediagnosticsensor" against the real "diagnosticsensor").
     real = {v["name"].lower() for k, v in out.items() if k not in ardent}
@@ -386,6 +386,15 @@ def set_radius(ly: Any, data_dir: str | None = None) -> dict:
     _save_prefs(data_dir, ly=_ly(ly))
     _reset_job()
     return {"ok": True, "ly": _ly(ly)}
+
+
+def set_carriers(on: Any, data_dir: str | None = None) -> dict:
+    _save_prefs(data_dir, carriers=bool(on))
+    return {"ok": True, "carriers": bool(on)}
+
+
+def carriers(data_dir: str | None = None) -> bool:
+    return bool(_prefs(data_dir).get("carriers"))
 
 
 def radius(data_dir: str | None = None) -> int:
@@ -648,38 +657,38 @@ def _safe_rows(system: str, hp: tuple | None) -> list[dict]:
 
 # ------------------------------------------------------------- sellers ---
 
-def _sellers(system: str, key: str, pad: int, ly: int = DEFAULT_LY) -> list[dict]:
-    url = (f"{ARDENT}/system/name/{urllib.parse.quote(system)}/commodity/name/"
-           f"{urllib.parse.quote(key)}/nearby/exports?maxDistance={int(ly)}")
-    rows = _get(url)
-    out = []
-    for r in rows if isinstance(rows, list) else []:
-        try:
-            stock, price, p = int(r.get("stock") or 0), int(r.get("buyPrice") or 0), int(r.get("maxLandingPadSize") or 0)
-        except (TypeError, ValueError):
-            continue
-        if stock <= 0 or price <= 0 or p < pad or _is_carrier(r.get("stationType")):
-            continue
-        out.append(_market_row(r, price=price, stock=stock))
-    out.sort(key=lambda r: (r["ly"], r["ls"]))
+def _nearby(way: str, system: str, keys: tuple, pad: int, ly: int, carriers: bool) -> list[dict]:
+    """Markets near a system that export (sell to you) or import (buy from you) a good. keys: the market symbol
+    and, for a rare good, its spaced name too, which is how Ardent files the home station's stock."""
+    out, seen = [], set()
+    sell = way == "exports"
+    for k in keys:
+        url = (f"{ARDENT}/system/name/{urllib.parse.quote(system)}/commodity/name/"
+               f"{urllib.parse.quote(k)}/nearby/{way}?maxDistance={int(ly)}")
+        rows = _get(url)
+        for r in rows if isinstance(rows, list) else []:
+            try:
+                qty = int((r.get("stock") if sell else r.get("demand")) or 0)
+                price = int((r.get("buyPrice") if sell else r.get("sellPrice")) or 0)
+                p = int(r.get("maxLandingPadSize") or 0)
+            except (TypeError, ValueError):
+                continue
+            if qty <= 0 or price <= 0 or p < pad or r.get("marketId") in seen:
+                continue
+            if _is_carrier(r.get("stationType")) and not carriers:
+                continue
+            seen.add(r.get("marketId"))
+            out.append(_market_row(r, price=price, stock=qty) if sell else _market_row(r, price=price, demand=qty))
+    out.sort(key=(lambda r: (r["ly"], r["ls"])) if sell else (lambda r: -r["price"]))
     return out
 
 
-def _buyers(system: str, key: str, pad: int, ly: int = DEFAULT_LY) -> list[dict]:
-    url = (f"{ARDENT}/system/name/{urllib.parse.quote(system)}/commodity/name/"
-           f"{urllib.parse.quote(key)}/nearby/imports?maxDistance={int(ly)}")
-    rows = _get(url)
-    out = []
-    for r in rows if isinstance(rows, list) else []:
-        try:
-            demand, price, p = int(r.get("demand") or 0), int(r.get("sellPrice") or 0), int(r.get("maxLandingPadSize") or 0)
-        except (TypeError, ValueError):
-            continue
-        if demand <= 0 or price <= 0 or p < pad or _is_carrier(r.get("stationType")):
-            continue
-        out.append(_market_row(r, price=price, demand=demand))
-    out.sort(key=lambda r: -r["price"])
-    return out
+def _sellers(system: str, key: str, pad: int, ly: int = DEFAULT_LY, carriers: bool = False, also: tuple = ()) -> list[dict]:
+    return _nearby("exports", system, (key, *also), pad, ly, carriers)
+
+
+def _buyers(system: str, key: str, pad: int, ly: int = DEFAULT_LY, carriers: bool = False, also: tuple = ()) -> list[dict]:
+    return _nearby("imports", system, (key, *also), pad, ly, carriers)
 
 
 def _market_row(r: dict, price: int, stock: int | None = None, demand: int | None = None) -> dict:
@@ -688,7 +697,8 @@ def _market_row(r: dict, price: int, stock: int | None = None, demand: int | Non
             "pad": _pad_text(r.get("maxLandingPadSize")), "pad_n": _pad_n(r.get("maxLandingPadSize")),
             "ls": round(float(r.get("distanceToArrival") or 0)),
             "ly": round(float(r.get("distance") or 0), 1), "price": price, "stock": stock, "demand": demand,
-            "updated": str(r.get("updatedAt") or "")[:10], "age_days": _age_days(r.get("updatedAt"))}
+            "updated": str(r.get("updatedAt") or "")[:10], "age_days": _age_days(r.get("updatedAt")),
+            "carrier": _is_carrier(r.get("stationType"))}
 
 
 # ------------------------------------------------------ station rates ---
@@ -920,13 +930,13 @@ def commodities(data_dir: str | None = None) -> list[dict]:
 WIDER_LY = (500, 1000)   # rare goods (Hardware Diagnostic Sensor: nearest station seller 263 ly out on 12-15)
 
 
-def _widen(find, origin: str, key: str, pad: int, ly: int) -> tuple[list[dict], int]:
+def _widen(find, origin: str, key: str, pad: int, ly: int, **kw) -> tuple[list[dict], int]:
     """Markets within the chosen range; when there are none, the same search out to 500 and then 1000 ly."""
-    rows = find(origin, key, pad, ly)
+    rows = find(origin, key, pad, ly, **kw)
     for far in WIDER_LY:
         if rows or far <= ly:
             break
-        rows, ly = find(origin, key, pad, far), far
+        rows, ly = find(origin, key, pad, far, **kw), far
     return rows[:12], ly
 
 
@@ -943,15 +953,17 @@ def commodity(key: str, data_dir: str | None = None, near: str | None = None) ->
         return {"error": "Your location is not known yet."}
     pad = act.ship().get("pad") or 1
     ly = radius(data_dir)
+    info = display(key, data_dir)
+    carriers = bool(_prefs(data_dir).get("carriers"))
+    also = (info["name"].lower(),) if info.get("rare") and info["name"].lower() != key else ()
     try:
-        srcs, buy_ly = _widen(_sellers, origin, key, pad, ly)
-        dsts, sell_ly = _widen(_buyers, origin, key, pad, ly)
+        srcs, buy_ly = _widen(_sellers, origin, key, pad, ly, carriers=carriers, also=also)
+        dsts, sell_ly = _widen(_buyers, origin, key, pad, ly, carriers=carriers, also=also)
     except Exception as e:
         return {"error": f"Market lookup failed ({str(e)[:120]})."}
     al = _alignments(sorted({(r["system"], r["station"]) for r in srcs + dsts}), data_dir)
     for r in srcs + dsts:
         r["align"] = al.get((r["system"], r["station"]), {})
-    info = display(key, data_dir)
     at_target = None
     if target:
         snap = snapshot(data_dir).get(str(target["market_id"]))
@@ -960,6 +972,6 @@ def commodity(key: str, data_dir: str | None = None, near: str | None = None) ->
                 at_target = {"station": target["station"], "sell": it["sell"], "demand": it["demand"],
                              "buy": it["buy"], "stock": it["stock"]}
     return {"key": key, "name": info["name"], "category": info["category"], "origin": origin, "ly": ly,
-            "buy_ly": buy_ly, "sell_ly": sell_ly,
+            "buy_ly": buy_ly, "sell_ly": sell_ly, "carriers": carriers, "rare": bool(info.get("rare")),
             "buy_from": srcs, "sell_to": dsts, "at_target": at_target,
             "mission": mission_goods().get(key) or None}

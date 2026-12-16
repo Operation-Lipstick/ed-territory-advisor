@@ -1172,7 +1172,7 @@ def _make_handler(dash: Dashboard):
                 return tmarket.system_markets(_clean(q.get("system"), 64), _clean(q.get("body"), 80),
                                               _clean(q.get("sector"), 64), dash.data_dir)
             if path == "/api/market/commodities":
-                return {"rows": tmarket.commodities(dash.data_dir)}
+                return {"rows": tmarket.commodities(dash.data_dir), "carriers": tmarket.carriers(dash.data_dir)}
             if path == "/api/market/commodity":
                 return tmarket.commodity(_clean(q.get("key"), 60), dash.data_dir, _clean(q.get("near"), 64) or None)
             if path == "/api/map/saferoute":
@@ -1320,6 +1320,8 @@ def _make_handler(dash: Dashboard):
                 return tmarket.set_sell_at(body, dash.data_dir)
             if path == "/api/market/radius":
                 return tmarket.set_radius(body.get("ly"), dash.data_dir)
+            if path == "/api/market/carriers":
+                return tmarket.set_carriers(body.get("on") is True, dash.data_dir)
             if path == "/api/market/compare":
                 side = lambda v: v if isinstance(v, dict) else {}
                 return tmarket.compare(side(body.get("a")), side(body.get("b")), dash.data_dir)
