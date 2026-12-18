@@ -168,8 +168,12 @@ class Commander:
     # -------------------------------------------------------------- journal ---
     def journal_event(self, e: dict, now: float) -> None:
         ev = e.get("event")
-        self.journal_seen = now
-        now = _event_time(e, now)   # timed facts use when it happened, not when it was read
+        t = _event_time(e, now)
+        # Lines read as they are written count from now. Old lines (read at start-up, when every commander's
+        # journal is read at once) count from when they were written, so the commander who played last is
+        # still picked after a restart, not whichever journal happened to be read last.
+        self.journal_seen = max(self.journal_seen, now if now - t < 10 else t)
+        now = t   # timed facts use when it happened, not when it was read
         if ev == "LoadGame":
             self.balance = e.get("Credits", self.balance)
             self.ship.update({"type": e.get("Ship_Localised") or e.get("Ship"), "name": e.get("ShipName"),

@@ -52,6 +52,7 @@ import ed_territory_bodies as tbodies
 import ed_territory_pilot as tpilot
 import ed_territory_sense as tsense
 import ed_territory_pad as tpad
+import ed_territory_phone as tphone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(HERE, "dashboard")
@@ -59,6 +60,10 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/index.html": ("index.html", "text/html; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+          # Home-screen app on a phone (phone access, ed_territory_phone)
+          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+          "/icon-180.png": ("icon-180.png", "image/png"),
+          "/icon-512.png": ("icon-512.png", "image/png"),
           # Territory map: the page on its own, and the module the dashboard's
           # Map section loads. three.js is vendored at a pinned version (r186).
           "/map.html": ("map.html", "text/html; charset=utf-8"),
@@ -262,6 +267,7 @@ class Dashboard:
         self._scn_cache: dict[str, tuple[float, dict]] = {}
         self._sim_lock = threading.Lock()
         self.map_cache = tmap.SnapshotCache(self.data_dir)
+        self.phone = tphone.Phone(self.data_dir)   # off until the player turns it on (Setup tab)
         self.seeder = tseed.Seeder(self.data_dir)
 
     # ----------------------------------------------------------- setup ---
@@ -309,6 +315,8 @@ class Dashboard:
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True, name="ed-territory-dash")
         self.thread.start()
+        # Phone access left on last time: point the tailnet entry at this run's port again.
+        threading.Thread(target=self.phone.resume, args=(self.port,), daemon=True, name="ed-territory-phone").start()
         # Reviews the campaign plans after each tick when that is switched on.
         self._stop = threading.Event()
         tplans.start_watcher(self.data_dir, notify=self.review_note, stop=self._stop)
@@ -953,11 +961,17 @@ def _make_handler(dash: Dashboard):
 
         def _host_ok(self) -> bool:
             host = (self.headers.get("Host") or "").lower()
+            return host in (f"127.0.0.1:{dash.port}", f"localhost:{dash.port}") or dash.phone.host_ok(host)
+
+        def _local(self) -> bool:
+            """The request came from a browser on this PC, not through phone access."""
+            host = (self.headers.get("Host") or "").lower()
             return host in (f"127.0.0.1:{dash.port}", f"localhost:{dash.port}")
 
         def _origin_ok(self) -> bool:
             origin = self.headers.get("Origin")
-            return origin is None or origin.lower() in (f"http://127.0.0.1:{dash.port}", f"http://localhost:{dash.port}")
+            return (origin is None or origin.lower() in (f"http://127.0.0.1:{dash.port}", f"http://localhost:{dash.port}")
+                    or dash.phone.origin_ok(origin.lower()))
 
         def _auth(self) -> bool:
             given = self.headers.get("X-ED-Key") or ""
@@ -1039,17 +1053,48 @@ def _make_handler(dash: Dashboard):
         def do_POST(self) -> None:
             if not self._guard():
                 return
+            path = urllib.parse.urlsplit(self.path).path
+            if path == "/api/phone/claim":   # the one call without the key: a phone trading the PC's code for it
+                body = self._body()
+                self._json(dash.phone.claim(str((body or {}).get("code") or "")[:12], dash.token))
+                return
             if not self._auth():
                 self._json({"error": "bad key"}, 401)
+                return
+            if path == "/api/phone/talk":
+                self._json(self._talk())
                 return
             body = self._body()
             if body is None:
                 self._json({"error": "bad request"}, 400)
                 return
             try:
-                self._json(self._post(urllib.parse.urlsplit(self.path).path, body))
+                self._json(self._post(path, body))
             except Exception as e:
                 self._json({"error": str(e)[:300]}, 500)
+
+        def _talk(self) -> dict:
+            """Hold-to-talk on the phone: one recorded line, turned into text here like the PC microphone's."""
+            if not dash.ears:
+                return {"error": "Talking runs in the Territory Advisor app."}
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if not (ctype.startswith("audio/") or ctype == "video/mp4"):
+                return {"error": "bad request"}
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return {"error": "bad request"}
+            if n <= 0 or n > tphone.MAX_AUDIO:
+                return {"error": "That recording is too long."}
+            raw = self.rfile.read(n)
+            try:
+                audio = tphone.decode_audio(raw)
+            except Exception as e:  # noqa: BLE001
+                return {"error": f"could not read the recording: {type(e).__name__}"}
+            if len(audio) < 16000 * 0.35:
+                return {"error": "Too short. Hold the button while you speak."}
+            dash.ears.feed(audio[: 16000 * 15])
+            return {"ok": True}
 
         def do_OPTIONS(self) -> None:  # no CORS for anyone
             self._send(403, b"forbidden", "text/plain")
@@ -1098,6 +1143,9 @@ def _make_handler(dash: Dashboard):
                 return {"team": tmap.team_positions(dash.data_dir)}
             if path == "/api/map/recs":
                 return tmap.recommendations(dash.data_dir)
+            if path == "/api/map/region":
+                import ed_territory_region as tregion
+                return tregion.plan({k: q.get(k) for k in ("center", "radius", "claim", "ls", "refresh")}, dash.data_dir)
             if path == "/api/trip":
                 return dash.trips.status(_clean(q.get("cmdr"), 40) or None) if dash.trips else {"trip": None}
             if path == "/api/map/route":
@@ -1130,6 +1178,9 @@ def _make_handler(dash: Dashboard):
             if path == "/api/voice":
                 return dash.voice.status() if dash.voice else {
                     "available": False, "text": "Voice runs in the Territory Advisor app (not inside COVAS:NEXT or EDMC)."}
+            if path == "/api/phone":
+                return dict(dash.phone.status(dash.port, check=q.get("check") == "1"), here=self._local(),
+                            talk=bool(dash.ears))
             if path == "/api/listen":
                 return dash.ears.status() if dash.ears else {
                     "available": False, "text": "Listening runs in the Territory Advisor app (not inside COVAS:NEXT or EDMC)."}
@@ -1282,6 +1333,17 @@ def _make_handler(dash: Dashboard):
                     return {"ok": dash.voice.say(_clean(body.get("text"), 400) or "")}
                 dash.voice.save(body if isinstance(body, dict) else {})
                 return dash.voice.status()
+            if path == "/api/phone":
+                action = _clean(body.get("action"), 10)
+                if action == "code":
+                    return dash.phone.new_code()
+                if not self._local():
+                    return {"error": "Phone access is switched on and off on the PC."}
+                if action == "on":
+                    return dash.phone.turn_on(dash.port)
+                if action == "off":
+                    return dash.phone.turn_off(dash.port)
+                return {"error": "bad request"}
             if path in ("/api/listen", "/api/listen/learn"):
                 if not dash.ears:
                     return {"error": "Listening runs in the Territory Advisor app."}

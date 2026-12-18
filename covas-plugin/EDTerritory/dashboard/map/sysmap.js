@@ -6,6 +6,8 @@
 // Data: GET /api/pilot/map (ed_territory_pilot.system_map). Reads only; sends no keys.
 import * as THREE from './vendor/three.module.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
+// The dashboard's root path: "" on the PC, the .../ta prefix inside the EDRC phone remote.
+const ROOT = new URL('../', import.meta.url).pathname.replace(/\/$/, '');
 
 const POLL_MS = 2000;
 // Map frame (x, y in the orbital plane, z up out of it) to three.js (y up). Units: ls / U.
@@ -348,7 +350,7 @@ export function mount(root, opts = {}) {
   async function poll() {
     let d;
     try {
-      const r = await fetch('/api/pilot/map', { headers: { 'X-ED-Key': opts.key || '' } });
+      const r = await fetch(ROOT + '/api/pilot/map', { headers: { 'X-ED-Key': opts.key || '' } });
       d = await r.json();
     } catch (e) { q('.sm-note').textContent = 'Could not read the ship: ' + e.message; return; }
     if (!d || !d.ok) { q('.sm-sys').textContent = (d && d.error) || 'No system data.'; return; }

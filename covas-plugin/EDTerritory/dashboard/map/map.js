@@ -5,6 +5,8 @@
 // Elite coordinates (x, y, z) become world (x, y, -z), so the galactic centre (+z) is up on screen.
 import * as THREE from './vendor/three.module.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
+// The dashboard's root path: "" on the PC, the .../ta prefix inside the EDRC phone remote.
+const ROOT = new URL('../', import.meta.url).pathname.replace(/\/$/, '');
 
 const SAFE = /^[A-Za-z0-9 '\-.+()]{1,64}$/;
 const GALAXY_AT = 2600;            // camera distance shown as GALAXY in the corner readout
@@ -99,6 +101,21 @@ const TEMPLATE = `
   <div class="m-row m-rchead"><button type="button" class="m-sub m-rctoggle" aria-expanded="false">Recommended <span class="m-rccount"></span></button></div>
   <div class="m-recs" hidden><p class="m-rcbasis"></p><ul class="m-rcrows"></ul>
     <div class="m-rcsec" hidden><div class="m-squadhead">Busiest sectors</div><ul class="m-rcsrows"></ul></div></div>
+  <div class="m-row m-rghead"><button type="button" class="m-sub m-rgtoggle" aria-expanded="false">Region plan <span class="m-rgcount"></span></button></div>
+  <div class="m-rg" hidden>
+    <p class="m-rg-intro">Uncolonised systems around a centre, ranked for taking the area. Distances are yours to set.</p>
+    <label class="m-safe-chk"><input type="checkbox" class="m-rg-on"> Show on the map</label>
+    <label class="m-safe-chk"><input type="checkbox" class="m-rg-only"> Only the region (hide the territory layer)</label>
+    <div class="m-row"><span class="m-lbl">Centre</span><input type="text" class="m-rg-center" placeholder="home system" maxlength="64" spellcheck="false" autocomplete="off" aria-label="Centre system"></div>
+    <div class="m-row"><span class="m-lbl">Radius</span><input type="range" class="m-rg-radius" min="10" max="100" step="5" value="40" aria-label="Region radius in light years"><span class="m-rg-rv">40 ly</span></div>
+    <div class="m-row"><span class="m-lbl">Claim</span><input type="number" class="m-rg-claim" min="1" max="50" step="0.5" value="15" aria-label="Claim range in light years"><span class="m-rg-unit">ly from a colony</span></div>
+    <div class="m-row"><span class="m-lbl">Arrival</span><input type="number" class="m-rg-ls" min="10" max="1000000" step="100" value="5000" aria-label="Arrival distance limit in light seconds"><span class="m-rg-unit">ls from the star</span></div>
+    <div class="m-row"><button type="button" class="m-rg-go">Plan the region</button><button type="button" class="m-link m-rg-fly">Fly there</button><button type="button" class="m-link m-rg-refresh" title="Download the region again from Spansh">Refresh data</button></div>
+    <p class="m-rg-sum"></p>
+    <ol class="m-rg-rows"></ol>
+    <p class="m-rg-key"><span class="k-pick">Pick</span> <span class="k-open">Open, claimable</span> <span class="k-far">Open, out of reach</span> <span class="k-ours">Ours</span> <span class="k-rival">Rival</span> <span class="k-col">Colonised</span> <span class="k-claimed">Being built</span></p>
+    <p class="m-rg-basis"></p>
+  </div>
   <div class="m-row m-bmhead"><button type="button" class="m-sub m-bmtoggle" aria-expanded="false">Bookmarks <span class="m-bmcount"></span></button></div>
   <div class="m-bms" hidden><ul class="m-bmrows"></ul><p class="m-bmempty">No bookmarks yet. Select something and press Bookmark.</p>
     <div class="m-squadbm" hidden><div class="m-squadhead">Shared by squadron</div><ul class="m-sqrows"></ul><p class="m-sqempty">Nothing shared yet.</p></div></div>
@@ -156,7 +173,10 @@ function readKey() {
     return m[1];
   }
   if (v) history.replaceState(null, '', location.pathname);
-  try { return sessionStorage.getItem('edt-key') || ''; } catch (e) { return ''; }
+  try {
+    return sessionStorage.getItem('edt-key') ||
+      (location.protocol === 'https:' ? localStorage.getItem('edt-key') || '' : '');   // phone access keeps it
+  } catch (e) { return ''; }
 }
 
 // Map links carry a view as base64url JSON: '#map/view=<code>'.
@@ -193,7 +213,7 @@ function createMap(root, opts) {
   async function api(path, body) {
     const o = { headers: { 'X-ED-Key': KEY } };
     if (body !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
-    const r = await fetch(path, o);
+    const r = await fetch(ROOT + path, o);
     if (r.status === 401) throw new Error('This window has no access key. Open the map from the dashboard, COVAS:NEXT or the command line again.');
     const j = await r.json();
     if (j && j.error && body !== undefined) throw new Error(j.error);
@@ -440,7 +460,7 @@ function createMap(root, opts) {
   // for the same key (a rebuild, or a new focus faction) wins over an older one.
   function ensureWorker() {
     if (worker) return;
-    worker = new Worker('/map/surface-worker.js');
+    worker = new Worker(ROOT + '/map/surface-worker.js');
     worker.onmessage = (ev) => {
       const m = ev.data;
       if (m.done) return;
@@ -641,6 +661,22 @@ function createMap(root, opts) {
   const recSecLines = new THREE.LineSegments(recSecGeo, new THREE.LineBasicMaterial({ color: 0xffb020, transparent: true, opacity: 0.8, depthTest: false }));
   recSecLines.renderOrder = 2; recSecLines.frustumCulled = false; recSecLines.visible = false;
   scene.add(recSecLines);
+  // Region plan: every system around the centre by status, the picks larger, our claim reach as rings.
+  const dotTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); g.arc(32, 32, 28, 0, Math.PI * 2); g.fill();
+    const t = new THREE.CanvasTexture(c); return t;
+  })();
+  const ringTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d'); g.strokeStyle = '#fff'; g.lineWidth = 7; g.beginPath(); g.arc(32, 32, 26, 0, Math.PI * 2); g.stroke();
+    return new THREE.CanvasTexture(c);
+  })();
+  const rgGeo = new THREE.BufferGeometry(), rgPickGeo = new THREE.BufferGeometry(), rgRingGeo = new THREE.BufferGeometry();
+  const rgDots = new THREE.Points(rgGeo, new THREE.PointsMaterial({ size: 8, sizeAttenuation: false, vertexColors: true, map: dotTex, transparent: true, alphaTest: 0.3, depthTest: false }));
+  const rgPicks = new THREE.Points(rgPickGeo, new THREE.PointsMaterial({ size: 20, sizeAttenuation: false, color: 0xffc24a, map: ringTex, transparent: true, alphaTest: 0.3, depthTest: false }));
+  const rgRings = new THREE.LineSegments(rgRingGeo, new THREE.LineBasicMaterial({ color: 0x5be37a, transparent: true, opacity: 0.35, depthTest: false }));
+  for (const o of [rgDots, rgPicks, rgRings]) { o.visible = false; o.frustumCulled = false; o.renderOrder = 4; scene.add(o); }
 
   function buildStars() {
     if (stars) { scene.remove(stars); stars.geometry.dispose(); stars = null; }
@@ -1732,6 +1768,132 @@ function createMap(root, opts) {
     store('edmap-recs-open', open ? '1' : '0');
   }
 
+  // ------------------------------------------------------------- region plan ---
+  const REGION_LABELS = 10;
+  const RG_COLOR = { ours: [0.36, 0.89, 0.48], rival: [1.0, 0.35, 0.29], col: [0.62, 0.62, 0.62],
+    claimed: [0.71, 0.55, 1.0], open: [0.27, 0.84, 1.0], far: [0.20, 0.40, 0.52] };
+  const region = { on: recall('edmap-rg-on') === '1', plan: null, flat: -1, busy: false, open: -1 };
+  function regionParams() {
+    const v = (sel) => q(sel).value.trim();
+    return { center: v('.m-rg-center'), radius: v('.m-rg-radius'), claim: v('.m-rg-claim'), ls: v('.m-rg-ls') };
+  }
+  function saveRegionParams() { store('edmap-rg', JSON.stringify(regionParams())); }
+  function restoreRegionParams() {
+    let p = {};
+    try { p = JSON.parse(recall('edmap-rg') || '{}') || {}; } catch (e) { p = {}; }
+    if (typeof p.center === 'string') q('.m-rg-center').value = p.center.slice(0, 64);
+    for (const [k, sel] of [['radius', '.m-rg-radius'], ['claim', '.m-rg-claim'], ['ls', '.m-rg-ls']]) if (p[k]) q(sel).value = p[k];
+    q('.m-rg-rv').textContent = `${q('.m-rg-radius').value} ly`;
+    q('.m-rg-on').checked = region.on;
+  }
+  const rgVec = (p) => new THREE.Vector3(p.x, p.y * (1 - st.flat), -p.z);
+  function buildRegion() {
+    const P = region.plan;
+    region.flat = st.flat;
+    if (!P) return;
+    const pos = [], col = [];
+    for (const s of P.systems) {
+      const k = s.k === 'open' && !s.now ? 'far' : s.k;
+      pos.push(s.x, s.y * (1 - st.flat), -s.z); col.push(...(RG_COLOR[k] || RG_COLOR.col));
+    }
+    rgGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    rgGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    const pp = [];
+    for (const pk of P.picks.slice(0, REGION_LABELS)) pp.push(pk.x, pk.y * (1 - st.flat), -pk.z);
+    rgPickGeo.setAttribute('position', new THREE.Float32BufferAttribute(pp, 3));
+    // Claim reach: a flat circle of the claim range around each of our systems, and the region's edge.
+    const seg = [], ring = (cx, cy, cz, r, n) => {
+      for (let i = 0; i < n; i++) {
+        const a0 = i / n * Math.PI * 2, a1 = (i + 1) / n * Math.PI * 2;
+        seg.push(cx + r * Math.cos(a0), cy, cz + r * Math.sin(a0), cx + r * Math.cos(a1), cy, cz + r * Math.sin(a1));
+      }
+    };
+    for (const s of P.systems) if (s.k === 'ours') ring(s.x, s.y * (1 - st.flat), -s.z, P.claim, 48);
+    ring(P.center.x, P.center.y * (1 - st.flat), -P.center.z, P.radius, 128);
+    rgRingGeo.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+    dirty = true;
+  }
+  async function planRegion(refresh) {
+    if (region.busy) return;
+    region.busy = true;
+    const go = q('.m-rg-go');
+    go.disabled = true;
+    q('.m-rg-sum').textContent = 'Planning... the first time for a centre downloads the area from Spansh (a few seconds).';
+    saveRegionParams();
+    const p = regionParams();
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(p)) if (v) qs.set(k, v);
+    if (refresh) qs.set('refresh', '1');
+    try {
+      const d = await api('/api/map/region?' + qs.toString());
+      if (!d || !d.ok) { q('.m-rg-sum').textContent = (d && d.error) || 'The plan failed.'; return; }
+      region.plan = d; region.open = -1;
+      if (!q('.m-rg-center').value.trim()) q('.m-rg-center').placeholder = d.center.n;
+      buildRegion(); renderRegion();
+      if (!region.on) setRegionOn(true);
+    } catch (e) {
+      q('.m-rg-sum').textContent = e.message;
+    } finally {
+      region.busy = false; go.disabled = false;
+    }
+  }
+  function renderRegion() {
+    const P = region.plan;
+    if (!P) return;
+    const c = P.counts;
+    q('.m-rgcount').textContent = `(${c.claimable})`;
+    q('.m-rg-sum').textContent = `Within ${P.radius} ly of ${P.center.n}: ${c.open} open systems, ${c.claimable} claimable now `
+      + `(a colony within ${P.claim} ly). Ours ${c.ours}, ${P.rival || 'rival'} ${c.rival}, others ${c.col}, being built ${c.claimed}. `
+      + `Data from ${P.fetched}.`;
+    q('.m-rg-basis').textContent = `${P.basis} ${P.credit}`;
+    const ol = q('.m-rg-rows');
+    ol.textContent = '';
+    P.picks.forEach((pk, k) => {
+      const li = document.createElement('li');
+      const go = document.createElement('button'); go.type = 'button'; go.className = 'm-link nm';
+      go.textContent = `${pk.name}`;
+      go.title = 'Fly the map there and show why';
+      const meta = document.createElement('div'); meta.className = 'meta';
+      meta.textContent = `${pk.now ? 'Claimable now' : (pk.via ? 'After ' + pk.via : 'Out of reach')}. Score ${pk.score}, ${pk.dist} ly from the centre, ${pk.bodies_in} of ${pk.bodies_all} bodies within ${P.ls} ls.`;
+      const more = document.createElement('div'); more.className = 'm-rg-more'; more.hidden = region.open !== k;
+      for (const w of pk.why) { const pp = document.createElement('p'); pp.textContent = w; more.append(pp); }
+      if (pk.unlocks.length) { const pp = document.createElement('p'); pp.textContent = 'Brings into reach: ' + pk.unlocks.join(', ') + '.'; more.append(pp); }
+      const tools = document.createElement('div'); tools.className = 'm-rg-tools';
+      const plotB = document.createElement('button'); plotB.type = 'button'; plotB.className = 'm-link'; plotB.textContent = 'Plot route';
+      plotB.addEventListener('click', () => plot(pk.name));
+      const copyB = document.createElement('button'); copyB.type = 'button'; copyB.className = 'm-link'; copyB.textContent = 'Copy name';
+      copyB.addEventListener('click', async () => { try { await navigator.clipboard.writeText(pk.name); note(`${pk.name} copied.`); } catch (e) { note(pk.name); } });
+      tools.append(plotB, copyB); more.append(tools);
+      go.addEventListener('click', () => {
+        region.open = region.open === k ? -1 : k;
+        for (const [j, el] of [...ol.querySelectorAll('.m-rg-more')].entries()) el.hidden = j !== region.open;
+        if (!region.on) setRegionOn(true);
+        if (cam === 'me') setCam('free', true);
+        flyTo(rgVec(pk), 70);
+      });
+      li.append(go, meta, more);
+      ol.append(li);
+    });
+  }
+  function setRegionOn(on) {
+    region.on = on;
+    q('.m-rg-on').checked = on;
+    store('edmap-rg-on', on ? '1' : '0');
+    if (on && !region.plan && !region.busy) planRegion(false);
+    dirty = true;
+  }
+  function flyRegion() {
+    const P = region.plan;
+    if (!P) { planRegion(false).then(() => { if (region.plan) flyRegion(); }); return; }
+    if (cam === 'me') setCam('free', true);
+    flyTo(rgVec(P.center), Math.max(120, P.radius * 2.6));
+  }
+  function setRgOpen(open) {
+    q('.m-rg').hidden = !open;
+    const t = q('.m-rgtoggle'); t.setAttribute('aria-expanded', String(open)); t.classList.toggle('open', open);
+    store('edmap-rg-open', open ? '1' : '0');
+  }
+
   function setBms(open) {
     q('.m-bms').hidden = !open;
     const t = q('.m-bmtoggle'); t.setAttribute('aria-expanded', String(open)); t.classList.toggle('open', open);
@@ -2133,6 +2295,9 @@ function createMap(root, opts) {
     if (st.hover >= 0) show.push([st.hover, 'hv']);
     // Recommendation names come after the fixed labels and step aside when they would overlap one.
     for (const i of recShown) show.push([i, 'rc', `${recIdx.get(i).verb}  ${S.n[i]}`]);
+    if (region.on && region.plan) {
+      region.plan.picks.slice(0, REGION_LABELS).forEach((pk, k) => show.push([-1, 'rg', `${k + 1}  ${pk.name}`, pk]));
+    }
     if (st.ov.systems && dist < 300) {
       // The grid scan reruns only when the view moved a real step (a quarter of the view's
       // size) and, mid-flight, at most five times a second. Close to Sol a seed can hold over
@@ -2186,7 +2351,7 @@ function createMap(root, opts) {
       if (!cls) tries++;
       // Ordinary names keep a margin around them and stop at the level's most, so the view stays readable.
       const b = [p[0] - 18, p[1] - 22, p[0] + 30 + (text || S.n[i]).length * 6.6, p[1] + 22];
-      if ((!cls || cls === 'rc') && boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) return;
+      if ((!cls || cls === 'rc' || cls === 'rg') && boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) return;
       if (!cls) plain++;
       boxes.push(b);
       label(i, n++, cls, p[0], p[1], text);
@@ -2379,6 +2544,23 @@ function createMap(root, opts) {
   if (safeCfg.on) setSafeOn(true);
   setRecsOpen(recall('edmap-recs-open') === '1');
   q('.m-rctoggle').addEventListener('click', () => setRecsOpen(q('.m-recs').hidden));
+  restoreRegionParams();
+  setRgOpen(recall('edmap-rg-open') === '1');
+  q('.m-rgtoggle').addEventListener('click', () => setRgOpen(q('.m-rg').hidden));
+  q('.m-rg-on').addEventListener('change', (e) => setRegionOn(e.target.checked));
+  q('.m-rg-go').addEventListener('click', () => planRegion(false));
+  q('.m-rg-refresh').addEventListener('click', () => planRegion(true));
+  q('.m-rg-fly').addEventListener('click', flyRegion);
+  // Only the region: turns the Systems layer off (and back on), so the plan's dots and rings stand alone.
+  q('.m-rg-only').addEventListener('change', (e) => {
+    const cb = q('[data-ov=systems]');
+    if (cb && cb.checked === e.target.checked) { cb.checked = !e.target.checked; cb.dispatchEvent(new Event('change', { bubbles: true })); }
+    if (e.target.checked && !region.on) setRegionOn(true);
+  });
+  q('.m-rg-radius').addEventListener('input', (e) => { q('.m-rg-rv').textContent = `${e.target.value} ly`; });
+  for (const sel of ['.m-rg-radius', '.m-rg-claim', '.m-rg-ls']) q(sel).addEventListener('change', () => { if (region.plan) planRegion(false); else saveRegionParams(); });
+  q('.m-rg-center').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); planRegion(false); } });
+  if (region.on) planRegion(false);
   q('.m-bmtoggle').addEventListener('click', () => { const open = q('.m-bms').hidden; setBms(open); if (open) loadBookmarks(true); });
   if (recall('edmap-bms-open') === '1') setBms(true);
   q('.m-hist-range').addEventListener('input', (ev) => setHistory(Number(ev.target.value) || 0));
@@ -2581,6 +2763,8 @@ function createMap(root, opts) {
     if (stars) stars.visible = st.ov.systems;
     plane.visible = st.ov.grid;
     recSecLines.visible = st.ov.recs && recs.sectors.length > 0;
+    if (region.on && region.plan && region.flat !== st.flat) buildRegion();
+    rgDots.visible = rgPicks.visible = rgRings.visible = region.on && !!region.plan;
     const size = Math.min(Math.max(dist * 8, 400), 200000);
     plane.position.set(controls.target.x, 0, controls.target.z); plane.scale.set(size, 1, size);
     plane.updateMatrixWorld();

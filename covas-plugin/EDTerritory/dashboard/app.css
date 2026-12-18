@@ -431,6 +431,7 @@ ul.plain li::before { content: ""; position: absolute; left: 2px; top: 12px; wid
   .top { height: auto; flex-wrap: wrap; padding: 10px 16px; }
   .readout { flex-wrap: wrap; }
   .frame { display: flex; flex-direction: column; height: auto; }
+  .frame > * { flex: none; }   /* the section menu was squeezed to a sliver */
   .tabs { flex-direction: row; overflow-x: auto; padding: 8px 16px; border-right: 0; border-bottom: 1px solid var(--line-faint); }
   .tabs-foot { display: none; }
   .main { padding: 14px 16px; overflow: visible; }
@@ -667,3 +668,74 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
 /* ------------------------------------------------------------ game keys --- */
 .game-keys { margin: 10px 14px 0; color: var(--text-dim); font-size: 10px; letter-spacing: 0.1em; line-height: 1.5; white-space: normal; }
 .game-keys:empty { display: none; }
+
+/* ----------------------------------------------------------- phone access --- */
+.pair { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+  padding: 24px; background: rgba(3, 4, 5, 0.97); }
+.pair-box { width: 100%; max-width: 380px; padding: 20px; border: 1px solid var(--line-dim); background: var(--bg2); }
+.pair-box h1 { margin: 0 0 10px; font-size: 20px; color: var(--text-hi); }
+.pair-box p { line-height: 1.45; }
+.pair-form { display: flex; gap: 8px; margin: 14px 0 6px; }
+.pair-form input { flex: 1; min-width: 0; font: 24px var(--mono); letter-spacing: 0.3em; text-align: center; }
+.ph-code { font: 18px var(--mono); color: var(--text-hi); }
+.ph-url { font-family: var(--mono); color: var(--blue); overflow-wrap: anywhere; user-select: all; }
+.ph-url:empty { display: none; }
+.ph-steps { padding-left: 20px; line-height: 1.5; color: var(--text); }
+.speak-here { margin-left: auto; font-size: 12px; }
+html.phone body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+html.phone input, html.phone select, html.phone textarea { font-size: 16px; }   /* iPhone zooms in on smaller inputs */
+html.phone .mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  min-width: 44px; min-height: 44px; }
+html.phone .btn, html.phone .tab, html.phone .grp { min-height: 40px; }
+/* On a phone the comms panel is a bar pinned to the bottom: the command box and the mic always in reach,
+   the log opens with a tap on its head. */
+@media (max-width: 900px) {
+  html.phone body { padding-bottom: calc(118px + env(safe-area-inset-bottom)); }
+  html.phone .comms { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; height: auto; max-height: 70vh;
+    padding-bottom: env(safe-area-inset-bottom); background: var(--bg); box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.6); }
+  html.phone .comms-log, html.phone .cmd-hint { display: none; }
+  html.phone .comms.open .comms-log { display: block; flex: none; height: 50vh; }
+  html.phone .tabs { align-items: center; }
+  html.phone .comms-head { cursor: pointer; padding: 8px 16px; }
+  html.phone .comms-head::after { content: "Show"; font-size: 11px; letter-spacing: 0.1em; color: var(--text-dim); }
+  html.phone .comms.open .comms-head::after { content: "Hide"; }
+  html.phone .cmd .mic { min-width: 52px; min-height: 52px; }
+}
+
+/* Inside the EDRC phone remote: a Remote button at the start of the top bar goes back to the ship controls. */
+.edrc-back { flex: none; min-height: 44px; margin-right: 10px; }
+.edrc-back[hidden] { display: none; }
+
+/* Phone held sideways (landscape, little height): sections in a rail down the left, the page scrolls on its
+   own in the rest, and comms slides in from the right on the Comms button instead of covering the bottom. */
+.comms-fab { display: none; }
+@media (orientation: landscape) and (max-height: 520px) {
+  html.phone body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; padding-bottom: 0; }
+  html.phone .top { flex: none; height: 46px; flex-wrap: nowrap; gap: 12px; padding: 0 12px; }
+  html.phone .brand-mark, html.phone .brand-sub, html.phone .readout { display: none; }
+  html.phone .brand-name { font-size: 13px; }
+  html.phone .strip { flex: none; padding: 0 12px; gap: 16px; overflow-x: auto; }
+  html.phone .frame { display: grid; grid-template-columns: 132px minmax(0, 1fr); flex: 1; min-height: 0; height: auto; }
+  html.phone .frame > * { min-height: 0; }
+  html.phone .tabs { flex-direction: column; align-items: stretch; overflow-x: hidden; overflow-y: auto; gap: 2px;
+    padding: 6px 0; border-right: 1px solid var(--line-faint); border-bottom: 0; }
+  html.phone .grp { font-size: 12px; letter-spacing: 0.12em; padding: 10px 10px; }
+  html.phone #game-keys, html.phone .tabs-foot { display: none; }
+  html.phone .main { overflow-y: auto; padding: 10px 14px 72px; }
+  html.phone .subtabs { gap: 0 14px; margin-bottom: 10px; }
+  html.phone .vh { font-size: 15px; margin-bottom: 8px; }   /* the page tab above already names it */
+  html.phone body.map-on .main { padding: 0; overflow: hidden; }   /* the map fills what is left */
+  html.phone body.map-on .subtabs { padding: 0 14px; }
+  html.phone body.map-on #map-root.edmap { min-height: 0; }
+  html.phone .edmap.sysmap { height: calc(100vh - 150px); height: calc(100dvh - 150px); }
+  html.phone .comms { position: fixed; top: 0; bottom: 0; left: auto; right: 0; width: min(440px, 62vw); height: auto;
+    max-height: none; z-index: 40; border-top: 0; border-left: 1px solid var(--line-dim); box-shadow: -8px 0 24px rgba(0, 0, 0, 0.6);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0;
+    display: flex; flex-direction: column; transform: translateX(105%); transition: transform 0.18s; }
+  html.phone .comms.open { transform: none; }
+  html.phone .comms.open .comms-log { display: block; flex: 1; height: auto; min-height: 0; }
+  html.phone .comms-fab { display: flex; align-items: center; position: fixed; z-index: 35; min-height: 44px;
+    right: calc(env(safe-area-inset-right) + 12px); bottom: calc(env(safe-area-inset-bottom) + 12px); }
+  html.phone .comms.open ~ .comms-fab, html.phone body:has(.comms.open) .comms-fab { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { html.phone .comms { transition: none; } }

@@ -249,3 +249,32 @@
 .edmap .m-labels span.stn { color: #6fd2ff; }
 .edmap .m-labels span.star { color: #fff; }
 .edmap .m-labels span.ring { color: var(--m-dim); font-family: var(--m-mono); font-size: 10px; }
+
+/* Region plan: open systems around a centre, ranked for claiming. Amber picks, like the recommendations. */
+.edmap .m-labels span.rg { color: #ffc24a; font-weight: 600; }
+.edmap .m-rghead { margin-bottom: 4px; }
+.edmap .m-rg { margin: 0 0 8px; font-size: 12px; }
+.edmap .m-rg-intro, .edmap .m-rg-sum, .edmap .m-rg-basis { margin: 2px 0 6px; color: var(--m-dim); }
+.edmap .m-rg-sum { color: var(--m-hi); }
+.edmap .m-rg input[type=number], .edmap .m-rg input[type=text] { width: 7em; background: transparent; color: var(--m-hi);
+  border: 1px solid var(--m-line-faint); padding: 2px 4px; font: inherit; }
+.edmap .m-rg input[type=text] { width: 14em; }
+.edmap .m-rg input[type=range] { flex: 1; min-width: 6em; }
+.edmap .m-rg-unit, .edmap .m-rg-rv { color: var(--m-dim); margin-left: 6px; white-space: nowrap; }
+.edmap .m-rg-go { margin-right: 8px; }
+.edmap .m-rg-rows { list-style: decimal; margin: 0; padding: 0 0 0 22px; max-height: 40vh; overflow-y: auto; }
+.edmap .m-rg-rows li { padding: 3px 0; border-top: 1px solid var(--m-line-faint); }
+.edmap .m-rg-rows .nm { text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edmap .m-rg-rows .meta { color: var(--m-dim); font-size: 11px; }
+.edmap .m-rg-more p { margin: 2px 0; color: var(--m-hi); }
+.edmap .m-rg-tools { display: flex; gap: 12px; margin-top: 2px; }
+.edmap .m-rg-key { margin: 6px 0 2px; color: var(--m-dim); font-size: 11px; line-height: 1.6; }
+.edmap .m-rg-key span { margin-right: 10px; white-space: nowrap; }
+.edmap .m-rg-key span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: 0; }
+.edmap .m-rg-key .k-pick::before { background: transparent; border: 2px solid #ffc24a; width: 6px; height: 6px; }
+.edmap .m-rg-key .k-open::before { background: #46d6ff; }
+.edmap .m-rg-key .k-far::before { background: #336685; }
+.edmap .m-rg-key .k-ours::before { background: #5be37a; }
+.edmap .m-rg-key .k-rival::before { background: #ff5a4a; }
+.edmap .m-rg-key .k-col::before { background: #9e9e9e; }
+.edmap .m-rg-key .k-claimed::before { background: #b58cff; }

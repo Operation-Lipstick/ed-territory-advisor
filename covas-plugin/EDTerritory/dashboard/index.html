@@ -2,16 +2,24 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#030405">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Territory">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
 <title>Territory Command</title>
 <link rel="stylesheet" href="app.css">
-<link rel="stylesheet" href="/map/map.css">
+<link rel="stylesheet" href="map/map.css">
 <script src="app.js" defer></script>
 </head>
 <body>
 <div class="scan" aria-hidden="true"></div>
 
 <header class="top">
+  <button type="button" class="btn edrc-back" id="edrc-back" hidden>Remote</button>
   <div class="brand">
     <span class="brand-mark" aria-hidden="true"></span>
     <div>
@@ -671,6 +679,24 @@
         <button class="btn ghost" type="button" id="su-recheck">Check again</button>
         <button class="btn" type="button" id="su-done">Finish setup</button>
         <span class="note" id="su-note"></span>
+      </div>
+
+      <div class="block" id="ph-block">
+        <h2>Phone <small>this dashboard on your iPhone, over your own Tailscale network</small></h2>
+        <p class="ct-line" id="ph-line" role="status"></p>
+        <div class="inline">
+          <button class="btn" type="button" id="ph-toggle" hidden>Turn phone access on</button>
+          <button class="btn ghost" type="button" id="ph-pair" hidden>Pair a phone</button>
+          <span class="ph-code" id="ph-code"></span>
+        </div>
+        <p class="ph-url" id="ph-url"></p>
+        <ol class="ph-steps" id="ph-steps" hidden>
+          <li>On the iPhone, open the Tailscale app and make sure it is connected to the same account as this PC.</li>
+          <li>Open the link above in Safari.</li>
+          <li>Press Pair a phone here, and type the 6-digit code on the phone.</li>
+          <li>In Safari, tap Share, then Add to Home Screen. It then opens like an app and stays paired.</li>
+          <li>Hold the mic button to talk to your ship; tick Speak here to hear replies on the phone.</li>
+        </ol>
       </div>
     </section>
 

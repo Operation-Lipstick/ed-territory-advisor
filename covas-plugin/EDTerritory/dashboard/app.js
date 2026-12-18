@@ -7,14 +7,25 @@
   // ------------------------------------------------------------ key ---
   let KEY = "";
   let pageVersion = "";   // the version this page was loaded with
+  // Phone access (tailnet https) instead of a browser on the PC: the key is kept on the phone, so the
+  // home-screen app opens without pairing again.
+  const PHONE = location.protocol === "https:";
+  // Opened inside the EDRC phone remote: edremote serves this page under .../ta/ and adds the key on the PC,
+  // so the page holds no key and never pairs. BASE is that path prefix ("" on the PC).
+  const BASE = (/^(.*\/ta)\//.exec(location.pathname) || [null, ""])[1];
+  const EDRC = !!BASE;
+  if (EDRC) { KEY = "edrc"; history.replaceState(null, "", location.pathname); }
   const m =/[#&]k=([A-Za-z0-9_-]{32,})/.exec(location.hash);
   if (m) {
     KEY = m[1];
     try { sessionStorage.setItem("edt-key", KEY); } catch (e) { /* private window */ }
     history.replaceState(null, "", location.pathname);
-  } else {
+  } else if (!EDRC) {
     try { KEY = sessionStorage.getItem("edt-key") || ""; } catch (e) { KEY = ""; }
+    if (!KEY && PHONE) try { KEY = localStorage.getItem("edt-key") || ""; } catch (e) { KEY = ""; }
   }
+  if (PHONE) document.documentElement.classList.add("phone");
+  if (EDRC) document.documentElement.classList.add("edrc");
 
   // ---------------------------------------------------------- helpers ---
   const $ = (s, r = document) => r.querySelector(s);
@@ -45,11 +56,41 @@
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
     }
-    const r = await fetch(path, opts);
-    if (r.status === 401) throw new Error("This window has no access key. Open the dashboard from COVAS:NEXT or the command line again.");
+    const r = await fetch(BASE + path, opts);
+    if (r.status === 401) {
+      if (PHONE && !EDRC) { showPair("This phone is not paired, or the PC made a new key."); throw new Error("Not paired."); }
+      throw new Error("This window has no access key. Open the dashboard from COVAS:NEXT or the command line again.");
+    }
     const j = await r.json();
     if (j && j.error) throw new Error(j.error);
     return j;
+  }
+
+  // Pairing a phone: the PC's Setup tab shows a 6-digit code for 5 minutes; the phone trades it for the key.
+  function showPair(why) {
+    if ($("#pair")) return;
+    const input = el("input", { inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", pattern: "[0-9]*",
+                                placeholder: "000000", "aria-label": "Pairing code" });
+    const msg = el("p", { class: "note", role: "status" }, why || "");
+    const form = el("form", { class: "pair-form" }, input, el("button", { class: "btn", type: "submit" }, "Pair"));
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      msg.textContent = "Pairing...";
+      try {
+        const r = await fetch(BASE + "/api/phone/claim", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                    body: JSON.stringify({ code: input.value.trim() }) });
+        const j = await r.json();
+        if (!j.key) { msg.textContent = j.error || "Pairing failed."; return; }
+        try { localStorage.setItem("edt-key", j.key); sessionStorage.setItem("edt-key", j.key); } catch (e) { /* ignore */ }
+        location.reload();
+      } catch (e) { msg.textContent = "Could not reach the PC: " + e.message; }
+    });
+    document.body.append(el("div", { class: "pair", id: "pair", role: "dialog", "aria-label": "Pair this phone" },
+      el("div", { class: "pair-box" },
+        el("h1", {}, "Pair this phone"),
+        el("p", {}, "On the PC, open Territory Command, go to App, then Setup, and press Pair a phone. Type the 6-digit code here."),
+        form, msg)));
+    input.focus();
   }
 
   let toastTimer = 0;
@@ -437,7 +478,7 @@
     $("#su-done").hidden = !d.first_run;
     if (d.rows.some((r) => r.checking) && $("#v-setup").classList.contains("on")) suTimer = setTimeout(loadSetup, 2000);
   }
-  loaders.setup = loadSetup;
+  loaders.setup = () => { loadSetup(); loadPhone(true); };
   $("#su-recheck").addEventListener("click", () => setupAct({ action: "recheck" }, "Checked again."));
   $("#su-done").addEventListener("click", () => setupAct({ action: "done" }, "Setup finished. This page stays under Setup."));
 
@@ -717,7 +758,7 @@
     loadPilot();
     loadPadSettings();
     if (sysMap) return;
-    sysMap = import("/map/sysmap.js").then((m) => m.mount($("#pl-map"), { key: KEY }))
+    sysMap = import(BASE + "/map/sysmap.js").then((m) => m.mount($("#pl-map"), { key: KEY }))
       .catch((err) => { sysMap = null; $("#pl-map").textContent = "The system map could not load: " + err.message; });
   };
   setInterval(() => { if ($("#v-pilot").classList.contains("on")) loadPilot(); }, 2000);
@@ -2501,7 +2542,7 @@
   let mapInst = null;
   loaders.map = () => {
     if (mapInst) return;
-    mapInst = import("/map/map.js").then((m) => m.mount($("#map-root"), { embedded: true, key: KEY }))
+    mapInst = import(BASE + "/map/map.js").then((m) => m.mount($("#map-root"), { embedded: true, key: KEY }))
       .catch((err) => { mapInst = null; $("#map-root").textContent = "The map could not load: " + err.message; });
   };
   $("#map-root").addEventListener("edmap:action", (e) => {
@@ -2618,11 +2659,13 @@
       r.lines.forEach((l) => {
         if (l.id <= S.commsAfter) return;
         S.commsAfter = l.id;
+        if (S.commsPrimed && PHONE) phoneSpeak(l);
         const [cls, label] = WHO[l.who] || ["system", l.who];
         log.append(el("div", { class: "msg " + cls },
           el("div", { class: "who" }, label, el("time", {}, l.utc)),
           el("div", { class: "body" }, l.text)));
       });
+      S.commsPrimed = true;   // lines from before the page opened are not read aloud
       while (log.childElementCount > 300) log.firstElementChild.remove();
       if (r.lines.length && atBottom) log.scrollTop = log.scrollHeight;
     } catch (e) { /* shown by the overview poll */ }
@@ -2740,7 +2783,8 @@
   // voice: the browser's own speech recognition (Edge and Chrome)
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const mic = $("#mic");
-  if (!SR) { mic.disabled = true; mic.title = "Speech input needs Edge or Chrome"; }
+  if (PHONE) phoneTalk(mic);
+  else if (!SR) { mic.disabled = true; mic.title = "Speech input needs Edge or Chrome"; }
   else {
     let rec = null;
     mic.addEventListener("click", () => {
@@ -2771,6 +2815,124 @@
   }
   document.addEventListener("keydown", (e) => {
     if (e.ctrlKey && e.code === "Space" && !mic.disabled) { e.preventDefault(); mic.click(); }
+  });
+
+  // -------------------------------------------------------------- phone ---
+  // Hold the mic button to talk: the phone records one line, the PC turns it into text with its own speech model
+  // and acts on it like a line said into the PC's microphone.
+  function phoneTalk(btn) {
+    btn.title = "Hold to talk";
+    btn.setAttribute("aria-label", "Hold to talk");
+    if (!navigator.mediaDevices || !window.MediaRecorder) { btn.disabled = true; btn.title = "This browser cannot record"; return; }
+    let rec = null, chunks = [], started = 0, stream = null, holding = false;
+    const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
+    async function start(ev) {
+      ev.preventDefault();
+      if (rec) return;
+      holding = true;
+      try {
+        stream = stream || await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      } catch (e) { toast("Microphone: " + e.message, true); return; }
+      if (window.speechSynthesis) speechSynthesis.cancel();
+      chunks = [];
+      rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = async () => {
+        const held = Date.now() - started;
+        const blob = new Blob(chunks, { type: (rec && rec.mimeType) || type || "audio/mp4" });
+        rec = null;
+        btn.classList.remove("on");
+        if (held < 400) { toast("Hold the button while you speak."); return; }
+        try {
+          const r = await fetch(BASE + "/api/phone/talk", { method: "POST", body: blob,
+            headers: { "X-ED-Key": KEY, "Content-Type": blob.type.split(";")[0] || "audio/mp4" } });
+          const j = await r.json();
+          if (j.error) toast(j.error, true); else { toast("Sent. Working out what you said."); setTimeout(pollComms, 1500); }
+        } catch (e) { toast("Could not send: " + e.message, true); }
+      };
+      started = Date.now();
+      rec.start();
+      btn.classList.add("on");
+      if (navigator.vibrate) navigator.vibrate(15);
+      if (!holding) rec.stop();   // let go while the microphone was still opening
+    }
+    function stop(ev) { if (ev) ev.preventDefault(); holding = false; if (rec && rec.state !== "inactive") rec.stop(); }
+    btn.addEventListener("pointerdown", start);
+    btn.addEventListener("pointerup", stop);
+    btn.addEventListener("pointercancel", stop);
+    btn.addEventListener("pointerleave", stop);
+    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  // Replies read aloud on the phone (the phone's own voice), when "Speak here" is ticked.
+  const SPEAK_WHO = new Set(["ship", "advisor", "alert"]);
+  function phoneSpeakOn() { try { return localStorage.getItem("edt-speak") === "1"; } catch (e) { return false; } }
+  function phoneSpeak(l) {
+    if (!phoneSpeakOn() || !window.speechSynthesis || !SPEAK_WHO.has(l.who)) return;
+    const u = new SpeechSynthesisUtterance(String(l.text).slice(0, 600));
+    u.lang = "en-US";
+    speechSynthesis.speak(u);
+  }
+  if (PHONE) {
+    const box = el("input", { type: "checkbox", id: "speak-here" });
+    box.checked = phoneSpeakOn();
+    box.addEventListener("change", () => {
+      try { localStorage.setItem("edt-speak", box.checked ? "1" : "0"); } catch (e) { /* ignore */ }
+      // iPhone only lets a page speak after a tap has started speech once
+      if (box.checked && window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance("Speaking here."));
+      if (!box.checked && window.speechSynthesis) speechSynthesis.cancel();
+    });
+    const head = $(".comms-head");
+    head.append(el("label", { class: "check speak-here" }, box, " Speak here"));
+    const toggleComms = (focus) => {
+      const c = $(".comms");
+      c.classList.toggle("open");
+      const open = c.classList.contains("open");
+      fab.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) { const log = $("#comms-log"); log.scrollTop = log.scrollHeight; if (focus) $("#cmd").focus(); }
+    };
+    head.addEventListener("click", (ev) => {
+      if (ev.target.closest(".speak-here")) return;
+      toggleComms(false);
+    });
+    // Phone held sideways: comms is a panel that slides in from the right, opened by this button, so the
+    // page gets the whole height.
+    const fab = el("button", { type: "button", class: "btn comms-fab", "aria-label": "Comms", "aria-expanded": "false" }, "Comms");
+    fab.addEventListener("click", () => toggleComms(true));
+    document.body.append(fab);
+    $("#cmd-hint").textContent = "Hold the mic to talk. The PC hears it with its own speech model and acts on it as your own words.";
+  }
+
+  // Setup: phone access (switched on and off on the PC; a code pairs each phone).
+  async function loadPhone(check) {
+    let d;
+    try { d = await api("/api/phone" + (check ? "?check=1" : "")); } catch (e) { note("#ph-line", e.message, true); return; }
+    const on = d.enabled;
+    $("#ph-toggle").textContent = on ? "Turn phone access off" : "Turn phone access on";
+    $("#ph-toggle").hidden = !d.here;
+    $("#ph-pair").hidden = !on;
+    $("#ph-url").textContent = on ? d.url : "";
+    $("#ph-steps").hidden = !on;
+    let line;
+    if (!d.tailscale) line = "Tailscale is not installed on this PC. Phone access goes through your own Tailscale network.";
+    else if (!on) line = "Off. Turn it on to use this dashboard on your phone over your Tailscale network (never the open internet).";
+    else if (d.funnel) line = "Funnel is on for this port, which would put the dashboard on the internet. Turn it off.";
+    else if (d.serving === false) line = "On, but Tailscale is not serving it right now. Turn it off and on again.";
+    else line = "On. Any phone signed in to your Tailscale network can open the link; it still needs a pairing code once.";
+    if (d.note) line += " " + d.note;
+    note("#ph-line", line, !!(d.note || d.funnel || d.serving === false));
+    $("#ph-code").textContent = d.code ? `Code ${d.code}, good for ${Math.max(1, Math.round(d.code_seconds / 60))} min` : "";
+  }
+  $("#ph-toggle").addEventListener("click", async () => {
+    const on = $("#ph-toggle").textContent.includes(" on");
+    $("#ph-toggle").disabled = true;
+    try { const r = await api("/api/phone", { action: on ? "on" : "off" }); if (r.error) note("#ph-line", r.error, true); else loadPhone(true); }
+    catch (e) { note("#ph-line", e.message, true); }
+    $("#ph-toggle").disabled = false;
+  });
+  $("#ph-pair").addEventListener("click", async () => {
+    try { const r = await api("/api/phone", { action: "code" }); if (r.error) toast(r.error, true); loadPhone(false); }
+    catch (e) { toast(e.message, true); }
   });
 
   // ------------------------------------------------------------ controls ---
@@ -3033,8 +3195,19 @@
     document.body.classList.add("has-strip");
   }
 
+  // Back to the EDRC remote: the remote shows this page in a frame over itself and closes it on this message.
+  if (EDRC) {
+    const back = $("#edrc-back");
+    back.hidden = false;
+    back.addEventListener("click", () => {
+      if (window.parent !== window) window.parent.postMessage({ edrc: "close-territory" }, location.origin);
+      else history.back();
+    });
+  }
+
   // -------------------------------------------------------------- start ---
   (async () => {
+    if (!KEY && PHONE) { showPair(""); return; }
     if (!KEY) { setLink(false, "This window has no access key. Open the dashboard from COVAS:NEXT (say 'open the dashboard') or run ed_territory.py dashboard."); return; }
     try {
       const sel = $("#camp-form").elements.strategy;
