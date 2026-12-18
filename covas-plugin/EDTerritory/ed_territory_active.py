@@ -273,6 +273,112 @@ def hold(jdir: str | None = None) -> dict[str, int]:
     return out
 
 
+BUILD_DAYS = 120          # how far back the journal is read for construction sites
+
+
+def _station_label(name: Any, localised: Any = None) -> str:
+    """'$EXT_PANEL_ColonisationShip; Whitford Gateway' -> 'Colonisation ship: Whitford Gateway'."""
+    n = str(localised or name or "").strip()
+    if n.startswith("$EXT_PANEL_ColonisationShip"):
+        return "Colonisation ship: " + n.split(";", 1)[-1].strip()
+    return n
+
+
+def builds(jdir: str | None = None, now: float | None = None) -> dict:
+    """Construction sites (colony ships, orbital and surface construction sites) from the journal: for each, every
+    commodity with the amount needed, delivered, still to bring, in your hold and the percentage, and the build's
+    total. The game's ColonisationConstructionDepot event (written while docked at a site and on its market screen)
+    carries the whole list; the newest one per site wins. Progress is delivered tonnes over needed tonnes, the same
+    figure the game shows. Sites in systems whose claim was released are left out."""
+    jdir = jdir or core.journal_dir()
+    now = now or time.time()
+    files = sorted(glob.glob(os.path.join(jdir, "Journal.*.log")), key=os.path.getmtime)
+    cutoff = now - BUILD_DAYS * 86400
+    last: dict[int, dict] = {}
+    where: dict[int, dict] = {}
+    gave: dict[int, dict[str, int]] = {}
+    released: dict[str, float] = {}
+    claimed: dict[str, float] = {}
+    for path in files:
+        try:
+            if os.path.getmtime(path) < cutoff:
+                continue
+            fh = open(path, encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        cmdr = None
+        with fh:
+            for line in fh:
+                if '"event":"Colonisation' not in line and '"event":"Docked"' not in line and '"event":"LoadGame"' not in line \
+                        and '"event":"Commander"' not in line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                e = ev.get("event")
+                if e in ("LoadGame", "Commander"):
+                    cmdr = _clean(ev.get("Commander") or ev.get("Name"), 60) or cmdr
+                elif e == "Docked" and ev.get("MarketID"):
+                    where[int(ev["MarketID"])] = {"station": _clean(_station_label(ev.get("StationName"), ev.get("StationName_Localised")), 120),
+                                                  "system": _clean(ev.get("StarSystem"), 80), "type": _clean(ev.get("StationType"), 40)}
+                elif e == "ColonisationConstructionDepot" and ev.get("MarketID"):
+                    ev["_cmdr"] = cmdr
+                    last[int(ev["MarketID"])] = ev
+                elif e == "ColonisationContribution" and ev.get("MarketID"):
+                    g = gave.setdefault(int(ev["MarketID"]), {})
+                    for c in ev.get("Contributions") or []:
+                        if isinstance(c, dict):
+                            k = _commodity_key(c.get("Name"))
+                            try:
+                                g[k] = g.get(k, 0) + int(c.get("Amount") or 0)
+                            except (TypeError, ValueError):
+                                pass
+                elif e == "ColonisationSystemClaimRelease":
+                    released[_norm(ev.get("StarSystem"))] = _ts(ev.get("timestamp"))
+                elif e == "ColonisationSystemClaim":
+                    claimed[_norm(ev.get("StarSystem"))] = _ts(ev.get("timestamp"))
+    held = hold(jdir)
+    out = []
+    for mid, ev in last.items():
+        w = where.get(mid, {})
+        sysn = _norm(w.get("system"))
+        if sysn and released.get(sysn, 0) > claimed.get(sysn, 0):
+            continue
+        rows = []
+        for r in ev.get("ResourcesRequired") or []:
+            if not isinstance(r, dict):
+                continue
+            try:
+                need, got = int(r.get("RequiredAmount") or 0), int(r.get("ProvidedAmount") or 0)
+            except (TypeError, ValueError):
+                continue
+            if need <= 0:
+                continue
+            k = _commodity_key(r.get("Name"))
+            rows.append({"name": _clean(r.get("Name_Localised") or k, 60), "key": k, "need": need, "done": min(got, need),
+                         "left": max(0, need - got), "pct": round(100.0 * min(got, need) / need, 1),
+                         "in_hold": held.get(k, 0), "price": r.get("Payment"), "yours": gave.get(mid, {}).get(k, 0)})
+        if not rows:
+            continue
+        need = sum(r["need"] for r in rows)
+        done = sum(r["done"] for r in rows)
+        rows.sort(key=lambda r: (r["left"] == 0, -r["left"]))
+        t = _ts(ev.get("timestamp"))
+        out.append({"market_id": mid, "station": w.get("station") or f"Construction site {mid}", "system": w.get("system"),
+                    "type": w.get("type"), "need": need, "done": done, "left": need - done,
+                    "pct": round(100.0 * done / need, 2) if need else 0.0,
+                    "game_pct": round(100.0 * float(ev.get("ConstructionProgress") or 0), 2),
+                    "complete": bool(ev.get("ConstructionComplete")), "failed": bool(ev.get("ConstructionFailed")),
+                    "read_at": ev.get("timestamp"), "age_h": round((now - t) / 3600, 1) if t else None,
+                    "read_by": ev.get("_cmdr"), "commodities": rows,
+                    "goods_done": sum(1 for r in rows if r["left"] == 0)})
+    out.sort(key=lambda b: (b["complete"] or b["failed"], -(_ts(b["read_at"]) or 0)))
+    return {"builds": out, "in_hold": sum(held.values()),
+            "note": "From the newest construction status in your journal: it updates each time you dock at a site or "
+                    "open its market, so dock or reopen it to refresh. Delivered counts everyone's deliveries."}
+
+
 def active(jdir: str | None = None, now: float | None = None) -> list[dict]:
     """Missions you carry now, oldest first, from the journal."""
     jdir = jdir or core.journal_dir()

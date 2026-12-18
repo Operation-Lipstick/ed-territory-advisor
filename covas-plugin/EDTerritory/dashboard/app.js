@@ -129,6 +129,9 @@
   }
 
   // ------------------------------------------------------------ state ---
+  // "$EXT_PANEL_ColonisationShip; Whitford Gateway" (a colony ship in the journal) -> "Colonisation ship: Whitford Gateway".
+  const stationName = (n) => (typeof n === "string" && n.startsWith("$EXT_PANEL_ColonisationShip")
+    ? "Colonisation ship: " + n.split(";").slice(1).join(";").trim() : n);
   const S = { overview: null, camp: {}, strategies: {}, commsAfter: 0, sim: null, replay: null };
 
   // -------------------------------------------------------------- tabs ---
@@ -145,8 +148,97 @@
     $$(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + tab));
     try { localStorage.setItem("edt-tab", tab); } catch (e) { /* ignore */ }
     document.body.classList.toggle("map-on", tab === "map");
+    document.body.classList.remove("ios-comms");
+    iosMark();
+    if (!$("#ph-sheet").hidden) closeSheet();
     if (loaders[tab]) loaders[tab]();
   }
+  // ------------------------------------------------------- phone layout ---
+  // On a narrow screen: a tab bar along the bottom for the sections and Comms, the page's name in the nav bar once
+  // its large title scrolls away, and the ship status in a sheet from the state at the right of the nav bar.
+  const IOS_ICONS = {
+    territory: '<path d="M6 21V4h11l-2.5 4L17 12H6"/>',
+    nav: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2.2 4.8-4.8 2.2 2.2-4.8z"/>',
+    ship: '<path d="M12 3l7 17-7-4-7 4z"/>',
+    app: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+    comms: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
+  };
+  function iosIcon(k) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.innerHTML = IOS_ICONS[k] || "";
+    return svg;
+  }
+  for (const g of $$(".tabs .grp")) {
+    $("#ios-tabbar").append(el("button", { class: "ios-tab", type: "button", "data-grp": g.dataset.grp, onclick: () => g.click() },
+      iosIcon(g.dataset.grp), el("span", {}, g.textContent)));
+  }
+  $("#ios-tabbar").append(el("button", { class: "ios-tab", type: "button", "data-grp": "comms",
+    onclick: () => setComms(!document.body.classList.contains("ios-comms")) }, iosIcon("comms"), el("span", {}, "Comms")));
+  function setComms(on) {
+    document.body.classList.toggle("ios-comms", on);
+    iosMark();
+    if (on) { const log = $("#comms-log"); log.scrollTop = log.scrollHeight; }
+  }
+  function iosMark() {
+    const comms = document.body.classList.contains("ios-comms");
+    const cur = $(".tab.on");
+    const grp = cur ? cur.dataset.grp : "";
+    $$(".ios-tab").forEach((b) => {
+      const on = comms ? b.dataset.grp === "comms" : b.dataset.grp === grp;
+      b.classList.toggle("on", on);
+      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
+    const vh = $(".view.on .vh");
+    $("#ios-title").textContent = comms ? "Comms" : (vh ? vh.textContent : (cur ? cur.textContent : ""));
+    iosScroll();
+  }
+  // The small title in the nav bar shows once the page's large title has gone under the bars.
+  function iosScroll() {
+    const vh = $(".view.on .vh"), bar = $(".subtabs");
+    const under = vh && bar ? vh.getBoundingClientRect().bottom < bar.getBoundingClientRect().bottom : !vh;
+    document.body.classList.toggle("ios-small", under);
+  }
+  window.addEventListener("scroll", iosScroll, { passive: true });
+
+  // Ship status sheet: what the desktop shows in the strip and the readout, as rows.
+  function openSheet() {
+    const sh = clear($("#ph-sheet"));
+    const row = (k, v, cls) => el("li", { class: "ios-row" }, el("span", { class: "ios-k" }, k), el("span", { class: "ios-v" + (cls ? " " + cls : "") }, v));
+    const strip = $("#strip");
+    const ship = [];
+    const st = $(".s-state", strip);
+    const stv = st && !strip.hidden ? st.textContent : "No game data yet";
+    ship.push(row("State", stv.charAt(0).toUpperCase() + stv.slice(1)));
+    if (!strip.hidden) {
+      for (const it of $$(".s-item", strip)) {
+        const v = $(".s-v", it);
+        ship.push(row($(".s-k", it).textContent, v.textContent, [...v.classList].filter((c) => c !== "s-v").map((c) => "ios-" + c).join(" ")));
+      }
+      for (const a of $$(".s-alert", strip)) ship.push(el("li", { class: "ios-row ios-alert" }, a.textContent));
+    }
+    const adv = $$(".readout > div").map((d) => row($("dt", d).textContent, $("dd", d).textContent));
+    const panel = el("div", { class: "ios-sheet" },
+      el("div", { class: "ios-sheet-head" }, el("h2", {}, "Ship status"),
+        el("button", { class: "btn ghost small ios-done", type: "button", onclick: closeSheet }, "Close")),
+      el("ul", { class: "ios-list" }, ...ship),
+      el("div", { class: "ios-gname" }, "Advisor"),
+      el("ul", { class: "ios-list" }, ...adv));
+    sh.append(panel);
+    sh.onclick = (e) => { if (e.target === sh) closeSheet(); };
+    sh.hidden = false;
+    document.body.classList.add("ph-sheet-open");
+    $("#ios-status").setAttribute("aria-expanded", "true");
+    $(".ios-done", sh).focus();
+  }
+  function closeSheet() {
+    $("#ph-sheet").hidden = true;
+    document.body.classList.remove("ph-sheet-open");
+    $("#ios-status").setAttribute("aria-expanded", "false");
+  }
+  $("#ios-status").addEventListener("click", () => ($("#ph-sheet").hidden ? openSheet() : closeSheet()));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#ph-sheet").hidden) closeSheet(); });
   $$(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
   $$(".grp").forEach((g) => g.addEventListener("click", () => {
     const first = $(`.tab[data-grp="${g.dataset.grp}"]`);
@@ -187,16 +279,21 @@
   function renderSide() {
     $$(".fav").forEach((f) => f.remove());
     const reset = $("#menu-reset");
+    // Groups in the saved order; each starred page sits right under its own group, in the order it was starred.
+    const starred = layout.side.filter((id) => id.startsWith("p:")).map((id) => id.slice(2));
     for (const id of layout.side) {
-      let node;
-      if (id.startsWith("g:")) node = $(`.grp[data-grp="${id.slice(2)}"]`);
-      else {
-        const p = id.slice(2);
-        node = el("button", { class: "fav", type: "button", "data-tab": p, title: "Starred page", onclick: () => show(p) }, tabOf(p).textContent);
-      }
+      if (!id.startsWith("g:")) continue;
+      const g = id.slice(2), node = $(`.grp[data-grp="${g}"]`);
       node.draggable = true;
       node.dataset.id = id;
       menuNav.insertBefore(node, reset);
+      for (const p of starred) {
+        if (tabOf(p).dataset.grp !== g) continue;
+        const f = el("button", { class: "fav", type: "button", "data-tab": p, "data-grp": g, title: "Starred page", onclick: () => show(p) }, tabOf(p).textContent);
+        f.draggable = true;
+        f.dataset.id = "p:" + p;
+        menuNav.insertBefore(f, reset);
+      }
     }
     for (const g of GROUPS) {
       for (const p of (layout.pages[g] || [])) { const t = tabOf(p); if (t && t.dataset.grp === g) menuBar.append(t.parentElement); }
@@ -228,7 +325,7 @@
     $("#menu-reset").hidden = true;
   }
   function readOrder(box) {
-    if (box === menuNav) layout.side = $$(".tabs [data-id]").map((n) => n.dataset.id);
+    if (box === menuNav) { layout.side = $$(".tabs [data-id]").map((n) => n.dataset.id); saveMenu(); renderSide(); return; }   // starred pages follow their group
     else {
       const cur = $(".tab.on");
       const g = cur && cur.dataset.grp;
@@ -782,7 +879,7 @@
     S.camp = o.campaign || {};
     const ctx = o.context || {};
     $("#ro-system").textContent = ctx.system || S.camp.home_system || "Unknown";
-    $("#ro-station").textContent = ctx.station || "In space";
+    $("#ro-station").textContent = stationName(ctx.station) || "In space";
     $("#ro-tick").textContent = o.tick ? o.tick + " UTC" : "Unknown";
     const lv = o.live || {};
     const feed = $("#ro-feed");
@@ -1627,6 +1724,7 @@
 
   async function loadMissions() {
     setSafe(!!safeCfg().on);
+    loadBuilds();
     loadActive();             // on top of the tab, and its market lookup is the slow part
     let b;
     try { b = await api("/api/missions"); } catch (e) { note("#ms-note", e.message, true); return; }
@@ -1693,6 +1791,66 @@
     return h ? `${h} h ${m} min left` : `${m} min left`;
   }
   const fmt = (n) => Number(n || 0).toLocaleString();
+  // Builds: every construction site in the journal, with each commodity's needed, delivered, left and percentage.
+  const pctText = (p) => (p >= 100 ? "100" : p >= 10 ? p.toFixed(0) : p.toFixed(1)) + "%";
+  const pctBar = (p, done) => el("div", { class: "bar-cell" },
+    el("div", { class: "bar" + (done ? " blue" : "") }, el("i", { style: `width:${Math.min(100, Math.max(0, p))}%` })),
+    el("b", {}, pctText(p)));
+  async function loadBuilds() {
+    const op = clear($("#bd-rows"));
+    let b;
+    try { b = await api("/api/builds"); } catch (e) { note("#bd-note", e.message, true); return; }
+    note("#bd-note", b.note || "");
+    if (!b.builds.length) { op.append(el("li", { class: "empty" }, "No construction sites in your journal yet. Dock at a colony ship or construction site to read what it needs.")); return; }
+    for (const s of b.builds) {
+      const state = s.complete ? "complete" : s.failed ? "failed" : `${pctText(s.pct)} built`;
+      const age = s.age_h === null ? "" : s.age_h < 1 ? "read just now" : s.age_h < 48 ? `read ${Math.round(s.age_h)} h ago` : `read ${Math.round(s.age_h / 24)} days ago`;
+      const li = el("li", {},
+        el("div", { class: "p-head" },
+          el("span", { class: "p-name" }, s.station),
+          el("span", { class: "p-state " + (s.complete ? "won" : s.failed ? "hurt" : "") }, state),
+          el("span", { class: "p-meta" }, [s.system, age, s.read_by ? `by ${s.read_by}` : ""].filter(Boolean).join(", "))),
+        el("div", { class: "bd-total" }, pctBar(s.pct, s.complete)),
+        el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Total "),
+          `${fmt(s.done)} of ${fmt(s.need)} t delivered, ${fmt(s.left)} t left. ${s.goods_done} of ${s.commodities.length} commodities done.`
+          + (Math.abs(s.game_pct - s.pct) > 0.5 ? ` The game shows ${pctText(s.game_pct)}.` : "")));
+      const tb = el("table", { class: "ac-mk bd-mk" }, el("thead", {}, el("tr", {},
+        ["Commodity", "Needed", "Delivered", "Left", "Complete", "In your hold", "You gave"].map((h) => el("th", {}, h)))));
+      const body = el("tbody");
+      for (const r of s.commodities) {
+        const tr = el("tr", { class: r.left === 0 ? "bd-done" : "" },
+          el("td", {}, el("button", { class: "bd-good", type: "button",
+            title: `Markets near ${s.system} that sell ${r.name}`, onclick: () => buildSellers(r, s) }, r.name)), el("td", { class: "num" }, fmt(r.need)), el("td", { class: "num" }, fmt(r.done)),
+          el("td", { class: "num" }, r.left ? fmt(r.left) : "done"),
+          el("td", { class: "bd-pct" }, pctBar(r.pct, r.left === 0)),
+          el("td", { class: "num" + (r.in_hold && r.left ? " bd-hold" : "") }, r.in_hold ? fmt(r.in_hold) : ""),
+          el("td", { class: "num" }, r.yours ? fmt(r.yours) : ""));
+        body.append(tr);
+      }
+      tb.append(body);
+      li.append(tb);
+      op.append(li);
+    }
+  }
+  // Click a commodity: the market side panel opens with that good's markets around the build, as in the Market tab.
+  async function buildSellers(r, s) {
+    const d = $("#mk-station");
+    d.hidden = false;
+    const closeBtn = el("button", { class: "btn ghost small", type: "button", onclick: () => { d.hidden = true; } }, "Close");
+    const body = el("div", {}, el("p", { class: "note" }, `Looking up ${r.name} near ${s.system}. The first lookup of a good can take half a minute.`));
+    clear(d).append(el("div", { class: "mk-dhead" }, el("div", {}, el("h2", {}, r.name),
+      el("p", { class: "mk-sub" }, `For ${s.station}, ${s.system}: ${fmt(r.done)} of ${fmt(r.need)} delivered, ${r.left ? fmt(r.left) + " still needed" : "done"}`
+        + (r.in_hold ? `, ${fmt(r.in_hold)} in your hold` : "") + ".")), closeBtn), body);
+    let j;
+    try { j = await api(`/api/market/commodity?key=${encodeURIComponent(r.key)}&near=${encodeURIComponent(s.system || "")}`); }
+    catch (e) { clear(body).append(el("p", { class: "note err" }, e.message)); return; }
+    if (d.hidden) return;
+    clear(body);
+    if (j.error) { body.append(el("p", { class: "note err" }, j.error)); return; }
+    commodityView(body, j, MK.names && MK.names.find((c) => c.key === r.key));
+  }
+  $("#bd-refresh").addEventListener("click", loadBuilds);
+
   async function loadActive() {
     const op = clear($("#ms-open"));
     op.append(el("li", { class: "empty" }, "Reading your missions and looking up markets."));
@@ -1829,10 +1987,23 @@
     return el("span", { class: "mk-mission", title: tip }, m.length > 1 ? `Mission x${m.length}` : "Mission");
   }
 
-  function goodCell(r) {
-    return [el("div", { class: "mk-good" }, r.name, missionTag(r.mission)), el("span", { class: "mk-sub" }, r.category)];
+  // A good one of your unfinished builds (colony ship or construction site) still needs.
+  function buildTag(b) {
+    if (!b || !b.length) return null;
+    const tip = b.map((x) => `${x.site}${x.system ? ", " + x.system : ""}: ${cr(x.left)} still needed`).join("\n");
+    return el("span", { class: "mk-build", title: tip }, b.length > 1 ? `Build x${b.length}` : "Build");
   }
 
+  function goodCell(r) {
+    return [el("div", { class: "mk-good" }, r.name, missionTag(r.mission), buildTag(r.build)), el("span", { class: "mk-sub" }, r.category)];
+  }
+
+  // Plot a route to a market's system from any market list or panel (the safe route when safe routes are on).
+  function plotBtn(system) {
+    if (!system) return null;
+    return el("button", { class: "btn small mk-plot", type: "button", title: `Plot a route to ${system}`,
+      onclick: (e) => { e.stopPropagation(); activePlot(system); } }, safeCfg().on ? "Safe route" : "Plot route");
+  }
   function stationLink(r) {
     return el("button", { class: "mk-link", type: "button", title: "Show this station's rates",
       onclick: () => openStation(r.market_id, r.system, r.station) }, r.station);
@@ -1856,7 +2027,7 @@
   function placeCell(r) {
     return el("div", { class: "mk-place" }, stationLink(r),
       el("span", { class: "mk-sub" }, [r.system, `${r.ly} ly`, `${fmtNum(r.ls)} ls`, padText(r)].filter(Boolean).join(", ")),
-      padWarn(r.pad_n));
+      padWarn(r.pad_n), plotBtn(r.system));
   }
 
   function fillCats(sel, cats) {
@@ -1940,6 +2111,8 @@
           detail ? `${where}. Prices from ${detail.source}, ${ageText(detail.age_days, detail.updated)}.` : where), padWarn(pn));
         chosen.append(left);
         if (detail) chosen.append(alignCell(detail.align));
+        const sy = (detail && detail.system) || r.system;
+        if (sy) chosen.append(el("div", { class: "mk-chosen-plot" }, plotBtn(sy)));
       },
     };
     return ctl;
@@ -2075,7 +2248,7 @@
     if (!rows.length) tb.append(el("tr", {}, el("td", { colspan: "4", class: "empty" }, "No goods match.")));
     for (const r of rows) {
       tb.append(el("tr", { class: r.mission ? "mk-has-mission" : "" },
-        el("td", {}, el("div", { class: "mk-good" }, r.name, missionTag(r.mission))),
+        el("td", {}, el("div", { class: "mk-good" }, r.name, missionTag(r.mission), buildTag(r.build))),
         el("td", {}, el("span", { class: "mk-sub" }, r.category)),
         el("td", { class: "num" }, cr(r.buy)), el("td", { class: "num" }, cr(r.stock))));
     }
@@ -2179,10 +2352,14 @@
     catch (e) { clear(box).append(el("p", { class: "note err" }, e.message)); return; }
     if (j.error) { clear(box).append(el("p", { class: "note err" }, j.error)); return; }
     clear(box);
-    const jk = (MK.names.find((c) => c.name.toLowerCase() === String(j.name || "").toLowerCase()) || hit || {}).key;
-    box.append(el("h3", { class: "mk-found-h" }, jk ? foundStar(jk) : null, j.name, missionTag(j.mission),
-      el("span", { class: "mk-sub" }, `${j.rare ? "Rare good, " + j.category.toLowerCase() : j.category}. Within ${j.ly} ly of ${j.origin} (change the range in Location)${j.carriers ? ", fleet carriers included" : ""}.`)));
     MK.lastSearch = text;
+    commodityView(box, j, hit);
+  }
+  // One commodity's markets, as the Market tab shows them: where to buy, nearest first, and where to sell.
+  function commodityView(box, j, hit) {
+    const jk = (MK.names.find((c) => c.name.toLowerCase() === String(j.name || "").toLowerCase()) || hit || {}).key;
+    box.append(el("h3", { class: "mk-found-h" }, jk ? foundStar(jk) : null, j.name, missionTag(j.mission), buildTag(j.build),
+      el("span", { class: "mk-sub" }, `${j.rare ? "Rare good, " + j.category.toLowerCase() : j.category}. Within ${j.ly} ly of ${j.origin} (change the range in Location)${j.carriers ? ", fleet carriers included" : ""}.`)));
     if (j.at_target) {
       box.append(el("p", { class: "plans-status" },
         `${j.at_target.station}: ` + (j.at_target.sell ? `buys at ${cr(j.at_target.sell)} (wants ${cr(j.at_target.demand)})` : "does not buy it")
@@ -2202,9 +2379,9 @@
           el("td", { class: "num" }, cr(r[qtyKey])),
           el("td", {}, alignCell(r.align))))));
     };
-    box.append(
+    box.append(...[   // a range note only when the search had to go further out (null otherwise, which append would print)
       el("h3", {}, "Where to buy it, nearest first"), wider(j.buy_ly, "sells"), table(j.buy_from, "stock", "Stock"),
-      el("h3", {}, "Where to sell it, best price first"), wider(j.sell_ly, "buys"), table(j.sell_to, "demand", "Demand"));
+      el("h3", {}, "Where to sell it, best price first"), wider(j.sell_ly, "buys"), table(j.sell_to, "demand", "Demand")].filter(Boolean));
   }
 
   // An engineering material: no market sells it, so show what it is, how many you hold, how to get it,
@@ -2262,7 +2439,7 @@
         el("thead", {}, el("tr", {}, el("th", {}, "Commodity"), el("th", {}, "Type"),
           el("th", { class: "num" }, sells ? "Price" : "It pays"), el("th", { class: "num" }, sells ? "Stock" : "Demand"))),
         el("tbody", {}, rows.filter(ok).map((i) => el("tr", {},
-          el("td", {}, i.name, missionTag(i.mission)), el("td", {}, el("span", { class: "mk-sub" }, i.category)),
+          el("td", {}, i.name, missionTag(i.mission), buildTag(i.build)), el("td", {}, el("span", { class: "mk-sub" }, i.category)),
           el("td", { class: "num" }, cr(sells ? i.buy : i.sell)), el("td", { class: "num" }, cr(sells ? i.stock : i.demand))))));
       clear(body).append(
         el("h3", {}, `It sells (${j.sells.length})`), tbl(j.sells, true),
@@ -2272,7 +2449,7 @@
     const side = { market_id: j.market_id, station: j.station, system: j.system, pad_n: j.pad_n };
     // DOM append() prints null as the word "null", so leave the line out instead.
     d.append(
-      el("div", { class: "mk-dhead" }, el("div", {}, el("h2", {}, j.station), el("p", { class: "mk-sub" }, j.system)), closeBtn),
+      el("div", { class: "mk-dhead" }, el("div", {}, el("h2", {}, j.station), el("p", { class: "mk-sub" }, j.system)), plotBtn(j.system), closeBtn),
       alignCell(a),
       ...(j.pad_n || j.type ? [el("p", { class: "mk-sub" }, [j.type, j.body ? `on ${j.body}` : null, padText(j)].filter(Boolean).join(", "))] : []),
       ...(padWarn(j.pad_n) ? [padWarn(j.pad_n)] : []),
@@ -2386,7 +2563,8 @@
     if (!j || !p) { box.hidden = true; return; }
     const closeBtn = el("button", { class: "btn ghost small", type: "button", onclick: () => { MK.place = null; MK.sys = null; box.hidden = true; } }, "Close");
     const kind = p.kind === "sector" ? "Sector" : p.kind === "body" ? `${p.star ? "Star" : "Planet"} in ${p.system}` : "System";
-    box.append(el("div", { class: "mk-dhead" }, el("div", {}, el("h3", { class: "mk-sys-h" }, p.name), el("span", { class: "mk-sub" }, kind)), closeBtn));
+    box.append(el("div", { class: "mk-dhead" }, el("div", {}, el("h3", { class: "mk-sys-h" }, p.name), el("span", { class: "mk-sub" }, kind)),
+      p.kind === "sector" ? null : plotBtn(p.kind === "body" ? p.system : p.name), closeBtn));
     if (j.error) { box.append(el("p", { class: "note err" }, j.error)); return; }
     const all = j.rows || [];
     const fit = (r) => !r.pad_n || !MK.ship || !MK.ship.known || r.pad_n >= MK.ship.pad;
@@ -2418,7 +2596,7 @@
         el("td", {}, padText(r) || "Pad: not known", padWarn(r.pad_n)),
         el("td", { class: "num" }, `${fmtNum(r.ls)} ls`),
         el("td", {}, r.faction || el("span", { class: "mk-sub" }, "not known")),
-        el("td", {}, el("button", { class: "btn small", type: "button", onclick: () => setLocation(r) }, "View market"))))));
+        el("td", { class: "mk-acts" }, el("button", { class: "btn small", type: "button", onclick: () => setLocation(r) }, "View market"), plotBtn(r.system))))));
     const space = rows.filter((r) => !r.surface), surf = rows.filter((r) => r.surface);
     if (space.length) box.append(el("h3", {}, `In space (${space.length})`), table(space));
     if (surf.length) box.append(el("h3", {}, `On the surface (${surf.length})`), table(surf));
@@ -3173,7 +3351,7 @@
     const item = (k, v, cls) => (v === null || v === undefined || v === "") ? null
       : el("span", { class: "s-item" }, el("span", { class: "s-k" }, k), el("span", { class: "s-v" + (cls ? " " + cls : "") }, v));
     const kids = [el("span", { class: "s-state" + (stale ? " s-stale" : "") }, stale ? "Game not running" : (s.state || "Unknown"))];
-    const place = [s.station || s.settlement || s.body, s.system].filter(Boolean).join(", ");
+    const place = [stationName(s.station) || s.settlement || s.body, s.system].filter(Boolean).join(", ");
     kids.push(item("At", place));
     kids.push(item("Ship", s.ship));
     if (s.fuel_t !== null && s.fuel_t !== undefined) {
@@ -3185,7 +3363,7 @@
     if (s.hull !== null && s.hull !== undefined && s.hull < 0.999) kids.push(item("Hull", Math.round(s.hull * 100) + "%", s.hull < 0.6 ? "bad" : "warn"));
     if (s.next_system) kids.push(item("Next", s.next_system + (s.next_class ? " (" + s.next_class + ")" : "") +
       (s.route_left ? ", " + s.route_left + (s.route_left === 1 ? " jump" : " jumps") + " left" : "")));
-    else if (s.destination) kids.push(item("Target", s.destination));
+    else if (s.destination) kids.push(item("Target", stationName(s.destination)));
     if (s.target) kids.push(item("Locked", s.target + (s.target_legal ? " (" + s.target_legal + ")" : ""), s.target_legal === "Wanted" ? "warn" : ""));
     if (!stale && s.screen && s.screen !== "cockpit") kids.push(item("Screen", s.screen));
     if (s.legal && s.legal !== "Clean") kids.push(item("Legal", s.legal, "warn"));
@@ -3193,6 +3371,12 @@
     clear(box).append(...kids.filter(Boolean));
     box.hidden = false;
     document.body.classList.add("has-strip");
+    // the phone's nav bar shows the state; the rest is in its sheet
+    const pill = $("#ios-status");
+    const stt = stale ? "Offline" : (s.state || "Status");
+    $("#ios-status-t").textContent = stt.charAt(0).toUpperCase() + stt.slice(1);
+    pill.classList.toggle("stale", stale);
+    pill.classList.toggle("alert", !stale && (Object.keys(s.alerts || {}).length > 0 || (s.hull !== null && s.hull !== undefined && s.hull < 0.6)));
   }
 
   // Back to the EDRC remote: the remote shows this page in a frame over itself and closes it on this message.

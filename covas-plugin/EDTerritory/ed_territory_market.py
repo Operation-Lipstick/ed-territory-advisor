@@ -288,9 +288,37 @@ def mission_goods(jdir: str | None = None) -> dict[str, list[dict]]:
     return out
 
 
+_BUILD_CACHE: dict = {"at": 0.0, "goods": {}}
+
+
+def build_goods(jdir: str | None = None) -> dict[str, list[dict]]:
+    """Commodity key -> the unfinished builds (colony ships, construction sites) that still need it.
+    Read from the journal at most every 20 seconds: market lists ask for it on every row set."""
+    import time as _t
+    if _t.time() - _BUILD_CACHE["at"] < 20 and jdir is None:
+        return _BUILD_CACHE["goods"]
+    out: dict[str, list[dict]] = {}
+    try:
+        bs = act.builds(jdir).get("builds") or []
+    except Exception:
+        bs = []
+    for b in bs:
+        if b.get("complete") or b.get("failed"):
+            continue
+        for c in b.get("commodities") or []:
+            if c.get("left"):
+                out.setdefault(c["key"], []).append({"site": b.get("station"), "system": b.get("system"),
+                                                     "left": c["left"], "pct": c.get("pct")})
+    if jdir is None:
+        _BUILD_CACHE.update(at=_t.time(), goods=out)
+    return out
+
+
 def _mark(rows: list[dict], goods: dict) -> None:
+    bg = build_goods()
     for r in rows:
         r["mission"] = goods.get(r["key"]) or None
+        r["build"] = bg.get(r["key"]) or None
 
 
 # -------------------------------------------------------- docked / prefs ---
@@ -821,7 +849,7 @@ def compare(a: dict, b: dict, data_dir: str | None = None) -> dict:
                      "b_buy": b_buy, "b_stock": y.get("stock") or 0, "b_sell": b_sell, "b_demand": y.get("demand") or 0,
                      "ab": (b_sell - a_buy) if a_buy and b_sell else None,
                      "ba": (a_sell - b_buy) if b_buy and a_sell else None,
-                     "mission": goods.get(k) or None})
+                     "mission": goods.get(k) or None, "build": build_goods().get(k) or None})
     pa, pb = act.system_pos(sa["system"], data_dir), act.system_pos(sb["system"], data_dir)
     head = lambda s: {k: s.get(k) for k in ("market_id", "station", "system", "source", "updated", "age_days", "align",
                                              "pad", "pad_n")}
@@ -974,7 +1002,7 @@ def commodity(key: str, data_dir: str | None = None, near: str | None = None) ->
     return {"key": key, "name": info["name"], "category": info["category"], "origin": origin, "ly": ly,
             "buy_ly": buy_ly, "sell_ly": sell_ly, "carriers": carriers, "rare": bool(info.get("rare")),
             "buy_from": srcs, "sell_to": dsts, "at_target": at_target,
-            "mission": mission_goods().get(key) or None}
+            "mission": mission_goods().get(key) or None, "build": build_goods().get(key) or None}
 
 
 # ------------------------------------------------- engineering materials ---

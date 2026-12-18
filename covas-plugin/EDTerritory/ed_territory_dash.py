@@ -1213,6 +1213,8 @@ def _make_handler(dash: Dashboard):
                 return tbodies.tour(dash.data_dir, _clean(q.get("system"), 64) or None, tg)
             if path == "/api/bodies":
                 return tbodies.report(dash.data_dir, _clean(q.get("system"), 64) or None)
+            if path == "/api/builds":
+                return tactive.builds()
             if path == "/api/active":
                 return tactive.board(dash.data_dir, markets=q.get("markets") != "0")
             if path == "/api/market/best":

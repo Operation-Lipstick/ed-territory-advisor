@@ -152,9 +152,12 @@ body.has-strip.has-update .frame { height: calc(100% - 134px); }
 .star:focus-visible { outline: 1px solid var(--blue); }
 .fav {
   font: inherit; text-align: left; cursor: pointer; white-space: nowrap; color: var(--text); background: transparent; border: 0;
-  padding: 7px 14px 7px 26px; text-transform: uppercase; letter-spacing: 0.14em; font-size: 12px;
-  border-left: 3px solid transparent;
+  padding: 5px 14px 5px 32px; text-transform: uppercase; letter-spacing: 0.14em; font-size: 11px;
+  border-left: 3px solid transparent; position: relative; color: var(--text-dim);
 }
+/* A starred page is a sub-item of its group: indented under it, with a short branch line. */
+.fav::before { content: ""; position: absolute; left: 18px; top: 50%; width: 8px; border-top: 1px solid var(--line-dim); }
+.fav:hover { color: var(--text); }
 .fav:hover { background: var(--glass); border-left-color: var(--line-dim); }
 .fav.on { color: var(--line); border-left-color: var(--line); }
 .fav:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
@@ -578,6 +581,10 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
   color: var(--ink); background: var(--blue); vertical-align: 2px; cursor: help;
 }
 .mk-has-mission td:first-child { box-shadow: inset 3px 0 0 var(--blue); }
+.mk-build {
+  display: inline-block; margin-left: 8px; padding: 0 6px; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--ink); background: #ffd138; vertical-align: 2px; cursor: help;
+}
 .mk-subtabs { margin: 18px 0 4px; gap: 10px; }
 .mk-subtabs .ac-cat { font-size: 13px; padding: 8px 18px; }
 .mk-subtabs { margin: 6px 0 18px; padding-bottom: 12px; border-bottom: 1px solid var(--line-faint); }
@@ -739,3 +746,125 @@ html.phone .btn, html.phone .tab, html.phone .grp { min-height: 40px; }
   html.phone .comms.open ~ .comms-fab, html.phone body:has(.comms.open) .comms-fab { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { html.phone .comms { transition: none; } }
+
+/* Builds (construction sites) */
+.bd-rows .bd-total { margin: 6px 0 2px; max-width: 520px; }
+.bd-rows .bd-total .bar { height: 12px; }
+.bd-mk td.num, .bd-mk th:nth-child(n+2):not(:nth-child(5)) { text-align: right; font-variant-numeric: tabular-nums; }
+.bd-mk td.bd-pct { min-width: 180px; }
+.bd-mk td.bd-pct .bar { min-width: 80px; height: 8px; }
+.bd-mk tr.bd-done td { color: var(--text-dim); }
+.bd-mk td.bd-hold { color: var(--text-hi); }
+.bd-mk .bd-good { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left;
+  text-decoration: underline; text-decoration-color: var(--line-faint); text-underline-offset: 3px; }
+.bd-mk .bd-good:hover, .bd-mk .bd-good:focus-visible { color: var(--text-hi); text-decoration-color: var(--line); outline: none; }
+
+/* Plot route buttons in market lists and panels */
+.mk-place .mk-plot { display: block; margin-top: 4px; }
+.mk-dhead .mk-plot { flex: none; align-self: flex-start; }
+.mk-acts { white-space: nowrap; }
+.mk-acts .btn + .btn { margin-left: 6px; }
+.mk-chosen-plot { margin-top: 6px; }
+
+/* ------------------------------------------------------- phone portrait --- */
+/* On a narrow screen the page keeps the game's look but takes a phone's shape: a top bar with the page's name and
+   the ship's state, the section's pages in a row under it, a tab bar along the bottom for the sections and Comms,
+   and panels that rise from the bottom (ship status, the market panel). */
+.ios-title, .ios-status, .ios-tabbar, .ph-sheet { display: none; }
+@media (max-width: 700px) {
+  :root { --ios-bar: 54px; --ios-nav: 48px; --ios-top: calc(var(--ios-nav) + env(safe-area-inset-top)); }
+  html { -webkit-text-size-adjust: 100%; }
+  html:root body { padding-bottom: 0; overflow: auto; }
+  .brand, .readout, .strip, .tabs, .update-bar .upd-ops .ghost { display: none !important; }
+
+  /* top bar */
+  .top { position: sticky; top: 0; z-index: 40; display: grid; grid-template-columns: minmax(70px, 1fr) auto minmax(70px, 1fr);
+    align-items: center; gap: 8px; height: auto; min-height: var(--ios-top); flex-wrap: nowrap;
+    padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 10px) 0 calc(env(safe-area-inset-left) + 10px);
+    background: rgba(3, 4, 5, 0.94); border-bottom: 1px solid var(--line-dim); }
+  .edrc-back { grid-column: 1; justify-self: start; margin: 0; min-height: 36px; padding: 0 12px; font-size: 11px; }
+  .ios-title { display: block; grid-column: 2; min-width: 0; max-width: 42vw; text-align: center; color: var(--line);
+    text-transform: uppercase; letter-spacing: 0.2em; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    opacity: 0; transition: opacity 0.15s; }
+  body.ios-small .ios-title, body.ios-comms .ios-title { opacity: 1; }
+  .ios-status { display: inline-flex; grid-column: 3; justify-self: end; align-items: center; gap: 7px; min-height: 44px; max-width: 36vw;
+    padding: 0 2px; font: inherit; font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--blue);
+    background: none; border: 0; cursor: pointer; white-space: nowrap; }
+  .ios-status::before { content: ""; flex: none; width: 7px; height: 7px; background: var(--blue); }
+  .ios-status.stale { color: var(--text-dim); }
+  .ios-status.stale::before { background: var(--text-dim); }
+  .ios-status.alert { color: var(--red); }
+  .ios-status.alert::before { background: var(--red); }
+  .ios-status span { overflow: hidden; text-overflow: ellipsis; }
+
+  /* page */
+  .frame { display: block; height: auto; }
+  .main { overflow: visible;
+    padding: 0 calc(env(safe-area-inset-right) + 14px) calc(var(--ios-bar) + env(safe-area-inset-bottom) + 28px) calc(env(safe-area-inset-left) + 14px); }
+  .view .vh { margin: 12px 0 10px; font-size: 18px; letter-spacing: 0.22em; }
+  .subtabs { position: sticky; top: var(--ios-top); z-index: 30; flex-wrap: nowrap; overflow-x: auto; gap: 0 18px;
+    margin: 0 calc(-14px - env(safe-area-inset-right)) 4px calc(-14px - env(safe-area-inset-left));
+    padding: 0 calc(env(safe-area-inset-right) + 14px) 0 calc(env(safe-area-inset-left) + 14px);
+    background: rgba(3, 4, 5, 0.94); scrollbar-width: none; }
+  .subtabs::-webkit-scrollbar { display: none; }
+  .subtabs .tw { flex: none; }
+  .subtabs .tab { min-height: 44px; white-space: nowrap; }
+  .subtabs .star { display: none; }
+  body.map-on .main { padding: 0; }
+  body.map-on .subtabs { margin: 0 0 4px; }
+
+  /* touch sizes; 16px text in fields so iOS does not zoom in on them */
+  .main .btn { min-height: 44px; }
+  .main .btn.small { min-height: 36px; }
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px; min-height: 44px; }
+  .main table { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* tab bar */
+  .ios-tabbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+    height: calc(var(--ios-bar) + env(safe-area-inset-bottom));
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: rgba(3, 4, 5, 0.97); border-top: 1px solid var(--line-dim); }
+  .ios-tab { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0;
+    padding: 0; font: inherit; font-size: 9px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--text-dim);
+    background: none; border: 0; border-top: 2px solid transparent; margin-top: -1px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .ios-tab svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: miter; stroke-linecap: square; }
+  .ios-tab.on { color: var(--line); border-top-color: var(--line); background: linear-gradient(rgba(255, 122, 18, 0.14), transparent); }
+  .ios-tab:focus-visible { outline: 1px solid var(--blue); outline-offset: -4px; }
+
+  /* Comms is a tab of its own: the log fills the screen, the command box and mic sit above the tab bar */
+  html .frame > .comms { display: none; }
+  body.ios-comms .frame > .comms { display: flex; flex-direction: column; position: fixed; z-index: 35; left: 0; right: 0;
+    top: var(--ios-top); bottom: calc(var(--ios-bar) + env(safe-area-inset-bottom)); width: auto; height: auto; max-height: none;
+    transform: none; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); border: 0; box-shadow: none; background: var(--bg); }
+  body.ios-comms .frame > .comms .comms-log { display: block; flex: 1; height: auto; min-height: 0; }
+  html.phone .frame .comms-head::after { content: none; }
+  body.ios-comms .comms-head { cursor: default; }
+  .comms-fab { display: none !important; }
+
+  /* panels from the bottom */
+  .ph-sheet:not([hidden]) { display: flex; flex-direction: column; justify-content: flex-end; position: fixed; inset: 0; z-index: 70;
+    background: rgba(0, 0, 0, 0.6); }
+  body.ph-sheet-open { overflow: hidden; }
+  .ios-sheet { max-height: 88vh; overflow-y: auto; background: rgba(6, 3, 0, 0.99); border-top: 2px solid var(--line);
+    box-shadow: 0 -18px 40px rgba(0, 0, 0, 0.6);
+    padding: 10px calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 20px) calc(env(safe-area-inset-left) + 16px);
+    animation: ios-up 0.18s ease-out; }
+  .ios-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-bottom: 6px; }
+  .ios-sheet-head h2 { margin: 0; }
+  .ios-gname { margin: 18px 0 6px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.2em; font-size: 11px; }
+  .ios-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-faint); }
+  .ios-row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; min-height: 44px; padding: 12px 0;
+    border-bottom: 1px solid var(--line-faint); }
+  .ios-k { flex: none; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.14em; font-size: 11px; }
+  .ios-v { min-width: 0; text-align: right; color: var(--text-hi); overflow-wrap: anywhere; }
+  .ios-v.ios-warn { color: var(--line); }
+  .ios-v.ios-bad, .ios-alert { color: var(--red); text-transform: uppercase; letter-spacing: 0.1em; font-size: 12px; }
+  .mk-drawer { top: calc(env(safe-area-inset-top) + 24px); left: 0; right: 0; bottom: 0; width: auto; z-index: 60;
+    border: 0; border-top: 2px solid var(--line); background: rgba(6, 3, 0, 0.99); box-shadow: 0 -18px 40px rgba(0, 0, 0, 0.7);
+    padding: 12px calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 20px) calc(env(safe-area-inset-left) + 16px);
+    animation: ios-up 0.18s ease-out; }
+  .mk-dhead { flex-wrap: wrap; }
+  .mk-dhead > div { flex: 1 1 100%; }
+}
+@keyframes ios-up { from { transform: translateY(40px); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ios-sheet, .mk-drawer { animation: none; } }

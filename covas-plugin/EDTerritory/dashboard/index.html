@@ -27,6 +27,8 @@
       <div class="brand-sub">BGS and Powerplay advisor</div>
     </div>
   </div>
+  <div class="ios-title" id="ios-title" aria-live="polite"></div>
+  <button type="button" class="ios-status" id="ios-status" aria-haspopup="dialog" aria-controls="ph-sheet"><span id="ios-status-t">Status</span></button>
   <dl class="readout">
     <div><dt>Location</dt><dd id="ro-system">Unknown</dd></div>
     <div><dt>Station</dt><dd id="ro-station">In space</dd></div>
@@ -35,6 +37,9 @@
     <div><dt>Ship link</dt><dd id="ro-link">Offline</dd></div>
   </dl>
 </header>
+
+<!-- Phone: the ship status sheet, opened from the state at the right of the nav bar. -->
+<div class="ph-sheet" id="ph-sheet" role="dialog" aria-modal="true" aria-label="Ship status" hidden></div>
 
 <div class="strip" id="strip" role="status" aria-label="Ship status" hidden></div>
 
@@ -348,6 +353,14 @@
       </div>
       <p class="ms-warn" id="ms-warn" hidden>Safe routes try to avoid enemy factions and powers. They can take more jumps, and safety is not guaranteed: it is space after all. Sometimes there is no way round. Settings are in the map's menu.</p>
       <div class="block">
+        <h2>Builds <small>colony ships and construction sites: each commodity needed, delivered and left</small></h2>
+        <div class="inline">
+          <button class="btn small" type="button" id="bd-refresh">Refresh</button>
+          <span class="note" id="bd-note"></span>
+        </div>
+        <ol class="plans ms-rows bd-rows" id="bd-rows"></ol>
+      </div>
+      <div class="block">
         <h2>Missions you carry now <small>what they need and where to get it</small></h2>
         <div class="inline">
           <button class="btn small" type="button" id="ac-refresh">Refresh</button>
@@ -447,8 +460,9 @@
         <div id="mk-found"></div>
       </div>
 
-      <div class="mk-drawer" id="mk-station" hidden role="dialog" aria-label="Station rates"></div>
     </section>
+    <!-- The market side panel: station rates, or a commodity's markets (from Market or a build). Outside the views so any tab can open it. -->
+    <div class="mk-drawer" id="mk-station" hidden role="dialog" aria-label="Market panel"></div>
 
     <!-- SYSTEM -->
     <section class="view" id="v-system">
@@ -743,6 +757,9 @@
     <div class="cmd-hint" id="cmd-hint">Plain text goes to the COVAS:NEXT assistant, which can also fly the ship. Start with / to run an advisor command here. /help lists them.</div>
   </aside>
 </div>
+
+<!-- Phone: the sections and Comms along the bottom, filled in by app.js. -->
+<nav class="ios-tabbar" id="ios-tabbar" aria-label="Sections"></nav>
 
 <div class="toast" id="toast" hidden></div>
 </body>
