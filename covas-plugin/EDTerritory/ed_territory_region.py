@@ -7,6 +7,7 @@ system within a radius of a centre (home by default) and sorts them into:
 - rival: controlled by the campaign's target faction
 - colonised: populated or colonised by anyone else
 - claimed: a colony being built there right now (someone else's claim, or ours)
+- permit: nobody has it, but a permit locks it, so it can't be claimed
 - open: nobody has it yet
 
 Fresher readings from the map's own database (EDDN, journals, squadron) replace Spansh's population and
@@ -15,7 +16,8 @@ controller, since Spansh can be weeks behind on new colonies.
 For every open system it then works out, with the player's own distances:
 
 - claim range (ly): an open system is claimable now when a colonised system is within this distance
-  (the colonisation contact's reach; 15 ly in the game today)
+  (the claiming station's reach; 15 ly in the game today). The claiming station's controlling faction
+  gets the new colony, so a system in reach of one of ours can be claimed for our faction.
 - unlocks: open systems that are out of reach today and would come into reach once this one is colonised
 - bodies within the arrival limit (ls): planets and stars no further than this from the arrival star,
   which is where stations and ports are cheap to supply
@@ -47,6 +49,7 @@ USER_AGENT = "ED-Territory-Advisor (region planner)"
 CACHE_FILE = "region_cache.json"
 CACHE_TTL = 6 * 3600
 CACHE_KEEP = 8                  # centres kept in the cache file
+CACHE_V = 2                     # entries from an older layout are downloaded again
 PAGE = 500
 MAX_SYSTEMS = 3000
 MAX_RADIUS = 100.0
@@ -107,7 +110,11 @@ def _slim(r: dict) -> dict | None:
     return {"n": name, "x": x, "y": y, "z": z, "pop": int(r.get("population") or 0),
             "col": 1 if r.get("is_colonised") else 0, "being": 1 if r.get("is_being_colonised") else 0,
             "ctl": core_clean(r.get("controlling_minor_faction"), 80), "b": bodies,
-            "upd": core_clean(r.get("updated_at"), 20)}
+            "upd": core_clean(r.get("updated_at"), 20), "permit": 1 if r.get("needs_permit") else 0,
+            "info": {k: core_clean(r.get(f), 60) for k, f in (("allegiance", "allegiance"), ("government", "government"),
+                     ("economy", "primary_economy"), ("economy2", "secondary_economy"), ("security", "security"),
+                     ("power", "controlling_power"), ("power_state", "power_state"), ("region", "region"))
+                     if core_clean(r.get(f), 60) and r.get(f) != "None"}}
 
 
 def _cache_path(data_dir: str | None) -> str:
@@ -144,13 +151,14 @@ def fetch(center: str, radius: float, data_dir: str | None = None, refresh: bool
     with _lock:
         cache = _load_cache(data_dir)
         hit = cache.get(key)
-        if hit and not refresh and time.time() - hit.get("at", 0) < CACHE_TTL:
+        fresh = lambda v: v.get("v") == CACHE_V and time.time() - v.get("at", 0) < CACHE_TTL
+        if hit and not refresh and fresh(hit):
             return hit
         # a bigger cached radius around the same centre serves a smaller one
         if not refresh:
             for k, v in cache.items():
                 c, _, r = k.rpartition("|")
-                if c == center.lower() and float(r or 0) >= radius and time.time() - v.get("at", 0) < CACHE_TTL:
+                if c == center.lower() and float(r or 0) >= radius and fresh(v):
                     return v
     systems, page, count, ref = [], 0, None, None
     while True:
@@ -176,7 +184,7 @@ def fetch(center: str, radius: float, data_dir: str | None = None, refresh: bool
         centre = {"n": s0["n"], "x": s0["x"], "y": s0["y"], "z": s0["z"]}
     if not centre:
         raise RuntimeError(f"Spansh does not know a system called {center}.")
-    entry = {"at": time.time(), "center": centre, "radius": radius, "count": count, "systems": systems}
+    entry = {"v": CACHE_V, "at": time.time(), "center": centre, "radius": radius, "count": count, "systems": systems}
     with _lock:
         cache = _load_cache(data_dir)
         cache[key] = entry
@@ -254,6 +262,8 @@ def plan(params: dict, data_dir: str | None = None) -> dict:
             kind = "col"
         elif s["being"]:
             kind = "claimed"
+        elif s.get("permit"):
+            kind = "permit"
         else:
             kind = "open"
         rows.append({"s": s, "kind": kind, "ctl": ctl if kind != "open" else None, "pop": pop, "local": upd})
@@ -293,7 +303,7 @@ def plan(params: dict, data_dir: str | None = None) -> dict:
         r["star"] = star
         r["feats"] = feats
         score = (4.0 * len(r["unlocks"]) + 1.2 * min(r["bodies_in"], 12) + bonus
-                 + (3.0 if r["ours_near"] else 0.0) + 2.0 * min(3, len(r["rival_near"]))
+                 + (6.0 if r["ours_near"] else 0.0) + 2.0 * min(3, len(r["rival_near"]))
                  - 0.08 * _dist(r["s"], c))
         if r["bodies_all"] and not r["bodies_in"]:
             score -= 3.0
@@ -323,7 +333,9 @@ def plan(params: dict, data_dir: str | None = None) -> dict:
         if r["unlocks"]:
             out.append(f"Brings {len(r['unlocks'])} more open system{'s' if len(r['unlocks']) != 1 else ''} into reach.")
         if r["ours_near"]:
-            out.append(f"Next to our {r['ours_near'][0]['s']['n']}" + (f" and {len(r['ours_near']) - 1} more of ours." if len(r["ours_near"]) > 1 else "."))
+            out.append(f"Claim it from a {ours} station in {r['ours_near'][0]['s']['n']}"
+                       + (f" (or {len(r['ours_near']) - 1} more of ours in range)" if len(r["ours_near"]) > 1 else "")
+                       + f" and the new port is {ours}'s.")
         if r["rival_near"]:
             out.append(f"{len(r['rival_near'])} {rival} system{'s' if len(r['rival_near']) != 1 else ''} within {claim:g} ly.")
         if r["bodies_all"]:
@@ -349,12 +361,33 @@ def plan(params: dict, data_dir: str | None = None) -> dict:
         s = r["s"]
         out_sys.append({"n": s["n"], "x": s["x"], "y": s["y"], "z": s["z"], "k": r["kind"],
                         "ctl": r["ctl"], "pop": r["pop"], "now": r.get("now", False), "rank": rank.get(s["n"], 0)})
-    counts = {k: sum(1 for r in rows if r["kind"] == k) for k in ("ours", "rival", "col", "claimed", "open")}
+    counts = {k: sum(1 for r in rows if r["kind"] == k) for k in ("ours", "rival", "col", "claimed", "permit", "open")}
     counts["claimable"] = len(reachable)
     return {"ok": True, "center": c, "radius": radius, "claim": claim, "ls": max_ls, "ours": ours, "rival": rival,
             "fetched": time.strftime("%Y-%m-%d %H:%M", time.localtime(got["at"])), "counts": counts,
             "systems": out_sys, "picks": picks, "credit": CREDIT,
             "basis": f"Score: 4 per open system it brings into reach, up to 1.2 per body within {max_ls:g} ls, "
-                     f"bonuses for Earth-like, water and ammonia worlds and terraformables, +3 next to our systems, "
+                     f"bonuses for Earth-like, water and ammonia worlds and terraformables, +6 when one of our systems is within "
+                     f"claim range (claimed from our station, the colony is ours), "
                      f"+2 per {rival or 'rival'} system within {claim:g} ly (up to 3), and a little less the further "
                      f"from {c['n']}."}
+
+
+def detail(name: str, data_dir: str | None = None) -> dict:
+    """One system from the cached regions, for the map's panel: its bodies by distance from the arrival star
+    and what Spansh knows of its allegiance, government, economy and security."""
+    name = core_clean(name, 64)
+    if not name:
+        return {"ok": False, "error": "No system name."}
+    with _lock:
+        cache = _load_cache(data_dir)
+    for entry in sorted(cache.values(), key=lambda v: v.get("at", 0), reverse=True):
+        for s in entry.get("systems") or []:
+            if s.get("n", "").lower() == name.lower():
+                bodies = sorted((b for b in s.get("b") or []), key=lambda b: (b[2] is None, b[2] or 0))
+                return {"ok": True, "name": s["n"], "x": s["x"], "y": s["y"], "z": s["z"], "pop": s.get("pop", 0),
+                        "ctl": s.get("ctl"), "permit": bool(s.get("permit")), "info": s.get("info") or {},
+                        "updated": s.get("upd"), "bodies": [{"type": b[0], "sub": b[1], "ls": b[2], "terra": bool(b[3]),
+                                                             "main": bool(b[4])} for b in bodies[:80]],
+                        "more_bodies": max(0, len(bodies) - 80), "credit": CREDIT}
+    return {"ok": False, "error": f"{name} is not in a planned region. Plan the region first."}

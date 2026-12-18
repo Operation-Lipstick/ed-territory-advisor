@@ -32,7 +32,7 @@ const UNKNOWN_RGB = [0.30, 0.30, 0.30];
 const NO_OWNER_RGB = [0.42, 0.42, 0.42];
 const FAR_PICK = 600;              // ly: beyond this a click over a shell picks the shell, not a star
 const SHELL = 15;                  // ly radius of a system's territory, for "inside its shells"
-const LEVEL = { galaxy: 0, power: 1, faction: 1, sector: 1, system: 2 };   // Back steps out one level at a time
+const LEVEL = { galaxy: 0, power: 1, faction: 1, sector: 1, system: 2, region: 2 };   // Back steps out one level at a time
 const PP_CODES = [...Array(12).keys(), -1, -2];   // every power, then no power and not known yet
 // Powerplay state ring colors for the overlay, by kind.
 function ppKind(state) {
@@ -50,7 +50,11 @@ const TEMPLATE = `
 <div class="m-tip" hidden></div>
 <div class="m-level">SECTOR</div>
 <aside class="m-menu" aria-label="Map controls">
+  <div class="m-mhead"><span class="m-mtitle">Map options</span><button type="button" class="m-fold" aria-expanded="true" title="Fold the menu away">Hide</button></div>
+  <div class="m-mbody">
   <input class="m-search" type="search" placeholder="Find a system or faction, or paste a map link" autocomplete="off" spellcheck="false" maxlength="2000">
+  <button type="button" class="m-gh" data-g="view" aria-expanded="false">View</button>
+  <div class="m-gb" data-g="view" hidden>
   <div class="m-row"><span class="m-lbl">View</span><span class="m-seg"><button type="button" data-view="3d" class="on">3D</button><button type="button" data-view="flat">Flat</button></span></div>
   <div class="m-row"><span class="m-lbl">Camera</span><span class="m-seg"><button type="button" data-cam="free" class="on" title="Move freely around the map">Free</button><button type="button" data-cam="me" title="Keep the camera on your ship as you jump (m)">On me</button></span></div>
   <div class="m-row"><span class="m-lbl">Color</span><span class="m-seg"><button type="button" data-color="power">Power</button><button type="button" data-color="faction">Faction</button></span></div>
@@ -61,6 +65,9 @@ const TEMPLATE = `
   <div class="m-row"><span class="m-lbl">Quality</span><select class="m-quality" aria-label="Map quality">
     <option value="auto">Auto</option><option value="0">Full</option><option value="1">Balanced</option>
     <option value="2">Light</option><option value="3">Lite</option></select><span class="m-qnow"></span></div>
+  </div>
+  <button type="button" class="m-gh" data-g="nav" aria-expanded="false">Navigation</button>
+  <div class="m-gb" data-g="nav" hidden>
   <div class="m-row m-route" hidden><span class="m-lbl">Route</span><span class="m-route-text"></span><button type="button" class="m-link m-route-show">Show</button></div>
   <div class="m-row m-safe-row"><label class="m-safe-lbl"><input type="checkbox" class="m-safe-on"> Safe routes</label><button type="button" class="m-sub m-safe-sub" aria-expanded="false">settings</button></div>
   <p class="m-safe-warn" hidden></p>
@@ -79,6 +86,9 @@ const TEMPLATE = `
     <ol class="m-safe-legs"></ol>
   </div>
   <div class="m-row m-trip" hidden><span class="m-lbl">Trip</span><span class="m-trip-text"></span><button type="button" class="m-link m-trip-show">Show</button></div>
+  </div>
+  <button type="button" class="m-gh" data-g="layers" aria-expanded="false">Layers</button>
+  <div class="m-gb" data-g="layers" hidden>
   <div class="m-row m-hist"><span class="m-lbl">History</span><input type="range" class="m-hist-range" min="-90" max="0" step="0.25" value="0" aria-label="Time slider, days back"><span class="m-hist-text">now</span></div>
   <div class="m-row m-focus" hidden><span class="m-lbl">Focus</span><span class="m-focus-name"></span><button type="button" class="m-link m-focus-clear">Clear</button></div>
   <ul class="m-checks">
@@ -98,10 +108,8 @@ const TEMPLATE = `
     <div class="m-powers-links"><button type="button" class="m-link" data-pw="all">All</button><button type="button" class="m-link" data-pw="none">None</button></div>
     <ul class="m-powers-rows"></ul>
   </div>
-  <div class="m-row m-rchead"><button type="button" class="m-sub m-rctoggle" aria-expanded="false">Recommended <span class="m-rccount"></span></button></div>
-  <div class="m-recs" hidden><p class="m-rcbasis"></p><ul class="m-rcrows"></ul>
-    <div class="m-rcsec" hidden><div class="m-squadhead">Busiest sectors</div><ul class="m-rcsrows"></ul></div></div>
-  <div class="m-row m-rghead"><button type="button" class="m-sub m-rgtoggle" aria-expanded="false">Region plan <span class="m-rgcount"></span></button></div>
+  </div>
+  <button type="button" class="m-gh m-rgtoggle" aria-expanded="false">Region plan <span class="m-rgcount"></span></button>
   <div class="m-rg" hidden>
     <p class="m-rg-intro">Uncolonised systems around a centre, ranked for taking the area. Distances are yours to set.</p>
     <label class="m-safe-chk"><input type="checkbox" class="m-rg-on"> Show on the map</label>
@@ -113,13 +121,17 @@ const TEMPLATE = `
     <div class="m-row"><button type="button" class="m-rg-go">Plan the region</button><button type="button" class="m-link m-rg-fly">Fly there</button><button type="button" class="m-link m-rg-refresh" title="Download the region again from Spansh">Refresh data</button></div>
     <p class="m-rg-sum"></p>
     <ol class="m-rg-rows"></ol>
-    <p class="m-rg-key"><span class="k-pick">Pick</span> <span class="k-open">Open, claimable</span> <span class="k-far">Open, out of reach</span> <span class="k-ours">Ours</span> <span class="k-rival">Rival</span> <span class="k-col">Colonised</span> <span class="k-claimed">Being built</span></p>
+    <p class="m-rg-key">Colours as in the game's System Colonisation map: <span class="k-open">Unclaimed, in reach</span> <span class="k-far">Unclaimed, out of reach</span> <span class="k-permit">Can't be colonised</span> <span class="k-ours">Ours</span> <span class="k-col">Inhabited</span> <span class="k-rival">Rival (inhabited)</span> <span class="k-claimed">Being built</span> <span class="k-pick">Pick</span></p>
     <p class="m-rg-basis"></p>
   </div>
-  <div class="m-row m-bmhead"><button type="button" class="m-sub m-bmtoggle" aria-expanded="false">Bookmarks <span class="m-bmcount"></span></button></div>
+  <button type="button" class="m-gh m-rctoggle" aria-expanded="false">Recommended <span class="m-rccount"></span></button>
+  <div class="m-recs" hidden><p class="m-rcbasis"></p><ul class="m-rcrows"></ul>
+    <div class="m-rcsec" hidden><div class="m-squadhead">Busiest sectors</div><ul class="m-rcsrows"></ul></div></div>
+  <button type="button" class="m-gh m-bmtoggle" aria-expanded="false">Bookmarks <span class="m-bmcount"></span></button>
   <div class="m-bms" hidden><ul class="m-bmrows"></ul><p class="m-bmempty">No bookmarks yet. Select something and press Bookmark.</p>
     <div class="m-squadbm" hidden><div class="m-squadhead">Shared by squadron</div><ul class="m-sqrows"></ul><p class="m-sqempty">Nothing shared yet.</p></div></div>
   <div class="m-row m-data"><button type="button" class="m-link" data-act="galaxy">Galaxy</button><button type="button" class="m-link" data-act="seed">Map data</button><span class="m-seedline"></span></div>
+  </div>
 </aside>
 <aside class="m-panel" hidden aria-live="polite">
   <div class="m-panel-top"><button type="button" class="m-back">Back to previous view</button><button type="button" class="m-close">Close</button></div>
@@ -674,9 +686,13 @@ function createMap(root, opts) {
   })();
   const rgGeo = new THREE.BufferGeometry(), rgPickGeo = new THREE.BufferGeometry(), rgRingGeo = new THREE.BufferGeometry();
   const rgDots = new THREE.Points(rgGeo, new THREE.PointsMaterial({ size: 8, sizeAttenuation: false, vertexColors: true, map: dotTex, transparent: true, alphaTest: 0.3, depthTest: false }));
-  const rgPicks = new THREE.Points(rgPickGeo, new THREE.PointsMaterial({ size: 20, sizeAttenuation: false, color: 0xffc24a, map: ringTex, transparent: true, alphaTest: 0.3, depthTest: false }));
-  const rgRings = new THREE.LineSegments(rgRingGeo, new THREE.LineBasicMaterial({ color: 0x5be37a, transparent: true, opacity: 0.35, depthTest: false }));
-  for (const o of [rgDots, rgPicks, rgRings]) { o.visible = false; o.frustumCulled = false; o.renderOrder = 4; scene.add(o); }
+  const rgPicks = new THREE.Points(rgPickGeo, new THREE.PointsMaterial({ size: 20, sizeAttenuation: false, color: 0x46d6ff, map: ringTex, transparent: true, alphaTest: 0.3, depthTest: false }));
+  const rgRivalGeo = new THREE.BufferGeometry();
+  const rgRival = new THREE.Points(rgRivalGeo, new THREE.PointsMaterial({ size: 15, sizeAttenuation: false, color: 0xff4a3a, map: ringTex, transparent: true, alphaTest: 0.3, depthTest: false }));
+  const rgHoverGeo = new THREE.BufferGeometry();
+  const rgHover = new THREE.Points(rgHoverGeo, new THREE.PointsMaterial({ size: 26, sizeAttenuation: false, color: 0xffffff, map: ringTex, transparent: true, alphaTest: 0.3, depthTest: false }));
+  const rgRings = new THREE.LineSegments(rgRingGeo, new THREE.LineBasicMaterial({ color: 0xffc83a, transparent: true, opacity: 0.3, depthTest: false }));
+  for (const o of [rgDots, rgPicks, rgRival, rgHover, rgRings]) { o.visible = false; o.frustumCulled = false; o.renderOrder = 4; scene.add(o); }
 
   function buildStars() {
     if (stars) { scene.remove(stars); stars.geometry.dispose(); stars = null; }
@@ -1537,6 +1553,7 @@ function createMap(root, opts) {
 
   // A short text for Discord or in-game chat. Names are the data's own.
   function shareText(sel) {
+    if (sel.kind === 'region') return `${sel.name} (x ${Math.round(sel.rs.x)}, y ${Math.round(sel.rs.y)}, z ${Math.round(sel.rs.z)}), ${regionWhat(sel.rs)}`;
     const S = snap.sys, at = (i) => `(x ${Math.round(S.x[i])}, y ${Math.round(S.y[i])}, z ${Math.round(S.z[i])})`;
     const pw = (i) => (S.pp[i] >= 0 ? snap.powers.name[S.pp[i]] : (S.pp[i] === -1 ? 'none' : 'not known'));
     if (sel.kind === 'system') {
@@ -1770,9 +1787,13 @@ function createMap(root, opts) {
 
   // ------------------------------------------------------------- region plan ---
   const REGION_LABELS = 10;
-  const RG_COLOR = { ours: [0.36, 0.89, 0.48], rival: [1.0, 0.35, 0.29], col: [0.62, 0.62, 0.62],
-    claimed: [0.71, 0.55, 1.0], open: [0.27, 0.84, 1.0], far: [0.20, 0.40, 0.52] };
-  const region = { on: recall('edmap-rg-on') === '1', plan: null, flat: -1, busy: false, open: -1 };
+  // The game's System Colonisation colours: grey unclaimed, red can't be colonised, yellow your colonies,
+  // pink inhabited. Out of reach is a darker grey, being built a darker pink; rivals are pink with a red ring.
+  const RG_COLOR = { ours: [1.0, 0.82, 0.22], rival: [1.0, 0.45, 0.78], col: [1.0, 0.45, 0.78],
+    claimed: [0.62, 0.30, 0.50], permit: [0.95, 0.22, 0.18], open: [0.86, 0.86, 0.86], far: [0.40, 0.40, 0.40] };
+  const RG_WORDS = { ours: 'Ours', rival: 'Rival, inhabited', col: 'Inhabited', claimed: 'Being built (claimed)',
+    permit: "Can't be colonised (permit locked)", open: 'Unclaimed' };
+  const region = { on: recall('edmap-rg-on') === '1', plan: null, flat: -1, busy: false, open: -1, hover: -1 };
   function regionParams() {
     const v = (sel) => q(sel).value.trim();
     return { center: v('.m-rg-center'), radius: v('.m-rg-radius'), claim: v('.m-rg-claim'), ls: v('.m-rg-ls') };
@@ -1801,6 +1822,10 @@ function createMap(root, opts) {
     const pp = [];
     for (const pk of P.picks.slice(0, REGION_LABELS)) pp.push(pk.x, pk.y * (1 - st.flat), -pk.z);
     rgPickGeo.setAttribute('position', new THREE.Float32BufferAttribute(pp, 3));
+    const rv = [];
+    for (const s of P.systems) if (s.k === 'rival') rv.push(s.x, s.y * (1 - st.flat), -s.z);
+    rgRivalGeo.setAttribute('position', new THREE.Float32BufferAttribute(rv, 3));
+    rgHover.userData.n = null;
     // Claim reach: a flat circle of the claim range around each of our systems, and the region's edge.
     const seg = [], ring = (cx, cy, cz, r, n) => {
       for (let i = 0; i < n; i++) {
@@ -1842,8 +1867,8 @@ function createMap(root, opts) {
     if (!P) return;
     const c = P.counts;
     q('.m-rgcount').textContent = `(${c.claimable})`;
-    q('.m-rg-sum').textContent = `Within ${P.radius} ly of ${P.center.n}: ${c.open} open systems, ${c.claimable} claimable now `
-      + `(a colony within ${P.claim} ly). Ours ${c.ours}, ${P.rival || 'rival'} ${c.rival}, others ${c.col}, being built ${c.claimed}. `
+    q('.m-rg-sum').textContent = `Within ${P.radius} ly of ${P.center.n}: ${c.open} unclaimed systems, ${c.claimable} in reach now `
+      + `(a colony within ${P.claim} ly). Ours ${c.ours}, ${P.rival || 'rival'} ${c.rival}, others ${c.col}, being built ${c.claimed}, permit locked ${c.permit || 0}. `
       + `Data from ${P.fetched}.`;
     q('.m-rg-basis').textContent = `${P.basis} ${P.credit}`;
     const ol = q('.m-rg-rows');
@@ -1868,8 +1893,8 @@ function createMap(root, opts) {
         region.open = region.open === k ? -1 : k;
         for (const [j, el] of [...ol.querySelectorAll('.m-rg-more')].entries()) el.hidden = j !== region.open;
         if (!region.on) setRegionOn(true);
-        if (cam === 'me') setCam('free', true);
-        flyTo(rgVec(pk), 70);
+        const k2 = region.plan.systems.findIndex((x) => x.n === pk.name);
+        if (k2 >= 0) selectRegion(k2); else { if (cam === 'me') setCam('free', true); flyTo(rgVec(pk), 70); }
       });
       li.append(go, meta, more);
       ol.append(li);
@@ -1887,6 +1912,86 @@ function createMap(root, opts) {
     if (!P) { planRegion(false).then(() => { if (region.plan) flyRegion(); }); return; }
     if (cam === 'me') setCam('free', true);
     flyTo(rgVec(P.center), Math.max(120, P.radius * 2.6));
+  }
+  function regionWhat(s) {
+    const P = region.plan;
+    let w = RG_WORDS[s.k] || s.k;
+    if (s.k === 'open') w += s.now ? `, in reach (a colony within ${P.claim} ly)` : ', out of reach';
+    if (s.rank) w += `. Pick ${s.rank}`;
+    if (s.ctl && s.k !== 'open') w += `. ${s.ctl}`;
+    return w;
+  }
+  function selectRegion(k) {
+    const s = region.plan && region.plan.systems[k];
+    if (!s) return;
+    select({ kind: 'region', name: s.n, rs: s }, rgVec(s), Math.min(SYSTEM_DIST, 70));
+  }
+  async function renderRegionPanel(sel, gen) {
+    const body = q('.m-body'), acts = q('.m-actions'), s = sel.rs, P = region.plan;
+    const kv = (a, b) => { if (b !== null && b !== undefined && b !== '') body.append(row(a, b)); };
+    kv('Status', regionWhat(s));
+    const dc = Math.hypot(s.x - P.center.x, s.y - P.center.y, s.z - P.center.z);
+    kv('Distance', `${dc.toFixed(2)} ly from ${P.center.n}` + (herePos ? `, ${Math.hypot(s.x - herePos[0], s.y - herePos[1], s.z - herePos[2]).toFixed(2)} ly from you` : ''));
+    if (s.pop) kv('Population', fmt(s.pop));
+    if (s.ctl) kv('Controlling faction', s.ctl);
+    acts.append(button('Plot route', () => plot(s.n), true));
+    acts.append(button('Copy name', async () => { try { await navigator.clipboard.writeText(s.n); note(`${s.n} copied.`); } catch (e) { note(s.n); } }));
+    const i = nameIdx.get(s.n.toLowerCase());
+    if (i !== undefined) acts.append(button('Factions and Powerplay', () => selectSystem(i)));
+    const pk = s.rank ? P.picks[s.rank - 1] : null;
+    if (pk) {
+      const h = document.createElement('div'); h.className = 'm-rechead'; h.textContent = `Pick ${s.rank} of ${P.picks.length}, score ${pk.score}`;
+      const ul = document.createElement('ul'); ul.className = 'm-rg-why';
+      for (const w of pk.why) { const li = document.createElement('li'); li.textContent = w; ul.append(li); }
+      if (pk.unlocks.length) { const li = document.createElement('li'); li.textContent = 'Brings into reach: ' + pk.unlocks.join(', ') + '.'; ul.append(li); }
+      body.append(h, ul);
+    }
+    let d;
+    try { d = await api(`/api/map/region/system?name=${encodeURIComponent(s.n)}`); } catch (e) { note(e.message); return; }
+    if (st.sel !== sel || gen !== panelGen || !d || !d.ok) return;
+    const inf = d.info || {};
+    kv('Allegiance', inf.allegiance); kv('Government', inf.government);
+    kv('Economy', [inf.economy, inf.economy2].filter(Boolean).join(', '));
+    kv('Security', inf.security); kv('Power', [inf.power, inf.power_state].filter(Boolean).join(', '));
+    if (d.permit) kv('Permit', 'needed');
+    kv('Region', inf.region);
+    const main = d.bodies.find((b) => b.main);
+    kv('Arrival star', main ? main.sub : null);
+    const hb = document.createElement('div'); hb.className = 'm-rechead';
+    hb.textContent = d.bodies.length ? `Bodies (${d.bodies.length + d.more_bodies}), nearest the arrival star first` : 'Bodies: none scanned yet';
+    body.append(hb);
+    if (d.bodies.length) {
+      const ul = document.createElement('ul'); ul.className = 'm-rg-bodies';
+      for (const b of d.bodies) {
+        const li = document.createElement('li');
+        const n = document.createElement('span'); n.textContent = (b.sub || b.type) + (b.terra ? ', terraformable' : '');
+        const ls = document.createElement('span'); ls.className = 'ls';
+        ls.textContent = b.ls === null || b.ls === undefined ? '' : `${fmt(Math.round(b.ls))} ls`;
+        if (b.ls !== null && b.ls > P.ls) li.className = 'far';
+        li.append(n, ls); ul.append(li);
+      }
+      body.append(ul);
+      if (d.more_bodies) body.append(row('More', `${d.more_bodies} more bodies`));
+    }
+    const cr = document.createElement('p'); cr.className = 'm-rg-credit'; cr.textContent = d.credit + (d.updated ? ` Spansh updated ${d.updated.slice(0, 10)}.` : '');
+    body.append(cr);
+  }
+  // Hover: the nearest region system within a few pixels of the pointer, before ordinary stars.
+  function regionPick() {
+    if (!region.on || !region.plan || !pointer) return -1;
+    const L = region.plan.systems, m = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const e = m.elements, w = canvas.clientWidth, h = canvas.clientHeight, fy = 1 - st.flat;
+    let best = -1, bd = 12 * 12;
+    for (let k = 0; k < L.length; k++) {
+      const x = L[k].x, y = L[k].y * fy, z = -L[k].z;
+      const cw = e[3] * x + e[7] * y + e[11] * z + e[15];
+      if (cw <= 0) continue;
+      const sx = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / cw + 1) / 2 * w - pointer[0];
+      const sy = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / cw) / 2 * h - pointer[1];
+      const d = sx * sx + sy * sy;
+      if (d < bd) { bd = d; best = k; }
+    }
+    return best;
   }
   function setRgOpen(open) {
     q('.m-rg').hidden = !open;
@@ -1923,12 +2028,13 @@ function createMap(root, opts) {
   async function renderPanel(sel) {
     const gen = ++panelGen;
     await renderPanelBody(sel, gen);
-    if (st.sel === sel && gen === panelGen) shareActions(sel);
+    if (st.sel === sel && gen === panelGen && sel.kind !== 'region') shareActions(sel);
   }
 
   async function renderPanelBody(sel, gen) {
     const title = q('.m-title'), body = q('.m-body'), acts = q('.m-actions');
     title.textContent = sel.name; body.textContent = ''; acts.textContent = ''; note('');
+    if (sel.kind === 'region') { await renderRegionPanel(sel, gen); return; }
     const S = snap.sys;
     if (sel.kind === 'faction') {
       body.append(row('Controls', `${fmt(sel.count)} systems in the map data`));
@@ -2295,6 +2401,8 @@ function createMap(root, opts) {
     if (st.hover >= 0) show.push([st.hover, 'hv']);
     // Recommendation names come after the fixed labels and step aside when they would overlap one.
     for (const i of recShown) show.push([i, 'rc', `${recIdx.get(i).verb}  ${S.n[i]}`]);
+    if (st.sel && st.sel.kind === 'region') show.push([-1, 'sel', st.sel.name, st.sel.rs]);
+    if (region.on && region.plan && region.hover >= 0) { const h = region.plan.systems[region.hover]; show.push([-1, 'hv', h.n, h]); }
     if (region.on && region.plan) {
       region.plan.picks.slice(0, REGION_LABELS).forEach((pk, k) => show.push([-1, 'rg', `${k + 1}  ${pk.name}`, pk]));
     }
@@ -2389,7 +2497,21 @@ function createMap(root, opts) {
   const SRC = ['seed dump', 'live feed', 'live feed, confirmed', 'squadron', 'your journal'];
   function pick() {
     pickQueued = false;
-    if (!pointer || !snap || !N || !st.ov.systems || down) return;   // no picking while dragging
+    if (pointer && !down) {
+      const k = regionPick();
+      if (k !== region.hover) { region.hover = k; dirty = true; }
+      if (k >= 0) {
+        if (st.hover !== -1) { st.hover = -1; dirty = true; }
+        const s = region.plan.systems[k];
+        tip.textContent = '';
+        const d = document.createElement('span'); d.className = 'd'; d.textContent = regionWhat(s);
+        tip.append(s.n, document.createElement('br'), d);
+        tip.style.left = `${pointer[0] + 14}px`; tip.style.top = `${pointer[1] + 12}px`;
+        tip.hidden = false;
+        return;
+      }
+    }
+    if (!pointer || !snap || !N || !st.ov.systems || down) { if (region.hover < 0) tip.hidden = true; return; }   // no picking while dragging
     const S = snap.sys, m = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const e = m.elements, w = canvas.clientWidth, h = canvas.clientHeight, fy = 1 - st.flat;
     let best = -1, bd = 100;
@@ -2419,7 +2541,7 @@ function createMap(root, opts) {
     pointer = [ev.offsetX, ev.offsetY];
     if (!pickQueued) { pickQueued = true; requestAnimationFrame(pick); }
   });
-  canvas.addEventListener('pointerleave', () => { pointer = null; st.hover = -1; tip.hidden = true; dirty = true; });
+  canvas.addEventListener('pointerleave', () => { pointer = null; st.hover = -1; region.hover = -1; tip.hidden = true; dirty = true; });
   let down = null;
   canvas.addEventListener('pointerdown', (ev) => { down = [ev.offsetX, ev.offsetY]; });
   // A click on a star selects the system; on a shell, its power (or our or the target
@@ -2432,6 +2554,7 @@ function createMap(root, opts) {
     const click = down && Math.hypot(ev.offsetX - down[0], ev.offsetY - down[1]) < 4;
     down = null;
     if (!click || !snap) return;
+    if (region.hover >= 0) { emptyClicks = 0; selectRegion(region.hover); return; }
     const far = camera.position.distanceTo(controls.target) > FAR_PICK && !(st.sel && st.sel.kind === 'power');
     if (st.hover >= 0 && !far) { emptyClicks = 0; selectSystem(st.hover); return; }
     const px = ev.offsetX, py = ev.offsetY, star = st.hover;
@@ -2544,6 +2667,22 @@ function createMap(root, opts) {
   if (safeCfg.on) setSafeOn(true);
   setRecsOpen(recall('edmap-recs-open') === '1');
   q('.m-rctoggle').addEventListener('click', () => setRecsOpen(q('.m-recs').hidden));
+  // Menu sections, like the game's galaxy map panel: each folds open or shut and is remembered.
+  const GROUP_DEFAULT = { view: true, nav: false, layers: true };
+  qa('.m-gh[data-g]').forEach((h) => {
+    const g = h.dataset.g, body = q(`.m-gb[data-g="${g}"]`);
+    const set = (open) => { body.hidden = !open; h.setAttribute('aria-expanded', String(open)); h.classList.toggle('open', open); store(`edmap-g-${g}`, open ? '1' : '0'); };
+    const saved = recall(`edmap-g-${g}`);
+    set(saved === null ? !!GROUP_DEFAULT[g] : saved === '1');
+    h.addEventListener('click', () => set(body.hidden));
+  });
+  const setFold = (folded) => {
+    q('.m-menu').classList.toggle('folded', folded);
+    const f = q('.m-fold'); f.textContent = folded ? 'Show' : 'Hide'; f.setAttribute('aria-expanded', String(!folded));
+    store('edmap-menu-folded', folded ? '1' : '0');
+  };
+  setFold(recall('edmap-menu-folded') === '1');
+  q('.m-fold').addEventListener('click', () => setFold(!q('.m-menu').classList.contains('folded')));
   restoreRegionParams();
   setRgOpen(recall('edmap-rg-open') === '1');
   q('.m-rgtoggle').addEventListener('click', () => setRgOpen(q('.m-rg').hidden));
@@ -2764,7 +2903,13 @@ function createMap(root, opts) {
     plane.visible = st.ov.grid;
     recSecLines.visible = st.ov.recs && recs.sectors.length > 0;
     if (region.on && region.plan && region.flat !== st.flat) buildRegion();
-    rgDots.visible = rgPicks.visible = rgRings.visible = region.on && !!region.plan;
+    rgDots.visible = rgPicks.visible = rgRival.visible = rgRings.visible = region.on && !!region.plan;
+    const rh = rgDots.visible && (region.hover >= 0 || (st.sel && st.sel.kind === 'region')) ? (region.hover >= 0 ? region.plan.systems[region.hover] : st.sel.rs) : null;
+    rgHover.visible = !!rh;
+    if (rh && rgHover.userData.n !== rh.n + st.flat) {
+      rgHoverGeo.setAttribute('position', new THREE.Float32BufferAttribute([rh.x, rh.y * (1 - st.flat), -rh.z], 3));
+      rgHover.userData.n = rh.n + st.flat;
+    }
     const size = Math.min(Math.max(dist * 8, 400), 200000);
     plane.position.set(controls.target.x, 0, controls.target.z); plane.scale.set(size, 1, size);
     plane.updateMatrixWorld();

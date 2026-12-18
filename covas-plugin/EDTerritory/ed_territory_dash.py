@@ -1143,6 +1143,9 @@ def _make_handler(dash: Dashboard):
                 return {"team": tmap.team_positions(dash.data_dir)}
             if path == "/api/map/recs":
                 return tmap.recommendations(dash.data_dir)
+            if path == "/api/map/region/system":
+                import ed_territory_region as tregion
+                return tregion.detail(q.get("name") or "", dash.data_dir)
             if path == "/api/map/region":
                 import ed_territory_region as tregion
                 return tregion.plan({k: q.get(k) for k in ("center", "radius", "claim", "ls", "refresh")}, dash.data_dir)
