@@ -714,7 +714,8 @@ def _nearby(way: str, system: str, keys: tuple, pad: int, ly: int, carriers: boo
     return out
 
 
-SPANSH_PAGE = 100
+SPANSH_PAGE = 50                # nearest stations read per search
+SPANSH_MAX = 64_000_000         # bytes read from one answer
 
 
 def _spansh_nearby(way: str, system: str, key: str, ly: int) -> list[dict]:
@@ -735,7 +736,12 @@ def _spansh_nearby(way: str, system: str, key: str, ly: int) -> list[dict]:
                                  {"User-Agent": core.USER_AGENT, "Content-Type": "application/json",
                                   "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as resp:
-        d = json.loads(resp.read(8_000_000).decode("utf-8"))
+        # Each station carries its whole market, outfitting and shipyard (about 70 KB), so 100 stations passed
+        # an 8 MB read on 12-21 and the cut text failed to parse.
+        blob = resp.read(SPANSH_MAX + 1)
+    if len(blob) > SPANSH_MAX:
+        raise ValueError("Spansh's answer was too large to read")
+    d = json.loads(blob.decode("utf-8"))
     rows = []
     for r in (d or {}).get("results") or []:
         m = next((x for x in r.get("market") or [] if str(x.get("commodity") or "").lower() == name.lower()), None)
