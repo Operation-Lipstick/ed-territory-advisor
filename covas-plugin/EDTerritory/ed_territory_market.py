@@ -693,7 +693,10 @@ def _nearby(way: str, system: str, keys: tuple, pad: int, ly: int, carriers: boo
     for k in keys:
         url = (f"{ARDENT}/system/name/{urllib.parse.quote(system)}/commodity/name/"
                f"{urllib.parse.quote(k)}/nearby/{way}?maxDistance={int(ly)}")
-        rows = _get(url)
+        try:
+            rows = _get(url)
+        except Exception:
+            rows = _spansh_nearby(way, system, k, ly)     # Ardent's commodity search was down on 12-21 (HTTP 500)
         for r in rows if isinstance(rows, list) else []:
             try:
                 qty = int((r.get("stock") if sell else r.get("demand")) or 0)
@@ -709,6 +712,45 @@ def _nearby(way: str, system: str, keys: tuple, pad: int, ly: int, carriers: boo
             out.append(_market_row(r, price=price, stock=qty) if sell else _market_row(r, price=price, demand=qty))
     out.sort(key=(lambda r: (r["ly"], r["ls"])) if sell else (lambda r: -r["price"]))
     return out
+
+
+SPANSH_PAGE = 100
+
+
+def _spansh_nearby(way: str, system: str, key: str, ly: int) -> list[dict]:
+    """The same search through Spansh's station search, for when Ardent fails. Rows come back in Ardent's
+    shape so _nearby treats both alike. Raises when Spansh fails too."""
+    name = (names().get(key) or {}).get("name") or key
+    field = "supply" if way == "exports" else "demand"
+    body = {"filters": {"market": [{"name": name, field: {"value": ["1", "999999999"], "comparison": "<=>"}}],
+                        "distance": {"min": "0", "max": str(int(ly))}},
+            "sort": [{"distance": {"direction": "asc"}}], "size": SPANSH_PAGE, "page": 0,
+            "reference_system": system}
+    raw = json.dumps(body, sort_keys=True)
+    with _lock:
+        hit = _mem.get("spansh " + raw)
+        if hit and time.time() - hit[0] < LOOKUP_TTL:
+            return hit[1]
+    req = urllib.request.Request(f"{SPANSH}/stations/search", raw.encode("utf-8"),
+                                 {"User-Agent": core.USER_AGENT, "Content-Type": "application/json",
+                                  "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        d = json.loads(resp.read(8_000_000).decode("utf-8"))
+    rows = []
+    for r in (d or {}).get("results") or []:
+        m = next((x for x in r.get("market") or [] if str(x.get("commodity") or "").lower() == name.lower()), None)
+        if not m:
+            continue
+        pad = 3 if r.get("has_large_pad") else 2 if r.get("medium_pads") else 1
+        rows.append({"marketId": r.get("market_id"), "stationName": r.get("name"), "systemName": r.get("system_name"),
+                     "stationType": r.get("type"), "maxLandingPadSize": pad,
+                     "distanceToArrival": r.get("distance_to_arrival"), "distance": r.get("distance"),
+                     "stock": m.get("supply"), "demand": m.get("demand"),
+                     "buyPrice": m.get("buy_price"), "sellPrice": m.get("sell_price"),
+                     "updatedAt": r.get("market_updated_at")})
+    with _lock:
+        _mem["spansh " + raw] = (time.time(), rows)
+    return rows
 
 
 def _sellers(system: str, key: str, pad: int, ly: int = DEFAULT_LY, carriers: bool = False, also: tuple = ()) -> list[dict]:
