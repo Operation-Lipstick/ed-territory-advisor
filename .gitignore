@@ -36,3 +36,6 @@ seen_events.json
 covas_alive.txt
 *.tmp
 Microsoft/
+
+# this squadron's own server settings (Cloudflare account and database ids); wrangler.example.toml is the template
+server/wrangler.toml
