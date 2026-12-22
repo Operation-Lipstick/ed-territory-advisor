@@ -17,7 +17,7 @@ $script:EdDir = Join-Path $env:USERPROFILE 'Saved Games\Frontier Developments\El
 
 function Get-EdShotDir { if (-not (Test-Path $script:EdShotDir)) { New-Item -ItemType Directory -Force $script:EdShotDir | Out-Null }; $script:EdShotDir }
 
-# Supercruise Overcharge (Orin, 2026-12-11): on a ship with an overcharge drive, boost pressed in supercruise turns
+# Supercruise Overcharge (2026-12-11): on a ship with an overcharge drive, boost pressed in supercruise turns
 # overcharge on, and it burned a 16.6 t tank in about 5 minutes. A boost sent during an FSD charge can land just
 # after the ship enters supercruise (Status.json lags a few seconds), so boost only in normal space with no charge
 # running. Every script boosts through Send-EdBoost; it returns $true when it pressed, $false when it held off.

@@ -27,7 +27,7 @@ import time
 from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Desktop", "projects", "pilot agent")
+DEFAULT_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "EDPilot", "agent")
 TAIL = 60
 WRITABLE = ["autopilot-notes.md", "flight-manual.md"]   # default pilot_agent_writable
 

@@ -25,7 +25,7 @@ Step 1 of the live pilot (2026-12-12). Read-only: it sends no keys and changes n
 The dashboard starts one Sensor and serves it at /api/pilot/live. From a shell:
   python ed_territory_sense.py                 print the state of every commander once
   python ed_territory_sense.py --watch 60      print events and alerts as they happen for 60 s
-  python ed_territory_sense.py --cmdr "Orin Vale" --watch 0     one commander, until Ctrl+C
+  python ed_territory_sense.py --cmdr "Jameson" --watch 0     one commander, until Ctrl+C
 """
 from __future__ import annotations
 
@@ -258,7 +258,7 @@ class Commander:
         elif ev == "UnderAttack":
             self.under_attack_t = now
         elif ev == "ReceiveText" and e.get("Channel") == "npc":
-            # Pirates announce themselves before they pull: on 12-11 every interdiction of Nova Halcyon came
+            # Pirates announce themselves before they pull: on 12-11 every interdiction of one commander came
             # 7 to 140 s after lines like these from a named ship (lescud and Jalisack followed him for an hour).
             who = e.get("From_Localised") or e.get("From") or ""
             msg = str(e.get("Message_Localised") or e.get("Message") or "")
@@ -360,7 +360,7 @@ class Commander:
 
     def _scanners_only(self) -> bool:
         """Hardpoints out in supercruise in analysis mode are the scanners (the discovery scan deploys them), and
-        the game puts them away by itself when a jump charge starts: the player's 21 jumps on 12-13 had them out after
+        the game puts them away by itself when a jump charge starts: 21 jumps on 12-13 had them out after
         every arrival, for up to 5 minutes, and none was blocked. Never a problem, so never an alert."""
         f = set(self.flags)
         return "supercruise" in f and "analysis_mode" in f
@@ -392,7 +392,7 @@ class Commander:
         if live and "hardpoints_out" in f and "fsd_charging" in f:
             out["hardpoints_block_fsd"] = "hardpoints out during a frame shift charge"
         # Deployed hardpoints cancel a supercruise charge at once, so the charging flag never shows with them out
-        # (Orin, 12-12: about 20 charges cancelled in normal space, weapons out for minutes, no charge seen). Warn
+        # (12-12: about 20 charges cancelled in normal space, weapons out for minutes, no charge seen). Warn
         # before the charge instead: out for 5 s with a route target or destination set and nothing to fight. Not
         # in supercruise in analysis mode: those are the scanners, which the game retracts itself.
         held = now - self.hp_since if self.hp_since else 0.0

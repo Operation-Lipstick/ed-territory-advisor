@@ -9,7 +9,7 @@ list (which missions the game still has open), plus Cargo.json for what is in th
 StarPos for distances. The plan visits the current system first, then the nearest known system each time;
 systems never visited (no position) go last, by deadline. Cargo a mission still needs and the hold lacks
 becomes a handover step before that stop, because where to buy it is the player's call.
-Board offers (not yet accepted) are not in any file and are not read here (the player, 12-09).
+Board offers (not yet accepted) are not in any file and are not read here (12-09).
 #>
 param([switch]$Here, [switch]$Json, [switch]$Plan, [int]$MaxFiles = 80)
 . (Join-Path $PSScriptRoot 'edloglib.ps1')

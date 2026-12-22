@@ -81,7 +81,7 @@ def absorb(store: dict, ev: dict) -> bool:
         sys_["name"] = ev["StarSystem"]
     old = sys_["bodies"].get(str(bid))
     if old and old.get("src") == "spansh":
-        # Spansh's record of this body wins (the player's rule: their data unless the area is unscanned there).
+        # Spansh's record of this body wins (the rule: their data unless the area is unscanned there).
         # A scan only fills in what Spansh lacks.
         added = False
         for k in BODY_KEYS:
@@ -871,7 +871,7 @@ def panel_dest(jdir: str | None = None, path: str | None = None, max_age: float 
 
 # ---------------------------------------------------------------- pointing the ship by the grid
 #
-# the player's method (2026-12-10): the grid is the ship's GPS. Fly forward, see how the ship's x, y, z changes
+# The method (2026-12-10): the grid is the ship's GPS. Fly forward, see how the ship's x, y, z changes
 # against the bodies' and the destination's own moving x, y, z: that trajectory is where the nose points.
 # Turn toward the destination's coordinates, then switch on supercruise assist. No compass.
 #
@@ -1464,7 +1464,7 @@ def sc_calibrate(data_dir: str | None, jdir: str, fetch: bool = True) -> dict:
     (waiting or scanning in supercruise, an interdiction, a detour, a dropped and resumed approach), never
     faster, so the fit follows the fast edge: the model is beaten by about SC_QUANTILE of the legs."""
     legs = [l for l in sc_legs(data_dir, jdir, fetch) if l["ls"] >= 1.0 and l["s"] >= 5]
-    # Supercruise assist always flies (the player, 12-10), so fit on the legs it flew once there are enough: a leg
+    # Supercruise assist always flies (12-10), so fit on the legs it flew once there are enough: a leg
     # whose drop came up to 5 minutes before a goto or tour-leg outcome that worked (docking comes after).
     done = _assist_times()
     for l in legs:

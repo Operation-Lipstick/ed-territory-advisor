@@ -37,7 +37,7 @@ if ($cls -eq '?') {
   try { $nr = (Get-Content (Join-Path $ed 'NavRoute.json') -Raw | ConvertFrom-Json).Route | Where-Object { $_.StarSystem -eq $last.StarSystem } | Select-Object -First 1; if ($nr.StarClass) { $cls = $nr.StarClass } } catch { }
 }
 $scoopable = $cls -match '^(O|B|A|F|G|K|M)'
-# Interdiction (the player, 12-11): fight the pull, flee if lost (edinterdict.ps1), then stop this hop with the
+# Interdiction (12-11): fight the pull, flee if lost (edinterdict.ps1), then stop this hop with the
 # result; edrun starts the hop again after an escape or a flight.
 $script:hopMark = @(Journal).Count
 function Test-HopInterdiction {

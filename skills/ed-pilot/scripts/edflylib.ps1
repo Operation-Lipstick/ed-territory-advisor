@@ -4,7 +4,7 @@ supercruise assist at the normal blue-zone throttle, and ask for docking. Dot-so
   . (Join-Path $PSScriptRoot 'edflylib.ps1')
 Every step checks the result in Status.json or the journal and throws "STOPPED: <why>" when it fails or
 when the player takes over (a screen other than the cockpit, or a destination this script did not lock).
-The ship is pointed by the system grid, not the compass (the player, 12-10): fly forward, read the Navigation
+The ship is pointed by the system grid, not the compass (12-10): fly forward, read the Navigation
 panel's distances, and the change in the ship's x, y, z against the moving bodies is its heading; turn to the
 destination's coordinates (Invoke-EdGridAlign), then switch the assist on from the destination's dialog (second
 button). After that no step sends pitch, yaw, roll or throttle while the assist flies: steering input takes the
@@ -30,7 +30,7 @@ function Say($t) { $line = "$(Get-Date -f HH:mm:ss) $t"; Write-Output $line; Wri
 $script:Thr = 'unknown'
 function Send-Keys { if ($args.Count) { & (Join-Path $script:FlyDir 'edkey.ps1') @args | Out-Null } }
 # The throttle step from the binds file (ThrottleIncrement): 0.1 means each W or S press moves it 10%
-# (the player's setting since 12-10), 0 means continuous while held. Read once per run.
+# (the setting since 12-10), 0 means continuous while held. Read once per run.
 function Get-EdThrottleStep {
   if ($null -ne $script:ThrStep) { return $script:ThrStep }
   $script:ThrStep = 0.0
@@ -97,11 +97,11 @@ function WaitEvent($m, $pattern, [int]$sec) {
 function Stop-Fly($why) { throw "STOPPED: $why" }
 function Assert-Cockpit { Watch-EdInterdiction; $g = (St).GuiFocus; if ($g -ne 0) { Stop-Fly "screen is not the cockpit (GuiFocus $g). The player may be driving." } }
 
-# Interdiction (the player, 12-11): fight the pull, flee if it is lost (edinterdict.ps1). Checked on every pass of
+# Interdiction (12-11): fight the pull, flee if it is lost (edinterdict.ps1). Checked on every pass of
 # the trip loop and wherever Assert-Cockpit runs: Status flag 23 (being interdicted) or a new journal
 # Interdicted. After an escape or a flight it throws ED-INTERDICTED so the trip loop starts its next pass from
 # the new state (assist off, or out of supercruise); anything else stops the run.
-# Attacked in normal space (the player, 12-11): flee, fight back only if the flee fails (edcombat.ps1). The journal's
+# Attacked in normal space (12-11): flee, fight back only if the flee fails (edcombat.ps1). The journal's
 # UnderAttack (Target You) is the signal. Not acted on when docked or in supercruise, nor inside a station's
 # no-fire zone (the station's guns are on our side and docking ends it: carry on, and say so).
 $script:IntMark = $null
@@ -199,7 +199,7 @@ function Invoke-EdAlignAct($r, [string]$Method, [double]$Tol, [int]$N) {
 }
 
 <#
-Point the ship at the locked destination by the grid (the player's method, 12-10). The territory skill keeps the
+Point the ship at the locked destination by the grid (12-10). The territory skill keeps the
 state (align start / step / mark, %LOCALAPPDATA%\EDPilot\align.json); this sends what it asks for:
   read     another panel reading while the ship flies straight
   turn     hold the pitch and yaw keys it names, then 'align mark' (headings count from the end of the turn)
@@ -227,7 +227,7 @@ function Invoke-EdGridAlign([double]$Tol = 3.0, [switch]$Keep, [int]$MaxReads = 
 }
 
 <#
-Turn the assist on for the locked destination, in the player's order: point the ship by the grid first (half
+Turn the assist on for the locked destination, in this order: point the ship by the grid first (half
 throttle, so the ship moves and its heading shows), then the left panel, the destination row (the cursor is
 still on it after the lock), and the SECOND button in its dialog, "SUPERCRUISE ASSIST AND ORBIT" (the first is
 Lock destination). Locking alone does not start it (12-10). If the HUD still shows red "ALIGN WITH TARGET
@@ -503,7 +503,7 @@ function Get-EdPointKm($Pt) {
 }
 
 <#
-Point the ship at a surface port by latitude and longitude (the player, 12-10: no compass near planets either).
+Point the ship at a surface port by latitude and longitude (12-10: no compass near planets either).
 Status.json's live latitude, longitude and altitude put the ship at a point in the planet's frame; two points 3
 s apart are its heading, and the port's point gives the direction to it. The same align steps as the grid
 (first a pitch-up and a yaw-right hold to learn the ship's axes, then turns until within $Tol degrees).
@@ -665,7 +665,7 @@ function Invoke-EdGoto($G, [switch]$Dock, [int]$LimitMin = 30, [int]$GridSec = 4
         # Orbiting counts only after this run has seen the assist cruise: on a tour the ship starts the next
         # leg still orbiting the last body.
         if ($kind -in 'planet', 'star' -and $seenCruise -and (Test-EdOrbiting)) { return "orbiting $($dest.Name)" }
-        # A surface port: the assist parks the ship in orbit of the planet (the player, 12-10); the glide is ours.
+        # A surface port: the assist parks the ship in orbit of the planet (12-10); the glide is ours.
         # Point at the port by latitude and longitude and fly at it; the game glides when it gets close. Our own
         # turns take the ship off the assist, so from here $glide keeps this branch.
         if ($kind -eq 'surface' -and ($glide -or ($seenCruise -and (Test-EdOrbiting)))) {
@@ -752,8 +752,8 @@ function Invoke-EdGoto($G, [switch]$Dock, [int]$LimitMin = 30, [int]$GridSec = 4
       # Docking. A grant holds until a Docked, or the station cancels it (too far, too slow, left the zone).
       $ev = Since $m0 '"event":"(DockingGranted|DockingDenied|DockingCancelled|DockingTimeout|Docked)"|DockingFailed' | Select-Object -Last 1
       if ($ev -and $ev.event -eq 'DockingGranted' -and "$($ev.timestamp)" -gt $grantSkip) {
-        # The docking computer takes the controls on a grant and turns the ship to the slot itself (the player,
-        # 12-11; journal 12-11: Music DockingComputer 2 s after the grant). Proof it engaged: that music.
+        # The docking computer takes the controls on a grant and turns the ship to the slot itself
+        # (12-11; journal 12-11: Music DockingComputer 2 s after the grant). Proof it engaged: that music.
         Set-EdThrottle zero
         if ($dc -eq 'none') { return "docking granted at $($ev.StationName), pad $($ev.LandingPad): no docking computer, yours to land" }
         if (-not $grantAt) { $grantAt = Get-Date; $dcOn = $false; Say "docking granted, pad $($ev.LandingPad): throttle zero, waiting for the docking computer" }
@@ -776,7 +776,7 @@ function Invoke-EdGoto($G, [switch]$Dock, [int]$LimitMin = 30, [int]$GridSec = 4
       if ($ev -and $ev.event -eq 'DockingDenied' -and $ev.Reason -ne 'Distance') { Stop-Fly "docking denied: $($ev.Reason)" }
       if (Flag 6) { Send-Keys action:DeployHardpointToggle; Start-Sleep -Seconds 2 }
 
-      # A station: the assist has brought the ship close and slowed it (the player, 12-10). The station's own distance
+      # A station: the assist has brought the ship close and slowed it (12-10). The station's own distance
       # comes from the Navigation panel (its grid point is only its host body's). Under 12 km go slow and, inside
       # 7.5 km (docking range), ask for docking. Never full speed. No compass: if the distance grows, stop.
       if ($kind -eq 'station') {

@@ -1,9 +1,9 @@
 ﻿<#
-Handle an interdiction (the player, 12-11: "Fight the pull itself, if that does not work then flee upon failure").
+Handle an interdiction (12-11: "Fight the pull itself, if that does not work then flee upon failure").
   edinterdict.ps1               fight if the ship is being interdicted, flee if it lost (edcombat.ps1, which
                                 fights back only if the flee fails); one line out: ESCAPED, FLED, FOUGHT or FAILED
 Fight: while Status.json flag 23 (being interdicted) is on, 75% throttle and steer at the escape vector on the
-HUD compass, which shows it during an interdiction (the player, 12-11) (edtrack.ps1 -WhileBit 23). Won: journal EscapeInterdiction, or still in supercruise once the flag
+HUD compass, which shows it during an interdiction (12-11) (edtrack.ps1 -WhileBit 23). Won: journal EscapeInterdiction, or still in supercruise once the flag
 clears. Lost (journal Interdicted, or out of supercruise): flee. Power to systems and engines, hardpoints in,
 full throttle, boost every 5 s (held off in supercruise and during a charge, see Send-EdBoost), and jump as soon as the FSD is ready: supercruise when not mass locked, or a
 hyperspace jump while mass locked if the target is another system (that works through mass lock), steering at

@@ -1,5 +1,5 @@
 ﻿<#
-Under attack (the player, 12-11): flee, and fight back only if fleeing fails.
+Under attack (12-11): flee, and fight back only if fleeing fails.
   edcombat.ps1 [-By "<attacker>"] [-Reason attack|interdiction]
 One line out: FLED ..., FOUGHT ... (fought, then got away), or FAILED ...
 Flee: power to systems and engines, hardpoints in, full throttle, boost every 5 s (never in supercruise or during an
