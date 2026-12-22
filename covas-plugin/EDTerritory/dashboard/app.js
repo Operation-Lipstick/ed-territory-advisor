@@ -1810,7 +1810,7 @@
         el("div", { class: "p-head" },
           el("span", { class: "p-name" }, s.station),
           el("span", { class: "p-state " + (s.complete ? "won" : s.failed ? "hurt" : "") }, state),
-          el("span", { class: "p-meta" }, [s.system, age, s.read_by ? `by ${s.read_by}` : ""].filter(Boolean).join(", "))),
+          el("span", { class: "p-meta" }, [s.owner ? `${s.owner}'s build` : "", s.system, age, s.read_by ? `by ${s.read_by}` : ""].filter(Boolean).join(", "))),
         el("div", { class: "bd-total" }, pctBar(s.pct, s.complete)),
         el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Total "),
           `${fmt(s.done)} of ${fmt(s.need)} t delivered, ${fmt(s.left)} t left. ${s.goods_done} of ${s.commodities.length} commodities done.`
@@ -2214,9 +2214,9 @@
         const id = String(b.market_id);
         const name = String(b.station || "").replace(/^(Colonisation ship|Orbital Construction Site|Planetary Construction Site):\s*/, "");
         box.append(el("button", { class: "btn small ghost mk-bchip", type: "button", "aria-pressed": String(BSEL.has(id)),
-          title: `${b.station}, ${b.system || ""}${b.read_by ? ", read by " + b.read_by : ""}: ${fmt(b.left)} t still needed. Show only goods it needs.`,
+          title: `${b.owner ? b.owner + "'s " : ""}${b.station}, ${b.system || ""}${b.read_by ? ", last read by " + b.read_by : ""}: ${fmt(b.left)} t still needed. Show only goods it needs.`,
           onclick: () => { BSEL.has(id) ? BSEL.delete(id) : BSEL.add(id); setMkBuilds(MK_BUILDS); renderLists(); if (MK.cmp) renderCompare(); } },
-          name, b.read_by ? el("span", { class: "mk-bchip-by" }, b.read_by.split(" ")[0]) : null));
+          name, (b.owner || b.read_by) ? el("span", { class: "mk-bchip-by" }, (b.owner || b.read_by).split(" ")[0]) : null));
       }
     }
   }

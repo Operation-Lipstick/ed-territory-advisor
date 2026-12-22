@@ -307,7 +307,7 @@ def build_goods(jdir: str | None = None) -> dict[str, list[dict]]:
             continue
         for c in b.get("commodities") or []:
             if c.get("left"):
-                out.setdefault(c["key"], []).append({"mid": b.get("market_id"), "by": b.get("read_by"),
+                out.setdefault(c["key"], []).append({"mid": b.get("market_id"), "by": b.get("owner") or b.get("read_by"),
                                                      "site": b.get("station"), "system": b.get("system"),
                                                      "left": c["left"], "pct": c.get("pct")})
     if jdir is None:

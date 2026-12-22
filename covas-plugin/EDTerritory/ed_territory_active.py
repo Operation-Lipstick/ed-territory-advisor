@@ -291,6 +291,45 @@ def _is_site(name: str, stype: str) -> bool:
             or n.startswith("$EXT_PANEL_ColonisationShip"))
 
 
+_CLAIMS: dict = {}
+
+
+def _claimers(jdir: str) -> dict[str, str]:
+    """System -> the commander whose claim on it is newest, from every journal (claims are older than the build
+    window). Each file is read once per change."""
+    best: dict[str, tuple] = {}
+    for path in glob.glob(os.path.join(jdir, "Journal.*.log")):
+        try:
+            mt = os.path.getmtime(path)
+        except OSError:
+            continue
+        hit = _CLAIMS.get(path)
+        if not hit or hit[0] != mt:
+            found, cmdr = [], None
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        if '"event":"LoadGame"' in line or '"event":"Commander"' in line:
+                            try:
+                                ev = json.loads(line)
+                                cmdr = _clean(ev.get("Commander") or ev.get("Name"), 60) or cmdr
+                            except ValueError:
+                                pass
+                        elif '"event":"ColonisationSystemClaim"' in line:
+                            try:
+                                ev = json.loads(line)
+                                found.append((_ts(ev.get("timestamp")), _norm(ev.get("StarSystem")), cmdr))
+                            except ValueError:
+                                pass
+            except OSError:
+                continue
+            hit = _CLAIMS[path] = (mt, found)
+        for t, sysn, cmdr in hit[1]:
+            if cmdr and t >= best.get(sysn, (0, None))[0]:
+                best[sysn] = (t, cmdr)
+    return {k: v[1] for k, v in best.items()}
+
+
 def builds(jdir: str | None = None, now: float | None = None) -> dict:
     """Construction sites (colony ships, orbital and surface construction sites) from the journal: for each, every
     commodity with the amount needed, delivered, still to bring, in your hold and the percentage, and the build's
@@ -304,6 +343,7 @@ def builds(jdir: str | None = None, now: float | None = None) -> dict:
     last: dict[int, dict] = {}
     where: dict[int, dict] = {}
     gave: dict[int, dict[str, int]] = {}
+    gave_by: dict[int, dict] = {}    # market id -> commander -> tonnes delivered
     released: dict[str, float] = {}
     claimed: dict[str, float] = {}
     docks: list[tuple] = []          # (time, system, market id, station, type) for every dock, to see a colony ship replaced
@@ -334,15 +374,20 @@ def builds(jdir: str | None = None, now: float | None = None) -> dict:
                     where[int(ev["MarketID"])] = {"station": _clean(_station_label(ev.get("StationName"), ev.get("StationName_Localised")), 120),
                                                   "system": _clean(ev.get("StarSystem"), 80), "type": _clean(ev.get("StationType"), 40)}
                 elif e == "ColonisationConstructionDepot" and ev.get("MarketID"):
+                    # Both commanders' games write here; the newest by time wins, not by file order
                     ev["_cmdr"] = cmdr
-                    last[int(ev["MarketID"])] = ev
+                    old = last.get(int(ev["MarketID"]))
+                    if old is None or _ts(ev.get("timestamp")) >= _ts(old.get("timestamp")):
+                        last[int(ev["MarketID"])] = ev
                 elif e == "ColonisationContribution" and ev.get("MarketID"):
                     g = gave.setdefault(int(ev["MarketID"]), {})
+                    gb = gave_by.setdefault(int(ev["MarketID"]), {})
                     for c in ev.get("Contributions") or []:
                         if isinstance(c, dict):
                             k = _commodity_key(c.get("Name"))
                             try:
                                 g[k] = g.get(k, 0) + int(c.get("Amount") or 0)
+                                gb[cmdr] = gb.get(cmdr, 0) + int(c.get("Amount") or 0)
                             except (TypeError, ValueError):
                                 pass
                 elif e == "ColonisationSystemClaimRelease":
@@ -350,6 +395,7 @@ def builds(jdir: str | None = None, now: float | None = None) -> dict:
                 elif e == "ColonisationSystemClaim":
                     claimed[_norm(ev.get("StarSystem"))] = _ts(ev.get("timestamp"))
     held = hold(jdir)
+    owners = _claimers(jdir)
     out = []
     for mid, ev in last.items():
         w = where.get(mid, {})
@@ -391,6 +437,8 @@ def builds(jdir: str | None = None, now: float | None = None) -> dict:
                     "complete": complete, "became": became, "failed": bool(ev.get("ConstructionFailed")),
                     "read_at": ev.get("timestamp"), "age_h": round((now - t) / 3600, 1) if t else None,
                     "read_by": ev.get("_cmdr"), "commodities": rows,
+                    "owner": owners.get(sysn) or max((gave_by.get(mid) or {None: 0}).items(), key=lambda x: x[1])[0]
+                             or ev.get("_cmdr"),
                     "goods_done": sum(1 for r in rows if r["left"] == 0)})
     out.sort(key=lambda b: (b["complete"] or b["failed"], -(_ts(b["read_at"]) or 0)))
     return {"builds": out, "in_hold": sum(held.values()),
