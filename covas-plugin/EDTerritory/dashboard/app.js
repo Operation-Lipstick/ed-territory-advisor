@@ -1801,9 +1801,10 @@
     let b;
     try { b = await api("/api/builds"); } catch (e) { note("#bd-note", e.message, true); return; }
     note("#bd-note", b.note || "");
+    setMkBuilds(b.builds);
     if (!b.builds.length) { op.append(el("li", { class: "empty" }, "No construction sites in your journal yet. Dock at a colony ship or construction site to read what it needs.")); return; }
     for (const s of b.builds) {
-      const state = s.complete ? "complete" : s.failed ? "failed" : `${pctText(s.pct)} built`;
+      const state = s.complete ? (s.became ? `complete, now ${s.became}` : "complete") : s.failed ? "failed" : `${pctText(s.pct)} built`;
       const age = s.age_h === null ? "" : s.age_h < 1 ? "read just now" : s.age_h < 48 ? `read ${Math.round(s.age_h)} h ago` : `read ${Math.round(s.age_h / 24)} days ago`;
       const li = el("li", {},
         el("div", { class: "p-head" },
@@ -2195,8 +2196,34 @@
     }
   }
 
+  // Builds chosen in the market filters: only goods those builds still need show. Saved between visits.
+  const BSEL = new Set((() => { try { return JSON.parse(localStorage.getItem("mk-builds") || "[]"); } catch (e) { return []; } })().map(String));
+  let MK_BUILDS = [];
+  const forBuilds = (r) => !BSEL.size || (r.build || []).some((x) => BSEL.has(String(x.mid)));
+  function setMkBuilds(list) {
+    MK_BUILDS = (list || []).filter((b) => !b.complete && !b.failed && b.left > 0);
+    const live = new Set(MK_BUILDS.map((b) => String(b.market_id)));
+    for (const id of [...BSEL]) if (!live.has(id)) BSEL.delete(id);
+    localStorage.setItem("mk-builds", JSON.stringify([...BSEL]));
+    for (const box of document.querySelectorAll(".mk-builds")) {
+      clear(box);
+      box.hidden = !MK_BUILDS.length;
+      if (!MK_BUILDS.length) continue;
+      box.append(el("span", { class: "mk-builds-k" }, "Build needs"));
+      for (const b of MK_BUILDS) {
+        const id = String(b.market_id);
+        const name = String(b.station || "").replace(/^(Colonisation ship|Orbital Construction Site|Planetary Construction Site):\s*/, "");
+        box.append(el("button", { class: "btn small ghost mk-bchip", type: "button", "aria-pressed": String(BSEL.has(id)),
+          title: `${b.station}, ${b.system || ""}${b.read_by ? ", read by " + b.read_by : ""}: ${fmt(b.left)} t still needed. Show only goods it needs.`,
+          onclick: () => { BSEL.has(id) ? BSEL.delete(id) : BSEL.add(id); setMkBuilds(MK_BUILDS); renderLists(); if (MK.cmp) renderCompare(); } },
+          name, b.read_by ? el("span", { class: "mk-bchip-by" }, b.read_by.split(" ")[0]) : null));
+      }
+    }
+  }
+  async function loadMkBuilds() { try { setMkBuilds((await api("/api/builds")).builds); } catch (e) { /* the filter just stays hidden */ } }
+
   function keep(r, f, cat, mis) {
-    return (!cat || r.category === cat) && (!mis || r.mission)
+    return (!cat || r.category === cat) && (!mis || r.mission) && forBuilds(r)
       && (!f || r.name.toLowerCase().includes(f) || r.category.toLowerCase().includes(f)
         || (r.sources || []).some((s) => s.station.toLowerCase().includes(f) || s.system.toLowerCase().includes(f)));
   }
@@ -2516,7 +2543,7 @@
     const f = ($("#cmp-filter").value || "").toLowerCase();
     const asc = $("#cmp-sort").value === "asc";
     const val = (r) => r[dir] === null || r[dir] === undefined ? (asc ? Infinity : -Infinity) : r[dir];
-    const rows = j.rows.filter((r) => (all || r[dir] !== null) && (!cat || r.category === cat) && (!mis || r.mission)
+    const rows = j.rows.filter((r) => (all || r[dir] !== null) && (!cat || r.category === cat) && (!mis || r.mission) && forBuilds(r)
       && (!f || r.name.toLowerCase().includes(f) || r.category.toLowerCase().includes(f)))
       .sort((x, y) => asc ? val(x) - val(y) : val(y) - val(x));
     out.append(el("p", { class: "mk-explain" }, (j.ly !== null ? `${j.ly} ly apart. ` : "") +
@@ -2617,7 +2644,8 @@
   loaders.market = () => loadMarket(false);
   MK.find = makePicker($("#mk-find"), "Type a station, system, planet or sector, or pick one you docked at",
     (r) => setLocation(r), null, openPlace);
-  $("#mk-refresh").addEventListener("click", () => { MK.best = null; MK.target = null; loadMarket(true); });
+  $("#mk-refresh").addEventListener("click", () => { MK.best = null; MK.target = null; loadMarket(true); loadMkBuilds(); });
+  loadMkBuilds();
   for (const id of ["#mk-filter", "#mk-cat", "#mk-sort", "#mk-mis"]) $(id).addEventListener(id === "#mk-filter" ? "input" : "change", renderLists);
   for (const id of ["#cmp-filter", "#cmp-cat", "#cmp-sort", "#cmp-mis", "#cmp-all", "#cmp-dir"]) $(id).addEventListener(id === "#cmp-filter" ? "input" : "change", renderCompare);
   $("#cmp-swap").addEventListener("click", () => {

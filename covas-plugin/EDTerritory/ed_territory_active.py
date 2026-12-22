@@ -284,6 +284,13 @@ def _station_label(name: Any, localised: Any = None) -> str:
     return n
 
 
+def _is_site(name: str, stype: str) -> bool:
+    """A colony ship or a construction site (orbital or planetary), not a finished station."""
+    n = str(name or "")
+    return (n.startswith("Colonisation ship:") or "Construction Site" in n or "ConstructionDepot" in str(stype or "")
+            or n.startswith("$EXT_PANEL_ColonisationShip"))
+
+
 def builds(jdir: str | None = None, now: float | None = None) -> dict:
     """Construction sites (colony ships, orbital and surface construction sites) from the journal: for each, every
     commodity with the amount needed, delivered, still to bring, in your hold and the percentage, and the build's
@@ -299,6 +306,7 @@ def builds(jdir: str | None = None, now: float | None = None) -> dict:
     gave: dict[int, dict[str, int]] = {}
     released: dict[str, float] = {}
     claimed: dict[str, float] = {}
+    docks: list[tuple] = []          # (time, system, market id, station, type) for every dock, to see a colony ship replaced
     for path in files:
         try:
             if os.path.getmtime(path) < cutoff:
@@ -320,6 +328,9 @@ def builds(jdir: str | None = None, now: float | None = None) -> dict:
                 if e in ("LoadGame", "Commander"):
                     cmdr = _clean(ev.get("Commander") or ev.get("Name"), 60) or cmdr
                 elif e == "Docked" and ev.get("MarketID"):
+                    docks.append((_ts(ev.get("timestamp")), _norm(ev.get("StarSystem")), int(ev["MarketID"]),
+                                  _station_label(ev.get("StationName"), ev.get("StationName_Localised")),
+                                  str(ev.get("StationType") or "")))
                     where[int(ev["MarketID"])] = {"station": _clean(_station_label(ev.get("StationName"), ev.get("StationName_Localised")), 120),
                                                   "system": _clean(ev.get("StarSystem"), 80), "type": _clean(ev.get("StationType"), 40)}
                 elif e == "ColonisationConstructionDepot" and ev.get("MarketID"):
@@ -365,11 +376,19 @@ def builds(jdir: str | None = None, now: float | None = None) -> dict:
         done = sum(r["done"] for r in rows)
         rows.sort(key=lambda r: (r["left"] == 0, -r["left"]))
         t = _ts(ev.get("timestamp"))
+        complete, became = bool(ev.get("ConstructionComplete")), None
+        if not complete and str(w.get("station") or "").startswith("Colonisation ship:"):
+            # When the colony ship finishes, the game swaps it for the new port under a new market id and writes no
+            # final status for the ship. A later dock in that system at a finished station means it is done.
+            for dt, dsys, dmid, dname, dtype in docks:
+                if dt > (t or 0) and dsys == sysn and dmid != mid and not _is_site(dname, dtype):
+                    complete, became = True, _clean(dname, 120)
+                    break
         out.append({"market_id": mid, "station": w.get("station") or f"Construction site {mid}", "system": w.get("system"),
                     "type": w.get("type"), "need": need, "done": done, "left": need - done,
                     "pct": round(100.0 * done / need, 2) if need else 0.0,
                     "game_pct": round(100.0 * float(ev.get("ConstructionProgress") or 0), 2),
-                    "complete": bool(ev.get("ConstructionComplete")), "failed": bool(ev.get("ConstructionFailed")),
+                    "complete": complete, "became": became, "failed": bool(ev.get("ConstructionFailed")),
                     "read_at": ev.get("timestamp"), "age_h": round((now - t) / 3600, 1) if t else None,
                     "read_by": ev.get("_cmdr"), "commodities": rows,
                     "goods_done": sum(1 for r in rows if r["left"] == 0)})

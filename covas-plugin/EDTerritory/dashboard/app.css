@@ -585,6 +585,11 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
   display: inline-block; margin-left: 8px; padding: 0 6px; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase;
   color: var(--ink); background: #ffd138; vertical-align: 2px; cursor: help;
 }
+.mk-builds { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
+.mk-builds[hidden] { display: none; }
+.mk-builds-k { font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-dim); margin-right: 4px; }
+.mk-bchip.btn.ghost[aria-pressed="true"] { background: #ffd138; color: var(--ink); border-color: #ffd138; }
+.mk-bchip-by { margin-left: 8px; font-size: 10px; letter-spacing: 0.14em; opacity: 0.75; }
 .mk-subtabs { margin: 18px 0 4px; gap: 10px; }
 .mk-subtabs .ac-cat { font-size: 13px; padding: 8px 18px; }
 .mk-subtabs { margin: 6px 0 18px; padding-bottom: 12px; border-bottom: 1px solid var(--line-faint); }

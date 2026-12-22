@@ -307,7 +307,8 @@ def build_goods(jdir: str | None = None) -> dict[str, list[dict]]:
             continue
         for c in b.get("commodities") or []:
             if c.get("left"):
-                out.setdefault(c["key"], []).append({"site": b.get("station"), "system": b.get("system"),
+                out.setdefault(c["key"], []).append({"mid": b.get("market_id"), "by": b.get("read_by"),
+                                                     "site": b.get("station"), "system": b.get("system"),
                                                      "left": c["left"], "pct": c.get("pct")})
     if jdir is None:
         _BUILD_CACHE.update(at=_t.time(), goods=out)
