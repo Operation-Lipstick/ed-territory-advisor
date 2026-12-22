@@ -70,7 +70,7 @@ The server is a small Cloudflare Worker with a D1 database, in the `server/` fol
   npx wrangler d1 create ed-territory-sync
   ```
 
-- Copy the `database_id` it prints into `server/wrangler.toml`.
+- Copy `server/wrangler.example.toml` to `server/wrangler.toml` (git ignores it, so your ids stay off GitHub) and put the `database_id` it printed in it.
 - Create the tables and publish:
 
   ```
