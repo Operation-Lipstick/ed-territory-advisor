@@ -121,7 +121,8 @@ body.has-strip .frame { height: calc(100% - 94px); }
 body.has-strip.has-update .frame { height: calc(100% - 134px); }
 
 /* ------------------------------------------------------------- layout --- */
-.frame { display: grid; grid-template-columns: 190px minmax(0, 1fr) 380px; height: calc(100% - 64px); }
+.frame { --comms-w: 380px; display: grid; grid-template-columns: 190px minmax(0, 1fr) var(--comms-w);
+  height: calc(100% - 64px); position: relative; }
 .tabs {
   display: flex; flex-direction: column; gap: 4px; padding: 16px 0 16px 14px; min-height: 0; overflow-y: auto;
   border-right: 1px solid var(--line-faint); scrollbar-color: var(--line-dim) transparent;
@@ -389,6 +390,40 @@ ul.plain li::before { content: ""; position: absolute; left: 2px; top: 12px; wid
 }
 .comms-mode { font-size: 11px; letter-spacing: 0.16em; color: var(--text-dim); }
 .comms-mode.on { color: var(--blue); }
+
+/* Desktop: Comms slides closed to the right edge and back. Only the panel moves (a transform, so it stays smooth);
+   the page changes width while the panel is out of sight: after it has slid out, and before it slides in.
+   Closed, a slim rail on the right holds the Comms tab, so the page's scroll bar stays clear of it. */
+.comms-hide, .comms-tab { display: none; }
+@media (min-width: 901px) {
+  html:not(.phone) .frame { overflow: hidden; --rail: 30px; }
+  html:not(.phone) .comms { width: var(--comms-w); will-change: transform;
+    transition: transform 0.28s cubic-bezier(0.22, 0.8, 0.24, 1); }
+  html:not(.phone) .comms-head .comms-mode { margin-left: auto; }
+  html:not(.phone) body.comms-out .comms { transform: translateX(100%); }
+  html:not(.phone) body.comms-closed .frame { grid-template-columns: 190px minmax(0, 1fr) var(--rail); }
+  html:not(.phone) .comms-hide {
+    display: block; margin-left: 10px; padding: 0 6px; font: inherit; font-size: 20px; line-height: 1;
+    color: var(--text-dim); background: transparent; border: 0; cursor: pointer;
+  }
+  html:not(.phone) .comms-hide:hover, html:not(.phone) .comms-hide:focus-visible { color: var(--text-hi); }
+  html:not(.phone) .comms-tab {
+    display: flex; align-items: flex-start; justify-content: center; position: absolute; top: 0; bottom: 0; right: 0;
+    z-index: 5; width: var(--rail); padding: 16px 0 0; font: inherit; font-size: 11px; letter-spacing: 0.24em;
+    text-transform: uppercase; color: var(--text-hi); background: rgba(111,210,255,0.035);
+    border: 0; border-left: 1px solid var(--line-dim); cursor: pointer;
+    opacity: 0; pointer-events: none; transition: opacity 0.18s ease;
+  }
+  html:not(.phone) .comms-tab span { writing-mode: vertical-rl; padding: 12px 0;
+    border-top: 1px solid var(--line-dim); border-bottom: 1px solid var(--line-dim); }
+  html:not(.phone) .comms-tab:hover, html:not(.phone) .comms-tab:focus-visible { background: rgba(111,210,255,0.12); }
+  html:not(.phone) body.comms-closed .comms-tab { opacity: 1; pointer-events: auto; }
+  body.comms-instant .comms, body.comms-instant .comms-tab { transition: none !important; }
+}
+@media (min-width: 901px) and (max-width: 1200px) {
+  html:not(.phone) body.comms-closed .frame { grid-template-columns: 160px minmax(0, 1fr) var(--rail); }
+}
+@media (prefers-reduced-motion: reduce) { .comms, .comms-tab { transition: none !important; } }
 .comms-log { flex: 1; overflow-y: auto; padding: 10px 16px; font-size: 14px; scrollbar-color: var(--line-dim) transparent; }
 .msg { margin: 0 0 10px; }
 .msg .who { font-size: 11px; text-transform: uppercase; letter-spacing: 0.16em; color: var(--text-dim); }
@@ -425,7 +460,7 @@ ul.plain li::before { content: ""; position: absolute; left: 2px; top: 12px; wid
 
 /* --------------------------------------------------------- small screens --- */
 @media (max-width: 1200px) {
-  .frame { grid-template-columns: 160px minmax(0, 1fr) 320px; }
+  .frame { --comms-w: 320px; grid-template-columns: 160px minmax(0, 1fr) var(--comms-w); }
   .readout { gap: 16px; }
   .readout div:nth-child(2) { display: none; }
 }

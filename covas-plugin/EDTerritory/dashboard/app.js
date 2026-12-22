@@ -3109,6 +3109,53 @@
     $("#cmd-hint").textContent = "Hold the mic to talk. The PC hears it with its own speech model and acts on it as your own words.";
   }
 
+  // Desktop: Comms slides closed to the right edge (a button in its header) and back open from a slim tab there.
+  // The choice is kept on this PC. Phones keep their own Comms panel above.
+  if (!PHONE) {
+    const COMMS_KEY = "edt-comms-closed";
+    const hide = el("button", { type: "button", class: "comms-hide", title: "Hide Comms", "aria-label": "Hide Comms" }, "\u203A");
+    const tab = el("button", { type: "button", class: "comms-tab", title: "Show Comms", "aria-label": "Show Comms" }, el("span", {}, "Comms"));
+    const panel = $(".comms");
+    const SLIDE_MS = 300;
+    let timer = 0;
+    const setClosed = (closed, save, instant) => {
+      clearTimeout(timer);
+      const body = document.body;
+      panel.inert = closed;
+      panel.setAttribute("aria-hidden", closed ? "true" : "false");
+      tab.setAttribute("aria-expanded", closed ? "false" : "true");
+      if (save) try { localStorage.setItem(COMMS_KEY, closed ? "1" : "0"); } catch (e) { /* ignore */ }
+      const relayout = () => window.dispatchEvent(new Event("resize"));   // the map fills the new width
+      if (instant) {
+        body.classList.add("comms-instant");
+        requestAnimationFrame(() => requestAnimationFrame(() => body.classList.remove("comms-instant")));
+        body.classList.toggle("comms-out", closed);
+        body.classList.toggle("comms-closed", closed);
+        relayout();
+        return;
+      }
+      if (closed) {
+        // slide out first, then give the page the room
+        body.classList.add("comms-out");
+        timer = setTimeout(() => { body.classList.add("comms-closed"); relayout(); }, SLIDE_MS);
+      } else {
+        // make room while the panel is still out of sight, then slide it in
+        body.classList.remove("comms-closed");
+        relayout();
+        const log = $("#comms-log"); log.scrollTop = log.scrollHeight;
+        void panel.offsetWidth;                                         // start the slide from the new place
+        requestAnimationFrame(() => body.classList.remove("comms-out"));
+      }
+    };
+    hide.addEventListener("click", () => setClosed(true, true));
+    tab.addEventListener("click", () => { setClosed(false, true); setTimeout(() => $("#cmd").focus({ preventScroll: true }), SLIDE_MS); });
+    $(".comms-head").append(hide);
+    $(".frame").append(tab);
+    let closed = false;
+    try { closed = localStorage.getItem(COMMS_KEY) === "1"; } catch (e) { /* ignore */ }
+    setClosed(closed, false, true);                                      // no slide on page load
+  }
+
   // Setup: phone access (switched on and off on the PC; a code pairs each phone).
   async function loadPhone(check) {
     let d;
