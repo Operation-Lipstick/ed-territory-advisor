@@ -695,7 +695,7 @@ def _nearby(way: str, system: str, keys: tuple, pad: int, ly: int, carriers: boo
         url = (f"{ARDENT}/system/name/{urllib.parse.quote(system)}/commodity/name/"
                f"{urllib.parse.quote(k)}/nearby/{way}?maxDistance={int(ly)}")
         try:
-            rows = _get(url)
+            rows = act.ardent_search(lambda: _get(url))
         except Exception:
             rows = _spansh_nearby(way, system, k, ly)     # Ardent's commodity search was down on 12-21 (HTTP 500)
         for r in rows if isinstance(rows, list) else []:
@@ -750,6 +750,8 @@ def _spansh_nearby(way: str, system: str, key: str, ly: int) -> list[dict]:
             continue
         pad = 3 if r.get("has_large_pad") else 2 if r.get("medium_pads") else 1
         rows.append({"marketId": r.get("market_id"), "stationName": r.get("name"), "systemName": r.get("system_name"),
+                     "systemX": r.get("system_x"), "systemY": r.get("system_y"), "systemZ": r.get("system_z"),
+                     "bodyName": r.get("body_name"),
                      "stationType": r.get("type"), "maxLandingPadSize": pad,
                      "distanceToArrival": r.get("distance_to_arrival"), "distance": r.get("distance"),
                      "stock": m.get("supply"), "demand": m.get("demand"),

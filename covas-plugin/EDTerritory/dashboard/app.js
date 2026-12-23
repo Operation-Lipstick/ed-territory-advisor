@@ -1802,7 +1802,10 @@
     try { b = await api("/api/builds"); } catch (e) { note("#bd-note", e.message, true); return; }
     note("#bd-note", b.note || "");
     setMkBuilds(b.builds);
-    if (!b.builds.length) { op.append(el("li", { class: "empty" }, "No construction sites in your journal yet. Dock at a colony ship or construction site to read what it needs.")); return; }
+    const setHidden = async (id, hide) => {
+      try { await api("/api/builds", { id, hide }); await loadBuilds(); } catch (e) { note("#bd-note", e.message, true); }
+    };
+    if (!b.builds.length) op.append(el("li", { class: "empty" }, "No open builds. Dock at a colony ship or construction site to read what it needs."));
     for (const s of b.builds) {
       const state = s.complete ? (s.became ? `complete, now ${s.became}` : "complete") : s.failed ? "failed" : `${pctText(s.pct)} built`;
       const age = s.age_h === null ? "" : s.age_h < 1 ? "read just now" : s.age_h < 48 ? `read ${Math.round(s.age_h)} h ago` : `read ${Math.round(s.age_h / 24)} days ago`;
@@ -1810,7 +1813,10 @@
         el("div", { class: "p-head" },
           el("span", { class: "p-name" }, s.station),
           el("span", { class: "p-state " + (s.complete ? "won" : s.failed ? "hurt" : "") }, state),
-          el("span", { class: "p-meta" }, [s.owner ? `${s.owner}'s build` : "", s.system, age, s.read_by ? `by ${s.read_by}` : ""].filter(Boolean).join(", "))),
+          el("span", { class: "p-meta" }, [s.owner ? `${s.owner}'s build` : "", s.system, s.by_hand ? "from the system map, dock there to update it" : age,
+            !s.by_hand && s.read_by ? `by ${s.read_by}` : ""].filter(Boolean).join(", ")),
+          el("button", { class: "btn ghost small", type: "button", title: "Take this build off the list; you can bring it back below",
+            onclick: () => setHidden(s.market_id, true) }, "Hide")),
         el("div", { class: "bd-total" }, pctBar(s.pct, s.complete)),
         el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Total "),
           `${fmt(s.done)} of ${fmt(s.need)} t delivered, ${fmt(s.left)} t left. ${s.goods_done} of ${s.commodities.length} commodities done.`
@@ -1831,6 +1837,10 @@
       tb.append(body);
       li.append(tb);
       op.append(li);
+    }
+    for (const h of b.hidden || []) {
+      op.append(el("li", {}, el("div", { class: "p-head" }, el("span", { class: "p-meta" }, `Hidden: ${h.station}, ${h.system}`),
+        el("button", { class: "btn ghost small", type: "button", onclick: () => setHidden(h.market_id, false) }, "Show"))));
     }
   }
   // Click a commodity: the market side panel opens with that good's markets around the build, as in the Market tab.
@@ -1891,7 +1901,7 @@
     if (!list.length) { op.append(el("li", { class: "empty" }, `No ${catName(acCat)} missions right now.`)); return; }
     for (const m of list) {
       const urgent = m.left_s !== null && m.left_s < 3 * 3600;
-      const meta = [leftText(m.left_s), m.reward ? `${fmt(m.reward)} cr` : "", m.wing ? "wing" : ""].filter(Boolean).join(", ");
+      const meta = [m.cmdr ? `${m.cmdr}'s` : "", leftText(m.left_s), m.reward ? `${fmt(m.reward)} cr` : "", m.wing ? "wing" : ""].filter(Boolean).join(", ");
       const li = el("li", { class: "ms-" + m.verdict },
         el("div", { class: "p-head" },
           el("span", { class: "p-name" }, m.title),

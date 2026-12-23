@@ -267,6 +267,7 @@ class Dashboard:
         self._scn_cache: dict[str, tuple[float, dict]] = {}
         self._sim_lock = threading.Lock()
         self.map_cache = tmap.SnapshotCache(self.data_dir)
+        tactive.DATA_DIR = self.data_dir
         self.phone = tphone.Phone(self.data_dir)   # off until the player turns it on (Setup tab)
         self.seeder = tseed.Seeder(self.data_dir)
 
@@ -1214,7 +1215,7 @@ def _make_handler(dash: Dashboard):
             if path == "/api/bodies":
                 return tbodies.report(dash.data_dir, _clean(q.get("system"), 64) or None)
             if path == "/api/builds":
-                return tactive.builds()
+                return tactive.builds(data_dir=dash.data_dir)
             if path == "/api/active":
                 return tactive.board(dash.data_dir, markets=q.get("markets") != "0")
             if path == "/api/market/best":
@@ -1338,6 +1339,10 @@ def _make_handler(dash: Dashboard):
                     return {"ok": dash.voice.say(_clean(body.get("text"), 400) or "")}
                 dash.voice.save(body if isinstance(body, dict) else {})
                 return dash.voice.status()
+            if path == "/api/builds":
+                if not re.fullmatch(r"-?\d{1,20}", str(body.get("id"))):
+                    return {"error": "bad request"}
+                return tactive.hide_build(body["id"], bool(body.get("hide")), dash.data_dir)
             if path == "/api/phone":
                 action = _clean(body.get("action"), 10)
                 if action == "code":
