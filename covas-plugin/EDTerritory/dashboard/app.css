@@ -850,8 +850,10 @@ html.phone .btn, html.phone .tab, html.phone .grp { min-height: 40px; }
   .subtabs .tw { flex: none; }
   .subtabs .tab { min-height: 44px; white-space: nowrap; }
   .subtabs .star { display: none; }
-  body.map-on .main { padding: 0; }
-  body.map-on .subtabs { margin: 0 0 4px; }
+  /* the map fills the space between the bars, and the page under it does not scroll */
+  html body.map-on .main { position: fixed; top: var(--ios-top); bottom: calc(var(--ios-bar) + env(safe-area-inset-bottom)); left: 0; right: 0; padding: 0; overflow: hidden; }
+  html body.map-on .subtabs { position: static; flex: none; margin: 0; padding: 0 14px; }
+  body.map-on .ios-title { opacity: 1; }
 
   /* touch sizes; 16px text in fields so iOS does not zoom in on them */
   .main .btn { min-height: 44px; }

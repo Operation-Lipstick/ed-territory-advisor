@@ -71,7 +71,7 @@
 .edmap .m-note { margin-top: 8px; font-size: 12px; color: var(--m-dim); min-height: 1.4em; }
 
 .edmap .m-legend { position: absolute; left: 12px; bottom: 44px; width: 250px; max-height: calc(42% - 66px); overflow-y: auto; scrollbar-width: thin; padding: 8px 12px; background: var(--m-glass); border-left: 1px solid var(--m-line-dim); font-size: 12px; }
-.edmap .m-legend-toggle { display: none; }
+.edmap .m-bar { display: none; }
 .edmap .m-legend-head { color: var(--m-dim); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px; }
 .edmap .m-legend-rows { list-style: none; margin: 0; padding: 0; }
 .edmap .m-legend-rows li, .edmap .m-choices label { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 1px 0; }
@@ -105,12 +105,6 @@
 
 @media (max-width: 760px) {
   .edmap .m-menu { width: calc(100% - 24px); }
-  .edmap.panel-open .m-menu, .edmap.panel-open .m-legend { display: none; }
-  .edmap .m-panel { top: auto; left: 12px; right: 12px; width: auto; height: 48%; }
-  .edmap .m-legend { width: auto; max-height: none; padding: 0; background: none; border: 0; }
-  .edmap .m-legend-toggle { display: block; background: var(--m-glass); border: 1px solid var(--m-line-dim); padding: 3px 10px; cursor: pointer; }
-  .edmap .m-legend-list { display: none; }
-  .edmap .m-legend.open .m-legend-list { display: block; margin-top: 4px; padding: 8px 12px; background: var(--m-glass); max-height: 50vh; overflow-y: auto; }
 }
 
 /* Zoom levels and overlays */
@@ -318,4 +312,54 @@
 .edmap .m-data { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--m-line-faint); }
 @media (prefers-reduced-motion: no-preference) {
   .edmap .m-gh, .edmap .m-seg button, .edmap .m-fold { transition: background 0.12s, color 0.12s; }
+}
+
+/* Small screens (a phone, either way up): the map keeps the whole space. One slim bar at the bottom holds Filters,
+   Legend and Info; each opens over the map and shuts with the same button, one at a time. */
+@media (max-width: 760px), (max-height: 520px) {
+  .edmap:not(.sysmap) { min-height: 0; }
+  .edmap:not(.sysmap) .m-status { left: 0; right: 0; bottom: 0; flex-wrap: wrap; justify-content: flex-start; gap: 0 12px; padding: 0 8px; }
+  .edmap .m-bar { display: flex; order: 1; }
+  .edmap .m-bar button { min-height: 44px; padding: 0 12px; background: none; border: 0; border-top: 2px solid transparent; margin-top: -1px;
+    color: var(--m-text); font: 12px var(--m-font); letter-spacing: 0.12em; text-transform: uppercase; cursor: pointer; }
+  .edmap .m-bar button.on { color: var(--m-line); border-top-color: var(--m-line); background: rgba(255, 122, 18, 0.14); }
+  .edmap .m-status .m-fps { order: 2; }
+  .edmap .m-status .m-fpsbtn, .edmap .m-status .m-live, .edmap .m-status .m-credit, .edmap.ready .m-status .m-status-text { display: none; }
+  .edmap .m-status .m-status-text, .edmap .m-status .m-live, .edmap .m-status .m-credit { flex: 1 0 100%; white-space: normal; padding: 6px 4px 0; }
+  .edmap[data-sheet="info"] .m-status .m-status-text, .edmap[data-sheet="info"] .m-status .m-live:not(:empty),
+  .edmap[data-sheet="info"] .m-status .m-credit:not(:empty) { display: block; }
+  .edmap[data-sheet="info"] .m-status .m-fpsbtn { display: block; order: 3; min-height: 32px; padding: 0 12px; }
+
+  .edmap:not(.sysmap) .m-menu, .edmap .m-legend { display: none; top: auto; left: 0; bottom: 45px; width: 100%; max-width: 420px;
+    max-height: min(56%, calc(100% - 45px)); padding: 8px 12px; border-left: 0; border-top: 1px solid var(--m-line); background: rgba(10, 6, 3, 0.92);
+    overflow-y: auto; overscroll-behavior: contain; font-size: 13px; }
+  .edmap[data-sheet="menu"]:not(.sysmap) .m-menu, .edmap[data-sheet="legend"] .m-legend { display: block; }
+  .edmap:not(.sysmap) .m-mhead { display: none; }
+  .edmap:not(.sysmap) .m-mbody, .edmap:not(.sysmap) .m-menu.folded .m-mbody { display: flex; flex-direction: column; padding: 0; }
+  .edmap:not(.sysmap) .m-mbody > * { flex: none; }
+  .edmap:not(.sysmap) .m-mbody > .m-search { order: -2; }
+  .edmap:not(.sysmap) .m-mbody > [data-g="layers"] { order: -1; }
+  .edmap:not(.sysmap) .m-gh { min-height: 44px; }
+  .edmap:not(.sysmap) .m-gb { padding-left: 0; }
+  .edmap:not(.sysmap) .m-gb[data-g="layers"]:not([hidden]) { display: flex; flex-direction: column; }
+  .edmap .m-gb[data-g="layers"] > .m-hist { order: 1; }
+  .edmap:not(.sysmap) .m-seg button { min-height: 40px; padding: 2px 14px; }
+  .edmap:not(.sysmap) .m-menu select, .edmap:not(.sysmap) .m-menu input:not([type="checkbox"]) { font-size: 16px; }   /* iOS zooms in on smaller fields */
+  .edmap:not(.sysmap) .m-menu .m-height, .edmap:not(.sysmap) .m-menu .m-quality { min-height: 40px; }
+  .edmap:not(.sysmap) .m-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; padding: 0; border: 0; }
+  .edmap:not(.sysmap) .m-checks li { padding: 0; min-width: 0; }
+  .edmap:not(.sysmap) .m-checks li.m-sys { grid-column: 1 / -1; }
+  .edmap:not(.sysmap) .m-checks label, .edmap .m-safe-lbl, .edmap .m-safe-chk { display: flex; align-items: center; gap: 8px; min-height: 40px; line-height: 1.2; }
+  .edmap:not(.sysmap) .m-menu input[type="checkbox"] { flex: none; width: 20px; height: 20px; margin: 0; }
+  .edmap .m-powers { margin: 0 0 8px; }
+  .edmap .m-powers-links .m-link, .edmap .m-sub { min-height: 40px; padding: 0 8px; }
+  .edmap .m-powers-rows li { grid-template-columns: 24px 16px minmax(0, 1fr) auto; min-height: 36px; }
+
+  .edmap.panel-open:not(.sysmap) .m-status { display: none; }
+  .edmap:not(.sysmap) .m-panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-width: 420px; height: 48%; border-left: 0; border-top: 2px solid var(--m-line); }
+  .edmap .m-panel-top button { min-height: 40px; }
+}
+@media (max-height: 520px) and (min-width: 521px) {   /* sideways: a panel down the left side */
+  .edmap:not(.sysmap) .m-menu, .edmap .m-legend { width: 340px; max-height: calc(100% - 45px); }
+  .edmap:not(.sysmap) .m-panel { width: 340px; right: auto; height: 100%; }
 }

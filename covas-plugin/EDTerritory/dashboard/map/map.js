@@ -26,6 +26,7 @@ const QUALITY = [
   { name: 'Light', dpr: 1, dprMove: 0.75, farPx: Infinity, names: 20, fx: 0, still: false },
   { name: 'Lite', dpr: 0.85, dprMove: 0.6, farPx: Infinity, names: 12, fx: 0, still: true },
 ];
+const SMALL = window.matchMedia('(max-width: 760px), (max-height: 520px)');   // the same sizes as in map.css
 const SOFTWARE_GL = /swiftshader|basic render|llvmpipe|softpipe|software|warp/i;
 const NO_POWER_RGB = [0.78, 0.74, 0.68];
 const UNKNOWN_RGB = [0.30, 0.30, 0.30];
@@ -142,14 +143,13 @@ const TEMPLATE = `
   <div class="m-note"></div>
 </aside>
 <section class="m-legend" aria-label="Legend">
-  <button type="button" class="m-legend-toggle">Legend</button>
   <div class="m-legend-list">
     <div class="m-legend-head"></div>
     <ul class="m-legend-rows"></ul>
     <div class="m-legend-foot"></div>
   </div>
 </section>
-<footer class="m-status"><span class="m-status-text">Loading map data</span><span class="m-live"></span><span class="m-credit"></span><span class="m-fps" hidden></span><button type="button" class="m-fpsbtn" aria-pressed="false" title="Show the frame rate">fps</button></footer>
+<footer class="m-status"><span class="m-bar"><button type="button" data-sheet="menu" aria-expanded="false">Filters</button><button type="button" data-sheet="legend" aria-expanded="false">Legend</button><button type="button" data-sheet="info" aria-expanded="false">Info</button></span><span class="m-status-text">Loading map data</span><span class="m-live"></span><span class="m-credit"></span><span class="m-fps" hidden></span><button type="button" class="m-fpsbtn" aria-pressed="false" title="Show the frame rate">fps</button></footer>
 <div class="m-seed" hidden role="dialog" aria-label="Fill the map">
   <h2>Fill the map</h2>
   <p>The map fills from the live feed, your journals and your squadron as you play. A one-time download gives it the whole populated galaxy now. Nothing downloads until you pick it and press Start.</p>
@@ -1185,9 +1185,15 @@ function createMap(root, opts) {
     foot.append(keys);
   }
 
+  function setSheet(name) {
+    root.dataset.sheet = name;
+    qa('[data-sheet]').forEach((b) => { const on = b.dataset.sheet === name; b.classList.toggle('on', on); b.setAttribute('aria-expanded', String(on)); });
+  }
+
   function updateStatus() {
     const t = q('.m-status-text'), credit = q('.m-credit');
     if (!snap) return;
+    root.classList.add('ready');   // small screens show the data line only until the map has loaded
     const S = snap.sys;
     const by = [0, 0, 0, 0, 0];
     for (let i = 0; i < N; i++) if (S.src[i] >= 0) by[S.src[i]] += 1;
@@ -1327,7 +1333,7 @@ function createMap(root, opts) {
       if (LEVEL[sel.kind] > LEVEL[st.sel.kind]) st.stack.push({ sel: st.sel, view: saveView() });
     }
     setSel(sel);
-    panel.hidden = false; root.classList.add('panel-open');
+    panel.hidden = false; root.classList.add('panel-open'); setSheet('');
     unlockControls();
     flyTo(center, dist, finishView);
     renderPanel(sel);
@@ -2459,11 +2465,12 @@ function createMap(root, opts) {
       if (!cls) tries++;
       // Ordinary names keep a margin around them and stop at the level's most, so the view stays readable.
       const b = [p[0] - 18, p[1] - 22, p[0] + 30 + (text || S.n[i]).length * 6.6, p[1] + 22];
-      if ((!cls || cls === 'rc' || cls === 'rg') && boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) return;
+      if ((!cls || cls === 'rc' || cls === 'rg' || (cls === 't' && SMALL.matches)) && boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) return;
       if (!cls) plain++;
       boxes.push(b);
       label(i, n++, cls, p[0], p[1], text);
     }
+    if (SMALL.matches) show.sort((a, b) => (a[1] === 't') - (b[1] === 't'));   // little room: your own label first, targets where they fit
     for (const [i, cls, text, pt] of show) place(i, cls, text, pt);
     if (st.ov.systems && dist < 300) {
       for (const i of nearCache.list) {
@@ -2597,10 +2604,16 @@ function createMap(root, opts) {
     qa('[data-op]').forEach((x) => x.classList.toggle('on', x === b));
     dirty = true;
   }));
+  try {
+    const kept = JSON.parse(recall('edmap-ov') || '{}') || {};
+    for (const k of Object.keys(st.ov)) if (k !== 'systems' && typeof kept[k] === 'boolean') st.ov[k] = kept[k];
+  } catch (e) { /* keep the defaults */ }
   qa('[data-ov]').forEach((c) => {
     c.checked = !!st.ov[c.dataset.ov];
     c.addEventListener('change', () => {
       st.ov[c.dataset.ov] = c.checked;
+      const { systems, ...keep } = st.ov;   // Systems off is not kept: the map would open empty
+      store('edmap-ov', JSON.stringify(keep));
       if (c.dataset.ov === 'systems') computeVis();
       if (c.dataset.ov === 'route') routeLine.visible = routeDots.visible = c.checked && route.hops.length > 1;
       dirty = true;
@@ -2608,7 +2621,8 @@ function createMap(root, opts) {
   });
   const sub = q('.m-sub');
   const setSub = (open) => { q('.m-powers').hidden = !open; sub.setAttribute('aria-expanded', String(open)); sub.classList.toggle('open', open); };
-  setSub(recall('edmap-powers-open') !== '0');   // open unless closed before: the legend no longer lists powers
+  // Open unless closed before (the legend no longer lists powers); on a small screen, closed until opened.
+  setSub((recall('edmap-powers-open') || (SMALL.matches ? '0' : '1')) !== '0');
   sub.addEventListener('click', () => { const open = q('.m-powers').hidden; setSub(open); store('edmap-powers-open', open ? '1' : '0'); });
   qa('[data-pw]').forEach((b) => b.addEventListener('click', () => {
     st.hidden = b.dataset.pw === 'all' ? new Set() : new Set(PP_CODES);
@@ -2706,7 +2720,9 @@ function createMap(root, opts) {
   q('[data-act="galaxy"]').addEventListener('click', selectGalaxy);
   q('.m-back').addEventListener('click', back);
   q('.m-close').addEventListener('click', closePanel);
-  q('.m-legend-toggle').addEventListener('click', () => q('.m-legend').classList.toggle('open'));
+  // Small screens: the filters, the legend and the data line each open over the map from the bar, one at a time.
+  qa('[data-sheet]').forEach((b) => b.addEventListener('click', () => setSheet(root.dataset.sheet === b.dataset.sheet ? '' : b.dataset.sheet)));
+  q('.m-menu').addEventListener('click', (ev) => { if (ev.target.closest('.m-route-show, .m-safe-show, .m-trip-show, .m-rg-fly')) setSheet(''); });
   q('.m-search').addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter' || !snap) return;
     const raw = ev.target.value.trim();
