@@ -58,19 +58,22 @@
 <div class="frame">
   <nav class="tabs" aria-label="Sections">
     <button class="grp on" type="button" data-grp="advisor">Advisor</button>
+    <button class="grp" type="button" data-grp="missions">Missions</button>
+    <button class="grp" type="button" data-grp="markets">Markets</button>
+    <button class="grp" type="button" data-grp="galaxy" data-short="Map">Galaxy Map</button>
     <button class="grp" type="button" data-grp="game">Game</button>
     <button class="grp" type="button" data-grp="settings">Settings</button>
     <div class="tabs-foot" id="ver"></div>
   </nav>
 
   <main class="main">
-    <div class="subtabs" aria-label="Pages">
+    <div class="subtabs" id="pages" aria-label="Pages">
       <button class="tab on" type="button" data-grp="advisor" data-tab="campaign">Campaign</button>
       <button class="tab" type="button" data-grp="advisor" data-tab="pp">Powerplay</button>
       <button class="tab" type="button" data-grp="advisor" data-tab="sim">Simulator</button>
-      <button class="tab" type="button" data-grp="game" data-tab="missions" hidden>Missions</button>
-      <button class="tab" type="button" data-grp="game" data-tab="market" hidden>Marketplace</button>
-      <button class="tab" type="button" data-grp="game" data-tab="map" hidden>Galaxy</button>
+      <button class="tab" type="button" data-grp="missions" data-tab="missions" hidden>Missions</button>
+      <button class="tab" type="button" data-grp="markets" data-tab="market" hidden>Markets</button>
+      <button class="tab" type="button" data-grp="galaxy" data-tab="map" hidden>Galaxy Map</button>
       <button class="tab" type="button" data-grp="game" data-tab="trip" hidden>Trips</button>
       <button class="tab" type="button" data-grp="game" data-tab="controls" hidden>Ship</button>
       <button class="tab" type="button" data-grp="game" data-tab="pilot" hidden>Pilot</button>
@@ -266,9 +269,14 @@
         <ul id="lv-alerts" class="lv-alerts"></ul>
         <table class="grid"><tbody id="lv-state"></tbody></table>
         <h3 class="lv-h">Video <small id="lv-video-how"></small></h3>
+        <div class="row">
+          <button type="button" id="lv-vision-start" disabled>Start vision</button>
+          <button type="button" id="lv-vision-stop" disabled>Stop vision</button>
+        </div>
+        <p class="note" id="lv-vision-note"></p>
         <table class="grid"><tbody id="lv-hud"></tbody></table>
-        <label class="check"><input type="checkbox" id="lv-train"> Record training frames (saved to disk, oldest deleted past the size limit)</label>
-        <p class="note" id="lv-train-note">The video is held in memory only. Frames are saved to disk when an alert starts, when the compass cannot be found in flight, and while this box is ticked.</p>
+        <label class="check"><input type="checkbox" id="lv-train"> Record training frames while vision runs (saved to disk, oldest deleted past the size limit)</label>
+        <p class="note" id="lv-train-note">While vision runs, the video is held in memory only. Frames are saved to disk when an alert starts, when the compass cannot be found in flight, and while this box is ticked.</p>
         <h3 class="lv-h">Autopilot <small id="lv-ap-how"></small></h3>
     <div class="row" id="lv-modes">
       <label class="check"><input type="radio" name="lv-mode" value="watch"> Watch (sends nothing)</label>
@@ -295,7 +303,7 @@
       <button type="button" id="lv-goal-start">Start</button>
       <button type="button" id="lv-goal-stop">Stop</button>
     </div>
-    <p class="note" id="lv-goal-note">Starting a goal switches this commander to Fly and starts a Claude session in the background that sees and flies only this game through the pilot. Each goal uses your Claude plan.</p>
+    <p class="note" id="lv-goal-note">Starting a goal switches this commander to Fly, starts vision, and starts a Claude session in the background that sees and flies only this game through the pilot. Each goal uses your Claude plan.</p>
     <p id="lv-goal-result" class="pl-line"></p>
     <h3 class="lv-h">Decisions <small>newest first</small></h3>
     <table class="grid"><tbody id="lv-decisions"></tbody></table>
@@ -341,7 +349,7 @@
         <label class="check"><input type="checkbox" id="ms-safe"> Safe routes</label>
         <span class="note" id="ms-note"></span>
       </div>
-      <p class="ms-warn" id="ms-warn" hidden>Safe routes try to avoid enemy factions and powers. They can take more jumps, and safety is not guaranteed: it is space after all. Sometimes there is no way round. Settings are in the Galaxy page, under Routes.</p>
+      <p class="ms-warn" id="ms-warn" hidden>Safe routes try to avoid enemy factions and powers. They can take more jumps, and safety is not guaranteed: it is space after all. Sometimes there is no way round. Settings are on the Galaxy Map, under Routes.</p>
       <div class="block">
         <h2>Builds <small>colony ships and construction sites: each commodity needed, delivered and left</small></h2>
         <div class="inline">
@@ -374,12 +382,12 @@
 
     <!-- MARKET -->
     <section class="view" id="v-market">
-      <h1 class="vh">Marketplace</h1>
-      <div class="ac-cats mk-subtabs" role="tablist" aria-label="Market views">
-        <button class="btn small ghost ac-cat" type="button" role="tab" data-mk="location" aria-selected="true">Location</button>
-        <button class="btn small ghost ac-cat" type="button" role="tab" data-mk="compare" aria-selected="false">Compare two markets</button>
-        <button class="btn small ghost ac-cat" type="button" role="tab" data-mk="commodity" aria-selected="false">Find a commodity</button>
+      <div class="subtabs mk-subtabs" role="tablist" aria-label="Market views">
+        <button class="tab" type="button" role="tab" data-mk="location" aria-selected="true">Location</button>
+        <button class="tab" type="button" role="tab" data-mk="compare" aria-selected="false">Compare two markets</button>
+        <button class="tab" type="button" role="tab" data-mk="commodity" aria-selected="false">Find a commodity</button>
       </div>
+      <h1 class="vh">Markets</h1>
 
       <div class="block" id="mk-pane-location" role="tabpanel">
         <h2>Choose a location to view market data</h2>
@@ -546,7 +554,7 @@
           <button class="btn" type="button" id="tp-next">Plot next</button>
           <button class="btn ghost" type="button" id="tp-skip">Skip a stop</button>
           <button class="btn ghost" type="button" id="tp-back">Back a stop</button>
-          <button class="btn ghost" type="button" id="tp-map">Show in Galaxy</button>
+          <button class="btn ghost" type="button" id="tp-map">Show on Galaxy Map</button>
           <button class="btn ghost" type="button" id="tp-fav">Add to favourites</button>
           <button class="btn ghost" type="button" id="tp-clear">Clear</button>
         </div>
@@ -739,8 +747,32 @@
 
     <section class="view" id="v-phone">
       <h1 class="vh">Phone</h1>
-      <div class="block" id="ph-block">
-        <h2>Phone <small>this dashboard on your iPhone, over your own Tailscale network</small></h2>
+      <div class="block" id="lk-block">
+        <h2>Territory app <small>the advisor on your iPhone, from anywhere</small></h2>
+        <p class="ct-line" id="lk-line" role="status"></p>
+        <ul class="su-rows lk-phones" id="lk-phones"></ul>
+        <div class="inline">
+          <button class="btn" type="button" id="lk-show">Show pairing code</button>
+          <button class="btn ghost" type="button" id="lk-all" hidden>Remove every phone</button>
+          <span class="note" id="lk-note" role="status"></span>
+        </div>
+        <div class="lk-code" id="lk-code" hidden>
+          <div class="lk-qr" id="lk-qr"></div>
+          <div>
+            <ol class="ph-steps">
+              <li>On the iPhone, open the Territory app and tap Scan pairing code.</li>
+              <li>Point it at this code.</li>
+              <li>The phone shows a number. When the same number shows here, press Approve.</li>
+            </ol>
+            <p class="note" id="lk-left"></p>
+          </div>
+        </div>
+        <p class="note">Everything between phone and PC is encrypted with a key that is only in this code. The pairing service in
+          between passes on what it cannot read. A paired phone can use the advisor as you do, plotting routes and pressing
+          controls included. Pilot goals, updates, binds and pairing stay on this PC. Remove a phone you no longer have.</p>
+      </div>
+      <details class="block" id="ph-block">
+        <summary>Any phone browser, over your own Tailscale network</summary>
         <p class="ct-line" id="ph-line" role="status"></p>
         <div class="inline">
           <button class="btn" type="button" id="ph-toggle" hidden>Turn phone access on</button>
@@ -755,7 +787,7 @@
           <li>In Safari, tap Share, then Add to Home Screen. It then opens like an app and stays paired.</li>
           <li>Hold the mic button to talk to your ship; tick Speak here to hear replies on the phone.</li>
         </ol>
-      </div>
+      </details>
     </section>
 
     <section class="view" id="v-log">

@@ -53,7 +53,8 @@ const TEMPLATE = `
 <div class="m-tip" hidden></div>
 <div class="m-level">SECTOR</div>
 <nav class="m-top" aria-label="Galaxy options">
-  <input class="m-search" type="search" placeholder="Find a system or faction" title="Type a system or faction name, or paste a map link" autocomplete="off" spellcheck="false" maxlength="2000">
+  <input class="m-search" type="search" placeholder="Find a system or market" title="Type a system, station or faction name, or paste a map link" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="2000"
+    role="combobox" aria-expanded="false" aria-controls="m-found" aria-autocomplete="list">
   <label class="m-distl" title="Show only what is within this many light years of the centre of view, in every direction (d)">Distance <select class="m-dist m-pick" aria-label="View distance">
     ${RANGES.map((r) => `<option value="${r}">${r ? `${r} ly` : 'Everything'}</option>`).join('')}</select></label>
   <button type="button" class="m-tb" data-p="view" aria-expanded="false">View</button>
@@ -65,6 +66,7 @@ const TEMPLATE = `
   <button type="button" class="m-tb" data-p="bms" aria-expanded="false">Bookmarks <span class="m-bmcount"></span></button>
   <button type="button" class="m-tb" data-p="data" aria-expanded="false">Map data</button>
 </nav>
+<div class="m-found" id="m-found" role="listbox" aria-label="Matches" hidden></div>
 <aside class="m-menu" aria-label="Options" hidden>
   <section class="m-sec" data-p="view" hidden>
     <div class="m-row"><span class="m-lbl">View</span><span class="m-seg"><button type="button" data-view="3d" class="on">3D</button><button type="button" data-view="flat">Flat</button></span></div>
@@ -486,7 +488,7 @@ function createMap(root, opts) {
   // for the same key (a rebuild, or a new focus faction) wins over an older one.
   function ensureWorker() {
     if (worker) return;
-    worker = new Worker(ROOT + '/map/surface-worker.js');
+    worker = new Worker(window.EDT_WORKER || ROOT + '/map/surface-worker.js');
     worker.onmessage = (ev) => {
       const m = ev.data;
       if (m.done) return;
@@ -2051,10 +2053,10 @@ function createMap(root, opts) {
   const note = (t) => { if (sysv) sysv.say(t || ''); q('.m-note').textContent = t || ''; };
 
   // The system view covers the map until it is closed; the map stops drawing meanwhile.
-  function openSystem(name) {
+  function openSystem(name, station) {
     if (sysv) sysv.close();
     openPanel('');
-    sysv = openSystemView(root, { name, api, plot, star: addFavourite,
+    sysv = openSystemView(root, { name, pick: typeof station === 'string' ? station : '', api, plot, star: addFavourite,
       action: embedded ? (action, detail) => root.dispatchEvent(new CustomEvent('edmap:action', { bubbles: true, detail: { action, system: name, ...detail } })) : null,
       close: () => { sysv = null; dirty = true; } });
     return sysv;
@@ -2066,7 +2068,7 @@ function createMap(root, opts) {
 
   // A panel can be redrawn while an earlier draw still waits on the server (the COVAS
   // status changing, say); only the newest draw may fill it, or its buttons show twice.
-  let panelGen = 0;
+  let panelGen = 0, openAt = '';           // openAt: the station a search was for, to show in the panel
   async function renderPanel(sel) {
     const gen = ++panelGen;
     await renderPanelBody(sel, gen);
@@ -2193,7 +2195,7 @@ function createMap(root, opts) {
       if (f.states && f.states.length) { const s = document.createElement('div'); s.className = 'st'; s.textContent = f.states.join(', '); li.append(s); }
       ol.append(li);
     }
-    body.append(ol);
+    body.append(section(`Factions (${(d.factions || []).length})`, [ol], true));
     for (const c of d.conflicts || []) {
       if (!c || !c.a) continue;
       body.append(row(String(c.type || 'Conflict'), `${c.a} ${c.a_days ?? 0} against ${c.b} ${c.b_days ?? 0} days won`));
@@ -2211,6 +2213,84 @@ function createMap(root, opts) {
       acts.append(button('Brief', () => root.dispatchEvent(new CustomEvent('edmap:action', { bubbles: true, detail: { action: 'brief', system: d.name } }))));
       acts.append(button('Simulate', () => root.dispatchEvent(new CustomEvent('edmap:action', { bubbles: true, detail: { action: 'simulate', system: d.name } }))));
     }
+    renderKnown(sel, gen, body, d.name);
+  }
+
+  // A part of the panel that folds: what it holds is in its title, so nothing is hidden by surprise.
+  function section(title, nodes, open) {
+    const s = document.createElement('details'); s.className = 'm-more'; s.open = !!open;
+    const t = document.createElement('summary'); t.textContent = title;
+    s.append(t, ...nodes);
+    return s;
+  }
+  const say = (t, cls) => { const p = document.createElement('p'); p.className = cls || 'm-hint'; p.textContent = t; return p; };
+  const count = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many || `${one}s`}`;
+  // Everything else known about the system: Spansh, EDSM and the player's own journals (/api/sysinfo).
+  async function renderKnown(sel, gen, body, name) {
+    const wait = say('Reading Spansh, EDSM and your journals.');
+    body.append(wait);
+    const want = openAt; openAt = '';
+    await new Promise((r) => setTimeout(r, 350));       // hopping from system to system asks nothing about the ones passed
+    if (st.sel !== sel || gen !== panelGen) return;
+    let d;
+    try { d = await api(`/api/sysinfo?name=${encodeURIComponent(name)}`); } catch (e) { wait.textContent = e.message; return; }
+    if (st.sel !== sel || gen !== panelGen) return;
+    wait.remove();
+    if (d.error) { body.append(say(d.error)); return; }
+    const facts = [], add = (k, v) => { if (v) facts.push(row(k, String(v))); };
+    add('Allegiance', d.allegiance); add('Government', d.government); add('Security', d.security);
+    add('Economy', [d.economy, d.economy2].filter((x) => x && x !== 'None').join(', '));
+    add('State', d.state); add('Reserves', d.reserve); add('Permit', d.permit);
+    if (d.traffic) add('Ships seen', `${count(d.traffic.day, 'ship')} today, ${fmt(d.traffic.week)} this week, ${fmt(d.traffic.total)} in all (EDSM)`);
+    if (d.deaths) add('Ships lost', `${fmt(d.deaths.day)} today, ${fmt(d.deaths.week)} this week, ${fmt(d.deaths.total)} in all (EDSM)`);
+    if (d.discovered) add('First on EDSM', `${d.discovered.by}, ${d.discovered.on}`);
+    if (d.map_value) add('Worth to map', `${fmt(d.map_value)} cr, ${fmt(d.scan_value)} cr by scanner alone`);
+
+    const stars = d.bodies.filter((b) => b.kind === 'star'), worlds = d.bodies.filter((b) => b.kind === 'planet'), kinds = new Map();
+    for (const b of worlds) kinds.set(b.sub || 'Unknown', (kinds.get(b.sub || 'Unknown') || 0) + 1);
+    const bodies = [], put = (k, v) => { if (v) bodies.push(row(k, String(v))); };
+    put('Stars', stars.map((b) => b.spectral || b.sub).join(', '));
+    for (const [k, n] of [...kinds].sort((a, b) => b[1] - a[1])) put(k, fmt(n));
+    put('Landable', fmt(worlds.filter((b) => b.landable).length));
+    put('Can be terraformed', fmt(worlds.filter((b) => /terraform/i.test(b.terraforming || '') && !/not terraform/i.test(b.terraforming)).length));
+    put('With rings', worlds.filter((b) => b.rings).map((b) => `${b.name.replace(`${d.name} `, '')} (${[...new Set(b.rings.map((r) => r.type))].filter(Boolean).join(', ')})`).join(', '));
+    const life = worlds.filter((b) => b.signals && Object.keys(b.signals).some((k) => /biological/i.test(k)));
+    put('Signs of life', life.map((b) => b.name.replace(`${d.name} `, '')).join(', '));
+    for (const b of d.valuable || []) put(b.name.replace(`${d.name} `, ''), `worth ${fmt(b.value)} cr`);
+    const all = button('Open the system view', () => openSystem(name)); all.className = 'm-link'; bodies.push(all);
+    const known = stars.length + worlds.length, most = Math.max(d.body_count || 0, known);
+
+    const list = document.createElement('ul'); list.className = 'm-places';
+    const order = [...d.stations].sort((a, b) => !!a.surface - !!b.surface || (a.ls ?? 1e9) - (b.ls ?? 1e9) || a.name.localeCompare(b.name));
+    for (const s of order) {
+      const li = document.createElement('li'), top = document.createElement('div'), where = d.bodies.find((b) => b.id === s.body);
+      const n = button(s.name, () => openSystem(name, s.name)); n.className = 'm-link nm'; top.append(n);
+      if (s.market && s.market_id && embedded) { const b = button('Market', () => root.dispatchEvent(new CustomEvent('edmap:action', { bubbles: true, detail: { action: 'market', system: name, market_id: s.market_id, station: s.name } }))); b.className = 'm-link'; top.append(b); }
+      li.append(top, say([s.type, s.pad && `${s.pad.toLowerCase()} pads`, s.ls !== undefined && `${fmt(Math.round(s.ls))} ls`, where && s.surface && `on ${where.name.replace(`${d.name} `, '')}`].filter(Boolean).join(', '), 'meta'),
+        say([s.economy, s.faction].filter(Boolean).join(', '), 'meta'));
+      if (s.services && s.services.length) li.append(say(s.services.join(', '), 'meta sv'));
+      if (s.name === want) li.className = 'on';
+      list.append(li);
+    }
+    const y = d.yours || {}, mine = [];
+    if (y.trips) mine.push(row('Trips here', `${fmt(y.trips)}, last on ${new Date(y.last * 1000).toLocaleDateString()}`));
+    for (const t of y.missions || []) mine.push(row('Mission', t));
+    for (const t of y.sites || []) mine.push(row('Building', t));
+    for (const t of y.trouble || []) mine.push(row(t.t, t.what.replace(/([a-z])([A-Z])/g, '$1 $2') + (t.n > 1 ? `, ${t.n} times` : '')));
+
+    const links = document.createElement('p'); links.className = 'm-out';
+    links.append('More on ');
+    d.links.forEach(([n, u], k) => { const x = document.createElement('a'); x.href = u; x.target = '_blank'; x.rel = 'noopener noreferrer'; x.textContent = n; links.append(k ? (k === d.links.length - 1 ? ' and ' : ', ') : '', x); });
+    links.append('.');
+    const first = body.querySelector('.m-more');
+    for (const f of facts) body.insertBefore(f, first);
+    body.append(section(`Stations and settlements (${d.stations.length})`, d.stations.length ? [list] : [say('None known.')], d.stations.length < 7 || !!want),
+      section(most > known ? `Bodies (${known} of ${most} known)` : `Bodies (${known})`, bodies, false));
+    if (mine.length) body.append(section('From your journals', mine, true));
+    if (d.note) body.append(say(d.note));
+    body.append(links, say(`From ${d.sources.join(', ')}.`));
+    const hit = want && list.querySelector('.on');
+    if (hit) hit.scrollIntoView({ block: 'center' });
   }
 
   async function plot(name) {
@@ -2746,22 +2826,118 @@ function createMap(root, opts) {
   // Small screens: the legend and the data line each open over the map from the bar at the bottom, one at a time.
   qa('[data-sheet]').forEach((b) => b.addEventListener('click', () => { const name = root.dataset.sheet === b.dataset.sheet ? '' : b.dataset.sheet; openPanel(''); setSheet(name); }));
   q('.m-menu').addEventListener('click', (ev) => { if (SMALL.matches && ev.target.closest('.m-route-show, .m-safe-show, .m-trip-show, .m-rg-fly, [data-act]')) openPanel(''); });
-  q('.m-search').addEventListener('keydown', (ev) => {
+  // ------------------------------------------------------------- search ---
+  // Systems come from the map data as you type; stations (their markets) and systems the map lacks come from the PC a
+  // moment later. Best match first (the whole name, its start, the start of a word, anywhere), and among equals the
+  // nearest to the ship. Empty, it shows the last ten things you went to.
+  const findEl = q('.m-search'), foundEl = q('.m-found');
+  let names = null, namesOf = null, found = [], at = -1, askNo = 0, askTimer = 0, remote = { markets: { s: '', rows: [] }, systems: { s: '', rows: [] } };
+  const recents = () => { try { return (JSON.parse(recall('edmap-recent') || '[]') || []).filter((r) => r && typeof r.name === 'string' && typeof r.kind === 'string').slice(0, 10); } catch (e) { return []; } };
+  function remember(r) {
+    const e = { kind: r.kind, name: r.name, system: r.system || '' };
+    store('edmap-recent', JSON.stringify([e, ...recents().filter((x) => x.kind !== e.kind || x.name !== e.name || x.system !== e.system)].slice(0, 10)));
+  }
+  const tier = (n, s) => (n === s ? 0 : n.startsWith(s) ? 1 : n.includes(` ${s}`) ? 2 : n.includes(s) ? 3 : 4);
+  const from = () => herePos || [controls.target.x, controls.target.y / Math.max(1 - st.flat, 0.05), -controls.target.z];
+  const lyOf = (i) => { const h = from(); return Math.hypot(snap.sys.x[i] - h[0], snap.sys.y[i] - h[1], snap.sys.z[i] - h[2]); };
+  const lyTo = (p) => { const h = from(); return Array.isArray(p) && p.every(Number.isFinite) ? Math.hypot(p[0] - h[0], p[1] - h[1], p[2] - h[2]) : null; };
+  function nearSystems(s, most) {
+    if (namesOf !== snap) { namesOf = snap; names = snap.sys.n.map((n) => n.toLowerCase()); }
+    const best = [];                       // [tier, ly, index], kept sorted and short
+    for (let i = 0; i < N; i++) {
+      const t = tier(names[i], s);
+      if (t > 3 || (best.length === most && t > best[most - 1][0])) continue;
+      const e = [t, lyOf(i), i];
+      if (best.length === most && t === best[most - 1][0] && e[1] >= best[most - 1][1]) continue;
+      let k = best.length; while (k && (best[k - 1][0] > t || (best[k - 1][0] === t && best[k - 1][1] > e[1]))) k--;
+      best.splice(k, 0, e); if (best.length > most) best.pop();
+    }
+    return best.map(([t, ly, i]) => ({ kind: 'system', name: snap.sys.n[i], ly, t, what: snap.sys.pop[i] > 0 ? 'System' : 'Empty system' }));
+  }
+  function matches(s) {
+    const out = nearSystems(s, 10), have = new Set(out.map((r) => r.name.toLowerCase()));
+    for (const got of Object.values(remote)) {
+      if (got.s && s.startsWith(got.s)) for (const r of got.rows) { const t = tier(r.name.toLowerCase(), s); if (t < 4 && !(r.kind === 'system' && have.has(r.name.toLowerCase()))) out.push({ ...r, t }); }
+    }
+    let n = 0;
+    for (const f of snap.factions.name) { const t = tier(f.toLowerCase(), s); if (t < 3 && n++ < 3) out.push({ kind: 'faction', name: f, ly: null, t, what: 'Faction' }); }
+    return out.sort((a, b) => a.t - b.t || (a.ly ?? 1e9) - (b.ly ?? 1e9)).slice(0, 14);
+  }
+  function showFound() {
+    const s = findEl.value.trim().toLowerCase(), old = !s;
+    if (!snap || document.activeElement !== findEl || /view=/.test(s)) { hideFound(); return; }
+    found = old ? recents().map((r) => { const i = r.kind === 'system' ? nameIdx.get(r.name.toLowerCase()) : r.kind === 'market' ? nameIdx.get(r.system.toLowerCase()) : undefined;
+      return { ...r, ly: i === undefined ? null : lyOf(i), what: r.kind === 'market' ? 'Market' : r.kind === 'faction' ? 'Faction' : 'System' }; }) : matches(s);
+    at = old ? -1 : 0;
+    foundEl.textContent = '';
+    if (old && found.length) {
+      const top = document.createElement('div'); top.className = 'm-foundh';
+      const t = document.createElement('span'); t.textContent = 'Recent searches';
+      const b = button('Clear', () => { store('edmap-recent', '[]'); showFound(); }); b.className = 'm-link'; b.addEventListener('pointerdown', (e) => e.preventDefault());
+      top.append(t, b); foundEl.append(top);
+    }
+    found.forEach((r, k) => {
+      const o = document.createElement('button'); o.type = 'button'; o.className = 'm-hit'; o.id = `m-hit-${k}`; o.tabIndex = -1; o.setAttribute('role', 'option');
+      const n = document.createElement('span'); n.className = 'nm';
+      const cutAt = old ? -1 : r.name.toLowerCase().indexOf(s);
+      if (cutAt >= 0) { const b = document.createElement('b'); b.textContent = r.name.slice(cutAt, cutAt + s.length); n.append(r.name.slice(0, cutAt), b, r.name.slice(cutAt + s.length)); } else n.textContent = r.name;
+      const w = document.createElement('span'); w.className = 'wh'; w.textContent = r.kind === 'market' ? `${r.what} in ${r.system}` : r.what;
+      const ly = document.createElement('span'); ly.className = 'ct'; ly.textContent = r.ly === null || r.ly === undefined ? '' : r.ly < 0.05 ? 'here' : `${r.ly < 100 ? r.ly.toFixed(1) : fmt(Math.round(r.ly))} ly`;
+      o.append(n, ly, w);
+      o.addEventListener('pointerdown', (e) => e.preventDefault());       // the field keeps the keyboard until the choice is made
+      o.addEventListener('click', () => choose(r));
+      foundEl.append(o);
+    });
+    if (!found.length && !old) { const p = document.createElement('p'); p.className = 'm-hint'; p.textContent = askTimer ? 'Looking further.' : 'Nothing by that name.'; foundEl.append(p); }
+    foundEl.hidden = !foundEl.childNodes.length;
+    findEl.setAttribute('aria-expanded', String(!foundEl.hidden));
+    mark();
+  }
+  function mark() {
+    foundEl.querySelectorAll('.m-hit').forEach((o, k) => { o.classList.toggle('on', k === at); o.setAttribute('aria-selected', String(k === at)); if (k === at) o.scrollIntoView({ block: 'nearest' }); });
+    if (at >= 0) findEl.setAttribute('aria-activedescendant', `m-hit-${at}`); else findEl.removeAttribute('aria-activedescendant');
+  }
+  function hideFound() { foundEl.hidden = true; findEl.setAttribute('aria-expanded', 'false'); }
+  function choose(r) {
+    remember(r);
+    findEl.value = r.name; findEl.blur(); hideFound(); openPanel('');
+    if (r.kind === 'faction') { if (!selectFaction(r.name)) setFocus(r.name); return; }
+    const sys = r.kind === 'market' ? r.system : r.name, i = nameIdx.get(sys.toLowerCase());
+    if (i === undefined) openSystem(sys, r.kind === 'market' ? r.name : '');       // not on this map: its system view still opens
+    else { openAt = r.kind === 'market' ? r.name : ''; selectSystem(i); }
+  }
+  findEl.addEventListener('focus', () => { openPanel(''); findEl.select(); showFound(); });
+  findEl.addEventListener('blur', hideFound);
+  findEl.addEventListener('input', () => {
+    clearTimeout(askTimer); askTimer = 0;
+    const s = findEl.value.trim().toLowerCase(), no = ++askNo;
+    if (s.length >= 3 && !/view=/.test(s)) askTimer = setTimeout(async () => {
+      // The map knows most systems; Spansh is only asked when it has too few by this name.
+      const kinds = ['markets', ...(nearSystems(s, 4).filter((r) => r.t < 2).length < 3 ? ['systems'] : [])];
+      await Promise.all(kinds.map(async (kind) => {
+        let d = {};
+        try { d = await api(`/api/find?kind=${kind}&q=${encodeURIComponent(s)}`); } catch (e) { /* the systems on the map still show */ }
+        if (no !== askNo) return;          // typed on: a newer question is on its way
+        remote[kind] = { s, rows: (d.rows || []).map((r) => (kind === 'markets' ? { kind: 'market', name: r.name, system: r.system, ly: lyTo(r.pos), what: r.type || 'Market' } : { kind: 'system', name: r.name, ly: lyTo(r.pos), what: 'System' })) };
+        const keep = at > 0 ? found[at] : null;
+        showFound();
+        if (keep) { const k = found.findIndex((x) => x.name === keep.name && x.kind === keep.kind); if (k >= 0) { at = k; mark(); } }
+      }));
+      if (no === askNo) { askTimer = 0; if (!found.length) showFound(); }
+    }, 180);
+    showFound();
+  });
+  findEl.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      if (foundEl.hidden) showFound(); else if (found.length) { at = (at + (ev.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length; mark(); }
+      return;
+    }
+    if (ev.key === 'Escape') { if (!foundEl.hidden) { ev.preventDefault(); ev.stopPropagation(); hideFound(); } return; }
     if (ev.key !== 'Enter' || !snap) return;
-    const raw = ev.target.value.trim();
-    const link = /view=([A-Za-z0-9_-]{8,2000})/.exec(raw);
+    const link = /view=([A-Za-z0-9_-]{8,2000})/.exec(ev.target.value);
     if (link) { if (applyView(decodeView(link[1]))) ev.target.value = ''; return; }
-    const s = raw.toLowerCase();
-    if (!s) return;
-    let i = nameIdx.get(s);
-    if (i === undefined) i = snap.sys.n.findIndex((n) => n.toLowerCase().startsWith(s));
-    if (i !== undefined && i >= 0) { selectSystem(i); return; }
-    const f = snap.factions.name.find((n) => n.toLowerCase() === s) || snap.factions.name.find((n) => n.toLowerCase().startsWith(s));
-    if (f && selectFaction(f)) return;
-    note('');
-    ev.target.setCustomValidity('Not found in the map data');
-    ev.target.reportValidity();
-    setTimeout(() => ev.target.setCustomValidity(''), 1500);
+    if (found[at]) choose(found[at]);
   });
   const onKey = (ev) => {
     if ((!root.offsetParent && !opts.standalone) || sysv) return;
@@ -3043,7 +3219,7 @@ function createMap(root, opts) {
     wake() { resize(); dirty = true; },
     // The dashboard's mission board: show a system, or route to it (safe when the toggle is on).
     showSystem(name) { const i = nameIdx.get(String(name).toLowerCase()); if (i === undefined) return false; selectSystem(i); return true; },
-    openSystem,
+    openSystem: (name) => openSystem(name),
     routeTo(name) { if (safeCfg.on) safeRoute(String(name)); else plot(String(name)); },
     safeOn: () => safeCfg.on,
     ready: () => !!snap,

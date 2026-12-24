@@ -2,6 +2,15 @@
 
 What changed in each version and why. Newest first.
 
+## 2.13.0: phone pairing without EDRC, map search, more about every system
+
+- **Missions, Markets and Galaxy Map are in the side menu.** Marketplace is now Markets and Galaxy is Galaxy Map. A section with one page has no page bar, and the bar looks the same on every page: edge to edge under the header, and it stays there while you scroll. Markets' three views are in it.
+- **The map's search finds systems and markets as you type.** Best match first (the whole name, its start, the start of a word, then anywhere), and among equals the nearest to your ship. Empty, it lists your last ten searches. Choosing a market opens its system with that station marked.
+- **Everything known about a system in one panel.** Tap a system on the map: factions, stations and settlements with their services, bodies by type, what is landable, ringed or shows life, security, economy, reserves, ships seen and lost, what its bodies are worth to map, and from your own journals your trips, missions, building sites and trouble there. From Spansh, EDSM and your journals, with links to Inara, EDSM and Spansh (`ed_territory_sysinfo.py`).
+- **The map opens at once.** The finished map is kept between runs and rebuilt in the background; it used to be rebuilt while you waited, up to minutes on a busy disk. Slow lookups no longer hold up the rest of the page.
+- **Vision no longer starts with the app.** The Pilot page has Start vision and Stop vision, on the PC and the phone. It is off each time the app opens; only the button or starting a goal turns it on, and Stop ends the process.
+- **The Territory iPhone app pairs with the advisor itself.** It no longer needs EDRC or Tailscale, or a link pasted by hand. Settings, Phone shows a code; the app scans it, and you approve the number the phone shows. The code works once and for 10 minutes. Phone and PC sign every connection with a key that is only in the code, and everything between them is encrypted (ECDH P-256, AES-256-GCM), so the pairing service passes on what it cannot read, change or repeat. The PC keeps its own list of approved phones and can remove one or all. Setup, updates and pairing stay on the PC (`ed_territory_link.py`, `ed_territory_qr.py`, `server/link`).
+
 ## 2.12.0: new menus, trip history, Galaxy and system view, the stand-alone app
 
 - **Updates come only from verified releases.** The update bar used to take whatever was on the main branch. It now reads GitHub's newest release, which must be locked (its tag and files can never change after publishing), and the download must match the SHA-256 GitHub recorded, or it is thrown away. Updating from 2.11.3 or older still goes the old way, once.

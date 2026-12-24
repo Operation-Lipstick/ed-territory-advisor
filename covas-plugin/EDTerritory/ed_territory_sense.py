@@ -461,6 +461,7 @@ class Vision:
         self.state_mtime = 0.0
         self.map: dict[int, str] = {}
         self.last_try = 0.0
+        self.wanted = False   # only Start vision (or a goal) sets this; never saved, so the app always opens with it off
         self.journal_cmdr: dict[str, str | None] = {}
         self.asked: dict[tuple, float] = {}   # (cmdr, reason) -> when frames were last asked for
         self._frames_size: dict[str, tuple] = {}   # cmdr -> (day, counted at, bytes)
@@ -491,11 +492,13 @@ class Vision:
         return None
 
     def ensure(self, now: float) -> None:
-        """Start the video process when it is not running (checked every 30 s)."""
-        if _settings().get("vision") is False:
-            self.error = "switched off in settings"
+        """Start the video process when it was asked for and is not running (checked every 30 s)."""
+        alive = self.proc is not None and self.proc.poll() is None
+        if not self.wanted:
+            if alive:   # Stop was pressed while it was still starting
+                self._ask_stop()
             return
-        if self.proc is not None and self.proc.poll() is None:
+        if alive:
             return
         if now - self.last_try < 30:
             return
@@ -514,12 +517,35 @@ class Vision:
         except OSError as e:
             self.error = f"could not start: {e}"[:200]
 
-    def stop(self) -> None:
+    def start(self) -> None:
+        """Start vision: the sensor's next tick starts the process."""
+        self.error = ""
+        self.last_try = 0.0
+        self.wanted = True
+
+    def _ask_stop(self) -> None:
         try:
             os.makedirs(self._dir(), exist_ok=True)
             open(os.path.join(self._dir(), "stop"), "w").close()
         except OSError:
             pass
+
+    def stop(self, wait: float = 3.0) -> None:
+        """Stop vision and keep it stopped. The process is ended if it does not leave by itself."""
+        self.wanted = False
+        self.error = ""
+        self._ask_stop()
+        proc = self.proc
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            proc.wait(wait)
+        except Exception:   # still busy after the wait
+            try:
+                proc.kill()
+                proc.wait(2)
+            except Exception as e:
+                self.error = f"could not stop: {e}"[:200]
 
     def read(self) -> bool:
         p = os.path.join(self._dir(), "state.json")
@@ -637,7 +663,7 @@ class Vision:
         st = self.state
         age = round(time.time() - st["time"], 1) if st.get("time") else None
         running = bool(st.get("time")) and not st.get("stopped") and age is not None and age < 5
-        return {"running": running, "error": self.error, "age_s": age,
+        return {"running": running and self.wanted, "wanted": self.wanted, "error": self.error, "age_s": age,
                 "windows": [{"pid": w.get("pid"), "commander": self.map.get(int(w.get("pid") or 0)), "fps": w.get("fps"),
                              "client": w.get("client"), "error": w.get("error"), "buffer_s": w.get("buffer_s")}
                             for w in st.get("windows") or []],
@@ -787,6 +813,11 @@ class Sensor:
     def _read_video(self, now: float) -> None:
         v = self.video
         v.ensure(now)
+        if not v.wanted:   # off: no old readings may steer the pilot, and no frames may be asked for
+            with self.lock:
+                for c in self.cmdrs.values():
+                    c.vision, c.vision_pid = {}, None
+            return
         if not v.read():
             return
         pids = v.match()
@@ -835,6 +866,16 @@ class Sensor:
         hw = {int(w.get("pid") or 0): int(w.get("hwnd") or 0) for w in m.state.get("windows") or []}
         with self.lock:
             self._hwnd = {n: hw[p] for p, n in pids.items() if hw.get(p)}
+
+    def set_vision(self, on: bool) -> dict:
+        """The Pilot page's Start vision and Stop vision."""
+        if not self.video:
+            return {"error": "vision is not available here"}
+        if on:
+            self.video.start()
+        else:
+            self.video.stop()
+        return {"video": self.video.info()}
 
     def window_of(self, cmdr: str) -> int | None:
         return self._hwnd.get(cmdr)

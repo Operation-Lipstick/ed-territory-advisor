@@ -39,3 +39,6 @@ Microsoft/
 
 # this squadron's own server settings (Cloudflare account and database ids); wrangler.example.toml is the template
 server/wrangler.toml
+
+# local runs of the Cloudflare services
+.wrangler/

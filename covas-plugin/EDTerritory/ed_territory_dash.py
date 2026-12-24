@@ -48,13 +48,16 @@ import ed_territory_active as tactive
 import ed_territory_market as tmarket
 import ed_territory_route as troute
 import ed_territory_routes as troutes
+import ed_territory_sysinfo as tsysinfo
 import ed_territory_sysview as tsysview
 import ed_territory_trip as ttrip
 import ed_territory_bodies as tbodies
 import ed_territory_pilot as tpilot
 import ed_territory_sense as tsense
 import ed_territory_pad as tpad
+import ed_territory_link as tlink
 import ed_territory_phone as tphone
+import ed_territory_qr as tqr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(HERE, "dashboard")
@@ -85,7 +88,7 @@ MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
 SCENARIO_KEEP = 40   # cached scenarios, so many different system names cannot grow memory without end
-VERSION = "2.12.0"
+VERSION = "2.13.0"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -272,6 +275,7 @@ class Dashboard:
         self._sim_lock = threading.Lock()
         self.map_cache = tmap.SnapshotCache(self.data_dir)
         tactive.DATA_DIR = self.data_dir
+        self.link = tlink.Link(self.data_dir, lambda: (self.port, self.token), say=self._link_say)   # the iPhone app
         self.phone = tphone.Phone(self.data_dir)   # off until the player turns it on (Setup tab)
         self.seeder = tseed.Seeder(self.data_dir)
 
@@ -342,6 +346,7 @@ class Dashboard:
             s.on_journal.append(self.trips.on_journal)
             s.on_journal.append(self.routes.on_journal)
         self.routes.start()
+        self.link.start()                      # only when a phone was paired before
         return self
 
     def _trip_say(self, text: str, key: str = "trip") -> None:
@@ -364,6 +369,31 @@ class Dashboard:
         except ttrip.TripError as e:
             return {"error": str(e)}
 
+    def _link_say(self, text: str) -> None:
+        self.comms.add("phone", text)
+        if self.voice:
+            try:
+                self.voice.say("A phone wants to pair with the advisor.")
+            except Exception:  # noqa: BLE001
+                pass
+
+    def link_action(self, body: dict) -> dict:
+        """Settings, Phone, on this PC only: show a pairing code, approve a phone, remove one or all."""
+        a, pid = _clean(body.get("action"), 12), body.get("id")
+        try:
+            if a == "code":
+                c = self.link.code()
+                return {"ok": True, "qr": tqr.rows(c["text"]), "text": c["text"], "seconds": c["seconds"]}
+            if a in ("approve", "remove"):
+                return getattr(self.link, a)(pid)
+            if a == "removeall":
+                return self.link.remove_all()
+        except tlink.LinkError as e:
+            return {"error": "The pairing ended. Show a new code." if str(e) == "gone" else str(e)}
+        except OSError as e:
+            return {"error": str(e)[:200]}
+        return {"error": "bad request"}
+
     def routes_action(self, body: dict) -> dict:
         """The Trips page: plot a past route or a favourite again, star, name, or change what a route was for."""
         a, cmdr = _clean(body.get("action"), 20), _clean(body.get("cmdr"), 40) or None
@@ -385,6 +415,7 @@ class Dashboard:
         another process, the stand-alone app); the plans watcher always stops."""
         if getattr(self, "_stop", None):
             self._stop.set()
+        self.link.stop()
         if self.server:
             self.server.shutdown()
             self.server.server_close()
@@ -994,7 +1025,7 @@ def _make_handler(dash: Dashboard):
         def _local(self) -> bool:
             """The request came from a browser on this PC, not through phone access."""
             host = (self.headers.get("Host") or "").lower()
-            return host in (f"127.0.0.1:{dash.port}", f"localhost:{dash.port}")
+            return host in (f"127.0.0.1:{dash.port}", f"localhost:{dash.port}") and not self.headers.get("X-ED-Phone")
 
         def _origin_ok(self) -> bool:
             origin = self.headers.get("Origin")
@@ -1181,6 +1212,8 @@ def _make_handler(dash: Dashboard):
                 return dash.trips.status(_clean(q.get("cmdr"), 40) or None) if dash.trips else {"trip": None}
             if path == "/api/routes":
                 return dash.routes.status(_clean(q.get("cmdr"), 40) or None)
+            if path == "/api/sysinfo":
+                return tsysinfo.info(_clean(q.get("name"), 64), dash.data_dir, dash.routes)
             if path == "/api/sysview":
                 return tsysview.view(_clean(q.get("name"), 64), dash.data_dir, fresh=q.get("fresh") == "1")
             if path == "/api/map/route":
@@ -1213,6 +1246,8 @@ def _make_handler(dash: Dashboard):
             if path == "/api/voice":
                 return dash.voice.status() if dash.voice else {
                     "available": False, "text": "Voice runs in the Territory Advisor app (not inside COVAS:NEXT or EDMC)."}
+            if path == "/api/link":
+                return self._local() and dash.link.status() or {"error": "Pairing is done on the PC."}
             if path == "/api/phone":
                 return dict(dash.phone.status(dash.port, check=q.get("check") == "1"), here=self._local(),
                             talk=bool(dash.ears))
@@ -1254,6 +1289,8 @@ def _make_handler(dash: Dashboard):
             if path == "/api/market/station":
                 return tmarket.station(_num(q.get("id"), 1, 1e13, 0), _clean(q.get("system"), 64),
                                        _clean(q.get("station"), 80), dash.data_dir)
+            if path == "/api/find":
+                return tmarket.find(_clean(q.get("q"), 60), _clean(q.get("kind"), 10))
             if path == "/api/market/stations":
                 return tmarket.search_stations(_clean(q.get("q"), 60), dash.data_dir, places=q.get("places") == "1")
             if path == "/api/market/system":
@@ -1301,6 +1338,10 @@ def _make_handler(dash: Dashboard):
                 return tsense.set_training(bool(body.get("training")),
                                            _num(body.get("fps"), 0.2, 10, 2) if body.get("fps") is not None else None,
                                            _num(body.get("gb"), 0.5, 200, 5) if body.get("gb") is not None else None)
+            if path == "/api/pilot/vision":
+                if not isinstance(body.get("on"), bool):
+                    return {"error": "on must be true or false"}
+                return tsense.shared().set_vision(body["on"])
             if path.startswith("/api/pilot/") and path.split("/")[3] in ("mode", "rule", "order", "decision", "look", "goal"):
                 sens = tsense.shared()
                 pilot = sens.pilot
@@ -1326,7 +1367,9 @@ def _make_handler(dash: Dashboard):
                             return {"goal": sens.agent.stop(cmdr)}
                         if pilot.mode(cmdr) != "fly":   # a goal flies: starting one is the player switching to fly
                             pilot.set_mode(cmdr, "fly")
-                        return {"goal": sens.agent.start(cmdr, str(body.get("goal") or ""))}
+                        started = sens.agent.start(cmdr, str(body.get("goal") or ""))
+                        sens.set_vision(True)   # a goal sees the game through the video
+                        return {"goal": started}
                     args = body.get("args") if isinstance(body.get("args"), dict) else {}
                     args = {str(k)[:20]: (v[:600] if isinstance(v, str) else v)
                             for k, v in list(args.items())[:6] if isinstance(v, (int, float, str))}
@@ -1374,6 +1417,8 @@ def _make_handler(dash: Dashboard):
                 if not re.fullmatch(r"-?\d{1,20}", str(body.get("id"))):
                     return {"error": "bad request"}
                 return tactive.hide_build(body["id"], bool(body.get("hide")), dash.data_dir)
+            if path == "/api/link":
+                return dash.link_action(body) if self._local() else {"error": "Pairing is done on the PC."}
             if path == "/api/phone":
                 action = _clean(body.get("action"), 10)
                 if action == "code":
