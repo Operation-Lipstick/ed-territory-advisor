@@ -19,12 +19,14 @@ weeks old; the age is shown on every market.
 """
 from __future__ import annotations
 
+import calendar
 import glob
 import json
 import math
 import os
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -36,6 +38,7 @@ SEARCH_LY = 100                 # how far around you (and the destination) to lo
 CACHE_TTL = 15 * 60             # seconds a market lookup is reused
 MAX_SOURCES = 8
 MAX_ACTIVE = 40
+MAX_LEFT_S = 60 * 86400       # a longer time left than this is not a real deadline
 JOURNAL_DAYS = 9                # missions last at most about a week
 STALE_DAYS = 14                 # market readings older than this are marked stale
 ENEMY_THREAT = 10              # threat from "low" up: something known against you there
@@ -114,7 +117,7 @@ def _kind(name: str) -> str:
 
 def _ts(s: Any) -> float:
     try:
-        return time.mktime(time.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+        return float(calendar.timegm(time.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S")))
     except (TypeError, ValueError):
         return 0.0
 
@@ -189,7 +192,7 @@ def _journal_lines(jdir: str, days: int = JOURNAL_DAYS) -> list[str]:
     cutoff = time.time() - days * 86400
     want = ('"event":"MissionAccepted"', '"event":"MissionCompleted"', '"event":"MissionFailed"',
             '"event":"MissionAbandoned"', '"event":"MissionRedirected"', '"event":"Missions"',
-            '"event":"CargoDepot"') + tuple(f'"event":"{n}"' for n in PLACE_EVENTS)
+            '"event":"CargoDepot"', '"event":"Commander"', '"event":"LoadGame"') + tuple(f'"event":"{n}"' for n in PLACE_EVENTS)
     out = []
     for path in files:
         try:
@@ -272,25 +275,290 @@ def hold(jdir: str | None = None) -> dict[str, int]:
     return out
 
 
+BUILD_DAYS = 120          # how far back the journal is read for construction sites
+
+
+def _station_label(name: Any, localised: Any = None) -> str:
+    """'$EXT_PANEL_ColonisationShip; Whitford Gateway' -> 'Colonisation ship: Whitford Gateway'."""
+    n = str(localised or name or "").strip()
+    if n.startswith("$EXT_PANEL_ColonisationShip"):
+        return "Colonisation ship: " + n.split(";", 1)[-1].strip()
+    return n
+
+
+def _is_site(name: str, stype: str) -> bool:
+    """A colony ship or a construction site (orbital or planetary), not a finished station."""
+    n = str(name or "")
+    return (n.startswith("Colonisation ship:") or "Construction Site" in n or "ConstructionDepot" in str(stype or "")
+            or n.startswith("$EXT_PANEL_ColonisationShip"))
+
+
+_CLAIMS: dict = {}
+
+
+def _claimers(jdir: str) -> dict[str, str]:
+    """System -> the commander whose claim on it is newest, from every journal (claims are older than the build
+    window). Each file is read once per change."""
+    best: dict[str, tuple] = {}
+    for path in glob.glob(os.path.join(jdir, "Journal.*.log")):
+        try:
+            mt = os.path.getmtime(path)
+        except OSError:
+            continue
+        hit = _CLAIMS.get(path)
+        if not hit or hit[0] != mt:
+            found, cmdr = [], None
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        if '"event":"LoadGame"' in line or '"event":"Commander"' in line:
+                            try:
+                                ev = json.loads(line)
+                                cmdr = _clean(ev.get("Commander") or ev.get("Name"), 60) or cmdr
+                            except ValueError:
+                                pass
+                        elif '"event":"ColonisationSystemClaim"' in line:
+                            try:
+                                ev = json.loads(line)
+                                found.append((_ts(ev.get("timestamp")), _norm(ev.get("StarSystem")), cmdr))
+                            except ValueError:
+                                pass
+            except OSError:
+                continue
+            hit = _CLAIMS[path] = (mt, found)
+        for t, sysn, cmdr in hit[1]:
+            if cmdr and t >= best.get(sysn, (0, None))[0]:
+                best[sysn] = (t, cmdr)
+    return {k: v[1] for k, v in best.items()}
+
+
+# -- the player's own changes to the list: builds they hid, and builds the journal cannot show yet --
+
+def _build_name(station: Any) -> str:
+    """'Orbital Construction Site: Penrose Gateway' and 'Penrose Gateway' are the same place."""
+    return _norm(str(station or "").split(":", 1)[-1])
+
+
+DATA_DIR: str | None = None      # set by the dashboard, for callers that have no data folder to pass (market tags)
+
+
+def _local_builds(data_dir: str | None) -> dict:
+    d = _read_json(core._side_file(data_dir or DATA_DIR, "builds_local.json"))
+    d = d if isinstance(d, dict) else {}
+    return {"hidden": [str(x) for x in d.get("hidden") or []], "added": [x for x in d.get("added") or [] if isinstance(x, dict)]}
+
+
+def _save_local_builds(data_dir: str | None, d: dict) -> None:
+    path = core._side_file(data_dir or DATA_DIR, "builds_local.json")
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(d, fh, indent=1)
+    os.replace(path + ".tmp", path)
+
+
+def hide_build(market_id: Any, hide: bool, data_dir: str | None = None) -> dict:
+    """Takes a build off the list, or puts it back."""
+    d, k = _local_builds(data_dir), str(market_id)[:24]
+    d["hidden"] = [x for x in d["hidden"] if x != k] + ([k] if hide else [])
+    _save_local_builds(data_dir, d)
+    return {"ok": True}
+
+
+def add_build(station: str, system: str, needs: dict[str, int], owner: str | None = None, data_dir: str | None = None,
+              at: str | None = None) -> dict:
+    """Notes a site the journal cannot show yet: the game writes a site's list only once a commander docks there.
+    needs: commodity name as the game shows it -> tonnes. The journal's own reading replaces it."""
+    import zlib
+    import ed_territory_market as market
+    keys = {_norm(v.get("name")): k for k, v in market.names().items()}
+    rows = []
+    for name, need in needs.items():
+        k = keys.get(_norm(name)) or _commodity_key(name)
+        rows.append({"key": k, "name": _clean(name, 60), "need": int(need)})
+    d = _local_builds(data_dir)
+    new = {"market_id": -(zlib.crc32(f"{_norm(system)}|{_build_name(station)}".encode()) or 1), "station": _clean(station, 120),
+           "system": _clean(system, 80), "owner": owner, "commodities": rows,
+           "read_at": at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    d["added"] = [x for x in d["added"] if x.get("market_id") != new["market_id"]] + [new]
+    _save_local_builds(data_dir, d)
+    return new
+
+
+def builds(jdir: str | None = None, now: float | None = None, data_dir: str | None = None) -> dict:
+    """Construction sites (colony ships, orbital and surface construction sites) from the journal: for each, every
+    commodity with the amount needed, delivered, still to bring, in your hold and the percentage, and the build's
+    total. The game's ColonisationConstructionDepot event (written while docked at a site and on its market screen)
+    carries the whole list; the newest one per site wins. Progress is delivered tonnes over needed tonnes, the same
+    figure the game shows.
+    Only builds to work on are listed, one entry per site. Left out: finished and failed ones, sites in systems whose
+    claim was released, other people's sites you only docked at (no claim of yours, nothing delivered) and the ones
+    the player hid (returned apart, in "hidden"). Sites the player added by hand stay until the journal has them."""
+    jdir = jdir or core.journal_dir()
+    now = now or time.time()
+    files = sorted(glob.glob(os.path.join(jdir, "Journal.*.log")), key=os.path.getmtime)
+    cutoff = now - BUILD_DAYS * 86400
+    last: dict[int, dict] = {}
+    where: dict[int, dict] = {}
+    gave: dict[int, dict[str, int]] = {}
+    gave_by: dict[int, dict] = {}    # market id -> commander -> tonnes delivered
+    released: dict[str, float] = {}
+    claimed: dict[str, float] = {}
+    docks: list[tuple] = []          # (time, system, market id, station, type) for every dock, to see a colony ship replaced
+    for path in files:
+        try:
+            if os.path.getmtime(path) < cutoff:
+                continue
+            fh = open(path, encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        cmdr = None
+        with fh:
+            for line in fh:
+                if '"event":"Colonisation' not in line and '"event":"Docked"' not in line and '"event":"LoadGame"' not in line \
+                        and '"event":"Commander"' not in line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                e = ev.get("event")
+                if e in ("LoadGame", "Commander"):
+                    cmdr = _clean(ev.get("Commander") or ev.get("Name"), 60) or cmdr
+                elif e == "Docked" and ev.get("MarketID"):
+                    docks.append((_ts(ev.get("timestamp")), _norm(ev.get("StarSystem")), int(ev["MarketID"]),
+                                  _station_label(ev.get("StationName"), ev.get("StationName_Localised")),
+                                  str(ev.get("StationType") or "")))
+                    where[int(ev["MarketID"])] = {"station": _clean(_station_label(ev.get("StationName"), ev.get("StationName_Localised")), 120),
+                                                  "system": _clean(ev.get("StarSystem"), 80), "type": _clean(ev.get("StationType"), 40)}
+                elif e == "ColonisationConstructionDepot" and ev.get("MarketID"):
+                    # Both commanders' games write here; the newest by time wins, not by file order
+                    ev["_cmdr"] = cmdr
+                    old = last.get(int(ev["MarketID"]))
+                    if old is None or _ts(ev.get("timestamp")) >= _ts(old.get("timestamp")):
+                        last[int(ev["MarketID"])] = ev
+                elif e == "ColonisationContribution" and ev.get("MarketID"):
+                    g = gave.setdefault(int(ev["MarketID"]), {})
+                    gb = gave_by.setdefault(int(ev["MarketID"]), {})
+                    for c in ev.get("Contributions") or []:
+                        if isinstance(c, dict):
+                            k = _commodity_key(c.get("Name"))
+                            try:
+                                g[k] = g.get(k, 0) + int(c.get("Amount") or 0)
+                                gb[cmdr] = gb.get(cmdr, 0) + int(c.get("Amount") or 0)
+                            except (TypeError, ValueError):
+                                pass
+                elif e == "ColonisationSystemClaimRelease":
+                    released[_norm(ev.get("StarSystem"))] = _ts(ev.get("timestamp"))
+                elif e == "ColonisationSystemClaim":
+                    claimed[_norm(ev.get("StarSystem"))] = _ts(ev.get("timestamp"))
+    held = hold(jdir)
+    owners = _claimers(jdir)
+    out = []
+    finished: set[tuple] = {(dsys, _norm(dname)) for _, dsys, _, dname, dtype in docks if not _is_site(dname, dtype)}
+    for mid, ev in last.items():
+        w = where.get(mid, {})
+        sysn = _norm(w.get("system"))
+        if sysn and released.get(sysn, 0) > claimed.get(sysn, 0):
+            continue
+        rows = []
+        for r in ev.get("ResourcesRequired") or []:
+            if not isinstance(r, dict):
+                continue
+            try:
+                need, got = int(r.get("RequiredAmount") or 0), int(r.get("ProvidedAmount") or 0)
+            except (TypeError, ValueError):
+                continue
+            if need <= 0:
+                continue
+            k = _commodity_key(r.get("Name"))
+            rows.append({"name": _clean(r.get("Name_Localised") or k, 60), "key": k, "need": need, "done": min(got, need),
+                         "left": max(0, need - got), "pct": round(100.0 * min(got, need) / need, 1),
+                         "in_hold": held.get(k, 0), "price": r.get("Payment"), "yours": gave.get(mid, {}).get(k, 0)})
+        if not rows:
+            continue
+        need = sum(r["need"] for r in rows)
+        done = sum(r["done"] for r in rows)
+        rows.sort(key=lambda r: (r["left"] == 0, -r["left"]))
+        t = _ts(ev.get("timestamp"))
+        complete, became = bool(ev.get("ConstructionComplete")), None
+        if not complete and str(w.get("station") or "").startswith("Colonisation ship:"):
+            # When the colony ship finishes, the game swaps it for the new port under a new market id and writes no
+            # final status for the ship. A later dock in that system at a finished station means it is done.
+            for dt, dsys, dmid, dname, dtype in docks:
+                if dt > (t or 0) and dsys == sysn and dmid != mid and not _is_site(dname, dtype):
+                    complete, became = True, _clean(dname, 120)
+                    break
+        elif not complete:
+            # A construction site becomes the finished station of the same name.
+            for dt, dsys, dmid, dname, dtype in docks:
+                if dt > (t or 0) and dsys == sysn and not _is_site(dname, dtype) and _norm(dname) == _build_name(w.get("station")):
+                    complete, became = True, _clean(dname, 120)
+                    break
+        if complete or ev.get("ConstructionFailed"):
+            finished.add((sysn, _build_name(w.get("station"))))
+            continue
+        if sysn not in owners and not gave_by.get(mid):
+            continue
+        out.append({"market_id": mid, "station": w.get("station") or f"Construction site {mid}", "system": w.get("system"),
+                    "type": w.get("type"), "need": need, "done": done, "left": need - done,
+                    "pct": round(100.0 * done / need, 2) if need else 0.0,
+                    "game_pct": round(100.0 * float(ev.get("ConstructionProgress") or 0), 2),
+                    "complete": complete, "became": became, "failed": bool(ev.get("ConstructionFailed")),
+                    "read_at": ev.get("timestamp"), "age_h": round((now - t) / 3600, 1) if t else None,
+                    "read_by": ev.get("_cmdr"), "commodities": rows,
+                    "owner": owners.get(sysn) or max((gave_by.get(mid) or {None: 0}).items(), key=lambda x: x[1])[0]
+                             or ev.get("_cmdr"),
+                    "goods_done": sum(1 for r in rows if r["left"] == 0)})
+    local = _local_builds(data_dir)
+    have = {(_norm(b["system"]), _build_name(b["station"])) for b in out} | finished
+    for a in local["added"]:
+        if (_norm(a.get("system")), _build_name(a.get("station"))) in have:
+            continue
+        rows = [{"name": r["name"], "key": r["key"], "need": r["need"], "done": 0, "left": r["need"], "pct": 0.0,
+                 "in_hold": held.get(r["key"], 0), "price": None, "yours": 0} for r in a.get("commodities") or []]
+        rows.sort(key=lambda r: -r["left"])
+        need, t = sum(r["need"] for r in rows), _ts(a.get("read_at"))
+        out.append({"market_id": a["market_id"], "station": a["station"], "system": a["system"], "type": None, "need": need,
+                    "done": 0, "left": need, "pct": 0.0, "game_pct": 0.0, "complete": False, "became": None, "failed": False,
+                    "read_at": a.get("read_at"), "age_h": round((now - t) / 3600, 1) if t else None, "read_by": None,
+                    "by_hand": True, "commodities": rows, "owner": a.get("owner"), "goods_done": 0})
+    # one entry per site: the newest reading wins
+    seen: dict[tuple, dict] = {}
+    for b in sorted(out, key=lambda b: -(_ts(b["read_at"]) or 0)):
+        seen.setdefault((_norm(b["system"]), _build_name(b["station"])), b)
+    out = list(seen.values())
+    hidden = [{"market_id": b["market_id"], "station": b["station"], "system": b["system"]}
+              for b in out if str(b["market_id"]) in local["hidden"]]
+    out = [b for b in out if str(b["market_id"]) not in local["hidden"]]
+    return {"builds": out, "hidden": hidden, "in_hold": sum(held.values()),
+            "note": "From the newest construction status in your journal: it updates each time you dock at a site or "
+                    "open its market, so dock or reopen it to refresh. Delivered counts everyone's deliveries."}
+
+
 def active(jdir: str | None = None, now: float | None = None) -> list[dict]:
     """Missions you carry now, oldest first, from the journal."""
     jdir = jdir or core.journal_dir()
     now = now or time.time()
-    missions: dict[str, dict] = {}
-    login_active: set[str] | None = None
-    login_t = 0.0
-    place: dict = {"system": None, "body": None, "station": None, "settlement": None}
+    # Two commanders can play from this PC and share the journal folder: each has their own missions, place and
+    # login list, or one's login would drop the other's missions.
+    missions: dict[tuple, dict] = {}
+    logins: dict[Any, tuple] = {}
+    places: dict[Any, dict] = {}
+    cmdr = None
     for line in _journal_lines(jdir):
         try:
             ev = json.loads(line)
         except ValueError:
             continue
         name = ev.get("event")
-        mid = str(ev.get("MissionID") or "")
+        if name in ("Commander", "LoadGame"):
+            cmdr = _clean(ev.get("Commander") or ev.get("Name"), 60) or cmdr
+            continue
+        place = places.setdefault(cmdr, {"system": None, "body": None, "station": None, "settlement": None})
+        mid = (cmdr, str(ev.get("MissionID"))) if ev.get("MissionID") else None
         if name in PLACE_EVENTS:
             _track_place(place, ev)
         elif name == "MissionAccepted" and mid:
-            missions[mid] = {"id": mid, "accepted": ev.get("timestamp"), "ev": ev, "delivered": 0, "collected": 0,
+            missions[mid] = {"id": mid[1], "cmdr": cmdr, "accepted": ev.get("timestamp"), "ev": ev, "delivered": 0, "collected": 0,
                              "total": None, "from": dict(place) if place["system"] else None}
         elif name in ("MissionCompleted", "MissionFailed", "MissionAbandoned") and mid:
             missions.pop(mid, None)
@@ -308,21 +576,23 @@ def active(jdir: str | None = None, now: float | None = None) -> list[dict]:
                 except (TypeError, ValueError):
                     pass
         elif name == "Missions":
-            login_active = {str(a.get("MissionID")) for a in ev.get("Active") or [] if isinstance(a, dict)}
-            login_t = _ts(ev.get("timestamp"))
-            for a in ev.get("Active") or []:
-                k = str(a.get("MissionID") or "")
-                if k and k not in missions:
-                    missions[k] = {"id": k, "accepted": None, "delivered": 0, "collected": 0, "total": None,
-                                   "ev": {"Name": a.get("Name"), "_expires_in": a.get("Expires"),
+            on = [a for a in ev.get("Active") or [] if isinstance(a, dict) and a.get("MissionID")]
+            logins[cmdr] = ({str(a["MissionID"]) for a in on}, _ts(ev.get("timestamp")))
+            for a in on:
+                if "Colonisation" in str(a.get("Name") or ""):
+                    continue        # "Construct primary port": the build itself is in the Builds list
+                k = (cmdr, str(a["MissionID"]))
+                if k not in missions:
+                    missions[k] = {"id": k[1], "cmdr": cmdr, "accepted": None, "delivered": 0, "collected": 0, "total": None,
+                                   "ev": {"Name": a.get("Name"), "LocalisedName": a.get("Name_Localised"), "_expires_in": a.get("Expires"),
                                           "_login": ev.get("timestamp")}}
-    if login_active is not None:
-        # The login list is the game's own word: drop what it did not carry then,
-        # unless accepted after that login.
-        for k in list(missions):
-            acc = _ts(missions[k].get("accepted"))
-            if k not in login_active and acc and acc < login_t:
-                missions.pop(k)
+    # The login list is the game's own word: drop what it did not carry then, unless accepted after that login.
+    for k in list(missions):
+        carried, login_t = logins.get(k[0], (None, 0.0))
+        acc = _ts(missions[k].get("accepted"))
+        if carried is not None and k[1] not in carried and (acc or 0) < login_t:
+            missions.pop(k)
+    several = len({k[0] for k in missions}) > 1
     carry = hold(jdir)
     out = []
     for m in missions.values():
@@ -345,7 +615,7 @@ def active(jdir: str | None = None, now: float | None = None) -> list[dict]:
         title = _clean(e.get("LocalisedName") or str(e.get("Name") or "").replace("_name", "")
                        .replace("Mission_", "").replace("MISSION_", "").replace("_", " "), 100)
         out.append({
-            "id": m["id"], "title": title or "Mission", "kind": kind, "what": KIND_TEXT[kind],
+            "id": m["id"], "cmdr": m["cmdr"] if several else None, "title": title or "Mission", "kind": kind, "what": KIND_TEXT[kind],
             "category": _category(e.get("Name"), kind),
             "faction": _clean(e.get("Faction")), "target_faction": _clean(e.get("TargetFaction")),
             "commodity": _clean(e.get("Commodity_Localised")) or None, "commodity_key": ckey or None,
@@ -396,13 +666,38 @@ def _cached(data_dir: str | None, key: str, fetch) -> Any:
     return v
 
 
+ARDENT_REST = 600               # s to leave Ardent's commodity search alone after a server error
+_ardent_down_until = 0.0
+
+
+def ardent_search(fetch) -> Any:
+    """One Ardent commodity search. After a server error the next ones fail at once for a while, so a page of
+    missions goes straight to Spansh instead of waiting up to 7 s for each error (it was down 12-21 and 12-22)."""
+    global _ardent_down_until
+    if time.time() < _ardent_down_until:
+        raise OSError("Ardent's market search is down")
+    try:
+        return fetch()
+    except urllib.error.HTTPError as e:
+        if e.code >= 500:
+            _ardent_down_until = time.time() + ARDENT_REST
+        raise
+
+
 def sellers_near(system: str, commodity_key: str, data_dir: str | None = None, ly: int = SEARCH_LY) -> list[dict]:
-    """Markets selling the commodity within ly of a system (Ardent Insight)."""
+    """Markets selling the commodity within ly of a system: Ardent Insight, or Spansh when Ardent fails."""
     if not system or not commodity_key:
         return []
     url = (f"{ARDENT}/system/name/{urllib.parse.quote(system)}/commodity/name/"
            f"{urllib.parse.quote(commodity_key)}/nearby/exports?maxDistance={int(ly)}")
-    got = _cached(data_dir, f"sell|{system.lower()}|{commodity_key}|{ly}", lambda: _http_json(url))
+
+    def fetch():
+        try:
+            return ardent_search(lambda: _http_json(url))
+        except Exception:
+            import ed_territory_market as market
+            return market._spansh_nearby("exports", system, commodity_key, ly)
+    got = _cached(data_dir, f"sell|{system.lower()}|{commodity_key}|{ly}", fetch)
     return got if isinstance(got, list) else []
 
 
@@ -545,13 +840,14 @@ def sources(m: dict, here: dict | None, data_dir: str | None = None, sh: dict | 
                    + (runs * 2 - 1) * (_jumps(d_dest or 0, jump) + 1.0)
                    + (runs - 1) * _sc_minutes(r.get("distanceToArrival")))
         cost = buy * price
-        score = minutes + cost / 100_000.0
+        # priced for the whole need: by what is in stock, a nearly empty market looked the cheapest
+        score = minutes + (need or buy) * price / 100_000.0
         notes = []
         if need and stock < need:
-            score += 15
+            score += 15 + 30 * (1 - stock / need)
             notes.append(f"Only {stock:,} in stock; you need {need:,}.")
         if age_d is not None and age_d > STALE_DAYS:
-            score += min(5.0, age_d / 14)
+            score += min(20.0, age_d / 14)
             notes.append(f"Market reading is {int(age_d)} days old.")
         rows.append({
             "system": sys_name, "station": _clean(r.get("stationName"), 80), "type": _clean(st, 30),

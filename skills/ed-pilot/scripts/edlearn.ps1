@@ -13,7 +13,7 @@ Run `advise` before a manoeuvre and `record` after one the scripts did not recor
 
 Actions used so far: escape (leave a star's exclusion zone), jump (charge and jump to the route target),
 arrive (what happens in the first seconds after a jump), scoop, approach (supercruise to a station or body),
-drop (leave supercruise at the target), dock, launch, plot (set a route), target, repair, menu, mission.
+drop (leave supercruise at the target), interdiction (fight the pull, flee), dock, launch, plot (set a route), target, repair, menu, mission.
 Results: ok, fail, partial. Conditions are read automatically (place, star class, hardpoints, heat, fuel, hull,
 mass lock, seconds since the jump, last drop body); -Cond adds or overrides them.
 Data: %LOCALAPPDATA%\EDPilot\memory (outcomes.jsonl, lessons.md). Nothing here sends anything anywhere.

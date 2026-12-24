@@ -17,6 +17,40 @@ $script:EdDir = Join-Path $env:USERPROFILE 'Saved Games\Frontier Developments\El
 
 function Get-EdShotDir { if (-not (Test-Path $script:EdShotDir)) { New-Item -ItemType Directory -Force $script:EdShotDir | Out-Null }; $script:EdShotDir }
 
+# Supercruise Overcharge (2026-12-11): on a ship with an overcharge drive, boost pressed in supercruise turns
+# overcharge on, and it burned a 16.6 t tank in about 5 minutes. A boost sent during an FSD charge can land just
+# after the ship enters supercruise (Status.json lags a few seconds), so boost only in normal space with no charge
+# running. Every script boosts through Send-EdBoost; it returns $true when it pressed, $false when it held off.
+function Get-EdStatusFlags {
+  $f = Join-Path $script:EdDir 'Status.json'
+  for ($i = 0; $i -lt 5; $i++) { try { $o = Get-Content $f -Raw -ErrorAction Stop | ConvertFrom-Json; if ($o -and $o.Flags) { return [int64]$o.Flags } } catch { }; Start-Sleep -Milliseconds 100 }
+  $null
+}
+function Test-EdBoostSafe {
+  $fl = Get-EdStatusFlags
+  if ($null -eq $fl) { return $false }                       # unknown state: do not risk it
+  $bit = { param($b) [bool]($fl -band ([int64]1 -shl $b)) }
+  -not ((& $bit 4) -or (& $bit 17) -or (& $bit 30) -or (& $bit 0) -or (& $bit 1))   # supercruise, FSD charging, hyperspace, docked, landed
+}
+function Send-EdBoost {
+  if (-not (Test-EdBoostSafe)) { Write-EdLog 'boost' 'held off: supercruise, FSD charging or status unknown (overcharge guard)'; return $false }
+  & (Join-Path $PSScriptRoot 'edkey.ps1') action:UseBoostJuice | Out-Null
+  $true
+}
+# After any flee or escape that ends in supercruise: watch FuelMain for a few seconds. A fall of more than
+# 0.25 t in 8 s outside a jump means overcharge is on; one boost press turns it off. Returns OK, FIXED or DRAINING.
+function Test-EdOverchargeDrain([int]$Seconds = 8) {
+  $f = Join-Path $script:EdDir 'Status.json'
+  function FuelNow { try { [double]((Get-Content $f -Raw -ErrorAction Stop | ConvertFrom-Json).Fuel.FuelMain) } catch { $null } }
+  $a = FuelNow; Start-Sleep -Seconds $Seconds; $b = FuelNow
+  if ($null -eq $a -or $null -eq $b -or ($a - $b) -lt 0.25) { return 'OK' }
+  Write-EdLog 'boost' "fuel fell $([math]::Round($a - $b, 2)) t in $Seconds s: overcharge on, pressing boost once to turn it off"
+  & (Join-Path $PSScriptRoot 'edkey.ps1') action:UseBoostJuice | Out-Null
+  Start-Sleep -Seconds 2; $a = FuelNow; Start-Sleep -Seconds $Seconds; $b = FuelNow
+  if ($null -ne $a -and $null -ne $b -and ($a - $b) -ge 0.25) { Write-EdLog 'boost' 'fuel still falling after the boost press'; return 'DRAINING' }
+  'FIXED'
+}
+
 function Get-EdSnapshot {
   $flagNames = @{ 0='Docked';1='Landed';2='GearDown';3='Shields';4='Supercruise';5='FAOff';6='Hardpoints';9='CargoScoop';
     11='ScoopingFuel';16='MassLocked';17='FsdCharging';18='FsdCooldown';19='LowFuel';20='Overheating';22='InDanger';

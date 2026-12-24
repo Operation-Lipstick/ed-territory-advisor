@@ -43,11 +43,13 @@ import ed_territory_dash as dash  # noqa: E402
 import ed_territory_plans as tplans  # noqa: E402
 import ed_territory_missions as tmissions  # noqa: E402
 import ed_territory_active as tactive  # noqa: E402
+import ed_territory_bodies as tbodies  # noqa: E402
 
 GOAL_EVENT = "territory_goal_done"
 LIVE_EVENT = "territory_live_alert"
 REVIEW_EVENT = "territory_plans_review"
 LIVE_SPEAK_GAP_S = 600   # at most one spoken live alert every ten minutes
+APP_WATCH_S = 10
 
 
 # ---------------------------------------------------------------- arguments ---
@@ -70,11 +72,14 @@ class Lean(BaseModel):
 
 
 class IntelArgs(Lean):
-    action: Literal["brief", "region", "changes", "playbook", "simulate", "powerplay", "learnings", "live", "dashboard"] = Field(
+    action: Literal["brief", "region", "changes", "playbook", "simulate", "powerplay", "learnings", "live", "bodies", "tour", "tour_next", "dashboard"] = Field(
         default="brief",
         description="brief: one system. region: who holds what nearby. changes: what moved since last check. "
                     "playbook: tactics. simulate: rank takeover strategies for a system. powerplay: chance of a Powerplay goal over the next weeks. learnings: what the simulator has learned. "
                     "live: galaxy feed status and alerts; with faction_name where it is present; with power_name its systems by pressure. "
+                    "bodies: the scanned planets and stars of system_name (empty: here) and how far each is from the main star now, from their orbits. "
+                    "tour: plan the shortest visit to the landable bodies of system_name (or the ones named in topic, comma separated) from where the ship is. "
+                    "tour_next: the planned tour with legs already flown ticked off, and the body to lock next. "
                     "dashboard: open the dashboard window.")
     system_name: str = Field(default="", description="System. Empty means the current system.")
     radius_ly: float = Field(default=20, description="Region radius in ly.")
@@ -153,6 +158,10 @@ CACHE_PHRASES: dict[str, tuple[str, dict]] = {
     "list targets": ("territory_targets", {"action": "list"}),
     "any alerts": ("territory_intel", {"action": "live"}),
     "live status": ("territory_intel", {"action": "live"}),
+    "system bodies": ("territory_intel", {"action": "bodies"}),
+    "where are the planets": ("territory_intel", {"action": "bodies"}),
+    "plan a tour": ("territory_intel", {"action": "tour"}),
+    "next stop": ("territory_intel", {"action": "tour_next"}),
     "campaign plans": ("territory_campaign", {"action": "plans"}),
     "best missions": ("territory_campaign", {"action": "best_missions"}),
     "active missions": ("territory_campaign", {"action": "active_missions"}),
@@ -229,6 +238,7 @@ class EDTerritory(PluginBase):
         self.live_spoken = 0.0
         self.dashboard = None
         self.system = None
+        self._watching = False
 
     @override
     def on_chat_start(self, helper: PluginHelper):
@@ -263,19 +273,47 @@ class EDTerritory(PluginBase):
         helper.register_event(REVIEW_EVENT, lambda e: True, self.review_prompt)
         helper.register_status_generator(self.status)
         self._background_sync()
-        self._start_live()
-        self._start_dashboard()
+        if core.app_running(self.data_dir):
+            log("info", "EDTerritory: the Territory Advisor app is running; it hosts the dashboard and logging")
+        else:
+            self._start_live()
+            self._start_dashboard()
+        if not self._watching:
+            self._watching = True
+            threading.Thread(target=self._watch_app, daemon=True, name="ed-territory-app-watch").start()
         log("debug", f"Actions registered for {self.plugin_manifest.name}")
 
-    @override
-    def on_chat_stop(self, helper: PluginHelper):
-        self.helper = None
+    def _watch_app(self) -> None:
+        """The stand-alone app wins: while its heartbeat is fresh this plugin stops its dashboard, live sensor and
+        EDDN listener (two sensors would both act on the same alerts) and leaves event logging to it. When the
+        app closes, the plugin starts them again."""
+        while self.helper is not None:
+            try:
+                if core.app_running(self.data_dir):
+                    if self.dashboard or self.listener:
+                        log("info", "EDTerritory: the Territory Advisor app started; handing the dashboard over")
+                        self._stop_hosting()
+                elif not self.dashboard:
+                    log("info", "EDTerritory: the Territory Advisor app is gone; hosting the dashboard again")
+                    self._start_live()
+                    self._start_dashboard()
+            except Exception as e:
+                log("debug", f"EDTerritory: app watch: {e}")
+            time.sleep(APP_WATCH_S)
+        self._watching = False
+
+    def _stop_hosting(self) -> None:
         if self.listener:
             self.listener.stop()
             self.listener = None
         if self.dashboard:
-            self.dashboard.stop()
+            self.dashboard.stop(sensor=True)
             self.dashboard = None
+
+    @override
+    def on_chat_stop(self, helper: PluginHelper):
+        self.helper = None
+        self._stop_hosting()
 
     # ------------------------------------------------------------ dashboard ---
 
@@ -405,6 +443,8 @@ class EDTerritory(PluginBase):
         system = _state(states, "Location").get("StarSystem") or ev.get("StarSystem")
         if system:
             self.system = system
+        if core.app_running(self.data_dir):
+            return   # the app logs this game itself
         moved = core.record_game_event(ev, system, self.station_faction, self.data_dir,
                                        at_carrier=self.at_carrier, station=self.station)
         if moved and moved["finished"]:
@@ -453,6 +493,13 @@ class EDTerritory(PluginBase):
             return core.playbook(args.topic or None)
         if args.action == "learnings":
             return sim.learnings(self.data_dir)
+        if args.action == "bodies":
+            return tbodies.text(tbodies.report(self.data_dir, args.system_name.strip() or None), limit=12)
+        if args.action == "tour":
+            names = [x.strip() for x in args.topic.split(",") if x.strip()]
+            return tbodies.tour_text(tbodies.tour(self.data_dir, args.system_name.strip() or None, names or "landable"), limit=10)
+        if args.action == "tour_next":
+            return tbodies.tour_text(tbodies.tour_next(self.data_dir), limit=10)
         if args.action == "dashboard":
             if not self.dashboard:
                 self._start_dashboard()

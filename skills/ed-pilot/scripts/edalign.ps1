@@ -1,7 +1,7 @@
 ﻿<#
 Escape a star's exclusion zone ("Align with escape vector").
 The player's rule: the moment the FSD starts charging, turn toward the escape vector (the cyan dot on the HUD compass)
-and keep maximum throttle, full engine pips and boost. The dot only shows while charging, so steering starts on the
+and keep maximum throttle and full engine pips (no boost during the charge since 12-11: Supercruise Overcharge). The dot only shows while charging, so steering starts on the
 FsdCharging flag, not before. Filled dot = vector ahead (fine steering), hollow dot = vector behind (hard turn
 toward the dot's side; hollow and centred = straight behind, pitch up).
 If the charge drops (heat, "FSD malfunctioned"), it presses the key again as soon as the FSD can charge.
@@ -46,7 +46,9 @@ while (((Get-Date) - $t0).TotalSeconds -lt $Seconds) {
     continue
   }
   if (-not $wasCharging) { Write-EdLog 'align' "charge $charges started: steering to the vector"; $wasCharging = $true; Send-Keys action:SetSpeed100 }
-  if (((Get-Date) - $lastBoost).TotalSeconds -ge $BoostEvery) { Send-Keys action:UseBoostJuice; $lastBoost = Get-Date }
+  # Boost is held off while the FSD charges (Send-EdBoost): a boost that lands as supercruise engages turns on
+  # Supercruise Overcharge, which burned a whole tank on 12-11. Both ships fly overcharge drives.
+  if (((Get-Date) - $lastBoost).TotalSeconds -ge $BoostEvery) { Send-EdBoost | Out-Null; $lastBoost = Get-Date }
 
   $i++
   $c = Get-EdCompass -Save:($i % 5 -eq 1)   # strict 12-04 reader

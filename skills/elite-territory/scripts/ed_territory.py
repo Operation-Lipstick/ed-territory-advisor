@@ -246,6 +246,33 @@ def main() -> None:
     sub.add_parser("changes")
     ac = sub.add_parser("active", help="missions you carry now, what they need, and the nearest markets for their goods")
     ac.add_argument("--json", action="store_true")
+    bo = sub.add_parser("bodies", help="where each scanned body in a system is now, from its orbit in the journal")
+    bo.add_argument("system", nargs="?", default="", help="system name; empty means where you are")
+    bo.add_argument("--json", action="store_true")
+    gt = sub.add_parser("goto", help="resolve a station, outpost, settlement or planet in this system for the autopilot")
+    gt.add_argument("name")
+    gt.add_argument("--json", action="store_true")
+    sp = sub.add_parser("scspeed", help="measure this ship's supercruise times from past legs in the journals (fetches body data from Spansh)")
+    sp.add_argument("--json", action="store_true")
+    cc = sub.add_parser("course", help="for the autopilot: the ship's grid point from the last Navigation panel reading, its heading, and the line to the locked destination")
+    cc.add_argument("--json", action="store_true")
+    al = sub.add_parser("align", help="for the autopilot: point the ship at the locked destination by its grid heading (start, step, mark)")
+    al.add_argument("step", choices=("start", "step", "mark"))
+    al.add_argument("--tol", type=float, default=3.0, help="degrees off the line that count as pointed at it")
+    al.add_argument("--keep", action="store_true", help="start: reuse the axes and turn rates measured earlier")
+    al.add_argument("--heading", help="step: the ship's heading x,y,z measured another way (a planet's latitude and longitude); write it as --heading=x,y,z")
+    al.add_argument("--dir", help="step: the direction to the destination x,y,z, with --heading")
+    al.add_argument("--err", type=float, default=1.0, help="step: how well --heading is known, degrees")
+    al.add_argument("--json", action="store_true")
+    dd = sub.add_parser("destdist", help="for the autopilot: the locked destination's distance in km from the last Navigation panel reading")
+    dd.add_argument("--json", action="store_true")
+    fx = sub.add_parser("fix", help="the ship's position in the system frame and the distance and direction to every body")
+    fx.add_argument("--json", action="store_true")
+    to = sub.add_parser("tour", help="shortest visit to several bodies of a system from where you are; --next ticks off flown legs")
+    to.add_argument("system", nargs="?", default="", help="system name; empty means where you are")
+    to.add_argument("--targets", default="landable", help="landable, planets, stars, all, or body names separated by commas")
+    to.add_argument("--next", action="store_true", help="show the saved tour with flown legs ticked and the next leg")
+    to.add_argument("--json", action="store_true")
 
     g = sub.add_parser("goal")
     g.add_argument("activity", nargs="?", default="")
@@ -358,6 +385,70 @@ def main() -> None:
             print(json.dumps(tactive.board(data_dir), indent=1, default=str))
         else:
             print(tactive.board_text(data_dir, limit=20))
+    elif a.cmd == "bodies":
+        import ed_territory_bodies as tbodies
+        view = tbodies.report(data_dir, a.system or None)
+        print(json.dumps(view, indent=1) if a.json else tbodies.text(view, limit=60))
+    elif a.cmd == "goto":
+        import ed_territory_bodies as tbodies
+        g = tbodies.goto(data_dir, a.name)
+        print(json.dumps(g, indent=1) if a.json else tbodies.goto_text(g))
+    elif a.cmd == "scspeed":
+        import ed_territory_bodies as tbodies
+        import ed_territory_core as tcore
+        r = tbodies.sc_calibrate(data_dir, tcore.journal_dir())
+        r.pop("legs_list", None); r.pop("residual_pct", None)
+        if a.json:
+            print(json.dumps(r, indent=1))
+        elif not r.get("ok"):
+            print(r.get("error"))
+        else:
+            print(f"Fitted on {r['legs']} supercruise legs ({r['range_ls'][0]:,} to {r['range_ls'][1]:,} ls); "
+                  f"{r['legs_faster_than_model']} were faster than the fit, median error {r['median_err_pct']}%. "
+                  f"Used up to {r['supported_ls']:,} ls; beyond that the old estimate, never faster.")
+            print("Only legs flown by supercruise assist." if r.get("assist_only") else
+                  f"All legs, mixed manual and assisted: {r.get('assist_legs', 0)} known assisted legs, {tbodies.SC_ASSIST_MIN} needed to fit on those alone.")
+            for ls in (10, 100, 1000, 3000, 10000):
+                tbodies.use_sc_fit(data_dir)
+                print(f"  {ls:>6,} ls: {tbodies.sc_minutes(ls):.1f} min")
+    elif a.cmd == "course":
+        import ed_territory_bodies as tbodies
+        c = tbodies.course_check(data_dir)
+        if a.json:
+            print(json.dumps(c, indent=1, default=str))
+        elif not c.get("ok"):
+            print(c.get("error"))
+        else:
+            hd = f"{c['off_line_deg']} deg off the line, closing {c.get('closing_ls_s')} ls/s" if "off_line_deg" in c else "heading needs a second reading"
+            print(f"ship at grid {c['grid']} (within {c.get('error_ls')} ls, {c['bodies']} bodies); {c['to']} {c['ls']:,} ls away, about {round(c['eta_s'] / 60, 1)} min; {hd}")
+    elif a.cmd == "align":
+        import ed_territory_bodies as tbodies
+        if a.step == "start":
+            r = tbodies.align_start(a.tol, a.keep)
+        elif a.step == "mark":
+            r = tbodies.align_mark()
+        elif a.heading and a.dir:
+            r = tbodies.align_given_step([float(v) for v in a.heading.split(",")], [float(v) for v in a.dir.split(",")], a.err)
+        else:
+            r = tbodies.align_cli_step(data_dir)
+        print(json.dumps(r, indent=1, default=str) if a.json else
+              f"{r.get('do') or r.get('phase') or 'ok'}: {r.get('why') or ''} {r.get('keys') or ''}".strip())
+    elif a.cmd == "destdist":
+        import ed_territory_bodies as tbodies
+        r = tbodies.panel_dest()
+        print(json.dumps(r, indent=1) if a.json else (f"{r['to']}: {r['km']:,} km" if r.get("ok") else r.get("error")))
+    elif a.cmd == "fix":
+        import ed_territory_bodies as tbodies
+        f = tbodies.fix(data_dir)
+        print(json.dumps(f, indent=1) if a.json else tbodies.fix_text(f))
+    elif a.cmd == "tour":
+        import ed_territory_bodies as tbodies
+        if a.next:
+            plan = tbodies.tour_next(data_dir)
+        else:
+            tg = a.targets if a.targets.lower() in ("landable", "planets", "stars", "all") else                 [x.strip() for x in a.targets.split(",") if x.strip()]
+            plan = tbodies.tour(data_dir, a.system or None, tg)
+        print(json.dumps(plan, indent=1) if a.json else tbodies.tour_text(plan))
     elif a.cmd == "scenario":
         camp = core.load_campaign(data_dir)
         scn = sim.scenario_from_system(a.system or None, camp, a.goal, a.commanders, a.hours, a.rate, data_dir)

@@ -2,16 +2,24 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#030405">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Territory">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
 <title>Territory Command</title>
 <link rel="stylesheet" href="app.css">
-<link rel="stylesheet" href="/map/map.css">
+<link rel="stylesheet" href="map/map.css">
 <script src="app.js" defer></script>
 </head>
 <body>
 <div class="scan" aria-hidden="true"></div>
 
 <header class="top">
+  <button type="button" class="btn edrc-back" id="edrc-back" hidden>Remote</button>
   <div class="brand">
     <span class="brand-mark" aria-hidden="true"></span>
     <div>
@@ -19,19 +27,27 @@
       <div class="brand-sub">BGS and Powerplay advisor</div>
     </div>
   </div>
+  <div class="ios-title" id="ios-title" aria-live="polite"></div>
+  <button type="button" class="ios-status" id="ios-status" aria-haspopup="dialog" aria-controls="ph-sheet"><span id="ios-status-t">Status</span></button>
   <dl class="readout">
     <div><dt>Location</dt><dd id="ro-system">Unknown</dd></div>
     <div><dt>Station</dt><dd id="ro-station">In space</dd></div>
     <div><dt>Last tick</dt><dd id="ro-tick">Checking</dd></div>
-    <div><dt>Galaxy feed</dt><dd id="ro-feed">Off</dd></div>
+    <div><dt>Live feed</dt><dd id="ro-feed">Off</dd></div>
     <div><dt>Ship link</dt><dd id="ro-link">Offline</dd></div>
   </dl>
 </header>
+
+<!-- Phone: the ship status sheet, opened from the state at the right of the nav bar. -->
+<div class="ph-sheet" id="ph-sheet" role="dialog" aria-modal="true" aria-label="Ship status" hidden></div>
+
+<div class="strip" id="strip" role="status" aria-label="Ship status" hidden></div>
 
 <div class="update-bar" id="upd" role="status" hidden>
   <span class="upd-text" id="upd-text"></span>
   <span class="upd-ops">
     <button class="btn small" type="button" id="upd-download">Download</button>
+    <button class="btn small" type="button" id="upd-install" hidden>Install now</button>
     <button class="btn small" type="button" id="upd-claude" hidden>Install with Claude</button>
     <button class="btn ghost small" type="button" id="upd-copy" hidden>Copy prompt for Claude</button>
     <button class="btn ghost small" type="button" id="upd-folder" hidden>Open folder</button>
@@ -41,20 +57,32 @@
 
 <div class="frame">
   <nav class="tabs" aria-label="Sections">
-    <button class="tab on" data-tab="campaign">Campaign</button>
-    <button class="tab" data-tab="missions">Missions</button>
-    <button class="tab" data-tab="market">Market</button>
-    <button class="tab" data-tab="system">System</button>
-    <button class="tab" data-tab="map">Map</button>
-    <button class="tab" data-tab="feed">Galaxy feed</button>
-    <button class="tab" data-tab="sim">Simulator</button>
-    <button class="tab" data-tab="pp">Powerplay</button>
-    <button class="tab" data-tab="squadron">Squadron</button>
-    <button class="tab" data-tab="log">Work log</button>
+    <button class="grp on" type="button" data-grp="advisor">Advisor</button>
+    <button class="grp" type="button" data-grp="game">Game</button>
+    <button class="grp" type="button" data-grp="settings">Settings</button>
     <div class="tabs-foot" id="ver"></div>
   </nav>
 
   <main class="main">
+    <div class="subtabs" aria-label="Pages">
+      <button class="tab on" type="button" data-grp="advisor" data-tab="campaign">Campaign</button>
+      <button class="tab" type="button" data-grp="advisor" data-tab="pp">Powerplay</button>
+      <button class="tab" type="button" data-grp="advisor" data-tab="sim">Simulator</button>
+      <button class="tab" type="button" data-grp="game" data-tab="missions" hidden>Missions</button>
+      <button class="tab" type="button" data-grp="game" data-tab="market" hidden>Marketplace</button>
+      <button class="tab" type="button" data-grp="game" data-tab="map" hidden>Galaxy</button>
+      <button class="tab" type="button" data-grp="game" data-tab="trip" hidden>Trips</button>
+      <button class="tab" type="button" data-grp="game" data-tab="controls" hidden>Ship</button>
+      <button class="tab" type="button" data-grp="game" data-tab="pilot" hidden>Pilot</button>
+      <button class="tab" type="button" data-grp="game" data-tab="system" hidden>Brief</button>
+      <button class="tab" type="button" data-grp="game" data-tab="feed" hidden>Live feed</button>
+      <button class="tab" type="button" data-grp="game" data-tab="log" hidden>Work log</button>
+      <button class="tab" type="button" data-grp="settings" data-tab="setup" hidden>Setup</button>
+      <button class="tab" type="button" data-grp="settings" data-tab="hotkeys" hidden>Hotkeys</button>
+      <button class="tab" type="button" data-grp="settings" data-tab="voice" hidden>Voice</button>
+      <button class="tab" type="button" data-grp="settings" data-tab="squadron" hidden>Squadron</button>
+      <button class="tab" type="button" data-grp="settings" data-tab="phone" hidden>Phone</button>
+    </div>
 
     <!-- CAMPAIGN -->
     <section class="view on" id="v-campaign">
@@ -125,6 +153,186 @@
     </section>
 
     <!-- MISSIONS -->
+    <section class="view" id="v-controls">
+      <h1 class="vh">Ship</h1>
+      <p class="note">Each button presses your own key bind in the game. A press brings the game to the front first, and a
+        lit button means Status.json shows it switched on. Buttons the game would refuse right now are greyed out, with the
+        reason when you point at them. There is no fire button, on purpose.</p>
+      <p class="ct-line" id="ct-line"></p>
+      <p class="note" id="ct-result" role="status"></p>
+      <form class="inline" id="ct-plot" autocomplete="off">
+        <label for="ct-plot-name">Plot a route to</label>
+        <input id="ct-plot-name" name="system" maxlength="64" placeholder="system name" spellcheck="false">
+        <button class="btn small" type="submit">Plot</button>
+        <span class="note" id="ct-plot-note" role="status"></span>
+      </form>
+      <form class="inline" id="ct-target" autocomplete="off">
+        <label for="ct-target-name">Lock a target in this system</label>
+        <input id="ct-target-name" name="target" maxlength="80" placeholder="station, planet or beacon" spellcheck="false">
+        <button class="btn small" type="submit">Lock</button>
+        <span class="note" id="ct-target-note" role="status"></span>
+      </form>
+      <div id="ct-boards"></div>
+    </section>
+
+    <section class="view" id="v-voice">
+      <h1 class="vh">Voice</h1>
+      <p class="note">The app can say what happens in the game and in your territory. It stays quiet until you tick Speak.
+        If COVAS:NEXT is also talking, you may want only one of them on. Quiet lines are kept in the list below without
+        being spoken.</p>
+      <p class="ct-line" id="vo-line" role="status"></p>
+      <div id="vo-controls">
+        <div class="inline vo-set">
+          <label><input type="checkbox" id="vo-on"> Speak</label>
+          <label for="vo-engine">Voices</label>
+          <select id="vo-engine">
+            <option value="auto">Best available</option>
+            <option value="windows">Windows</option>
+            <option value="edge">Microsoft Edge (online)</option>
+          </select>
+          <label for="vo-voice">Voice</label>
+          <select id="vo-voice"></select>
+        </div>
+        <div class="inline vo-set">
+          <label for="vo-rate">Speed</label>
+          <input type="range" id="vo-rate" min="-10" max="10" step="1">
+          <label for="vo-vol">Volume</label>
+          <input type="range" id="vo-vol" min="0" max="100" step="5">
+        </div>
+        <form class="inline" id="vo-test" autocomplete="off">
+          <label for="vo-text">Say</label>
+          <input id="vo-text" maxlength="400" value="Territory Advisor online." spellcheck="false">
+          <button class="btn small" type="submit">Say it</button>
+          <button class="btn small" type="button" id="vo-stop">Stop talking</button>
+        </form>
+        <div class="block">
+          <h2>What it says</h2>
+          <table class="grid"><thead><tr><th>Event</th><th>Speak, keep quiet or ignore</th></tr></thead>
+            <tbody id="vo-events"></tbody></table>
+        </div>
+        <div class="block">
+          <h2>Recent lines</h2>
+          <ul class="vo-log" id="vo-log"></ul>
+        </div>
+      </div>
+      <div class="block" id="li-block">
+        <h2>Listening</h2>
+        <p class="note">Talk to the ship: "gear down", "lights", "plot to Sol", "status", "stop talking". Speech is turned
+          into text on this PC and never recorded or sent anywhere. With push-to-talk, hold your button while you speak;
+          pick one the game does not use. Always listening works best with headphones.</p>
+        <p class="ct-line" id="li-line" role="status"></p>
+        <div id="li-controls">
+          <div class="inline vo-set">
+            <label><input type="checkbox" id="li-on"> Listen</label>
+            <label for="li-mode">How</label>
+            <select id="li-mode">
+              <option value="ptt">Push-to-talk</option>
+              <option value="auto">Always listening</option>
+            </select>
+            <span id="li-ptt-name"></span>
+            <button class="btn small" type="button" id="li-learn">Set push-to-talk button</button>
+          </div>
+          <div class="inline vo-set">
+            <label for="li-device">Microphone</label>
+            <select id="li-device"></select>
+            <label for="li-model">Speech model</label>
+            <select id="li-model"></select>
+          </div>
+          <div class="inline vo-set" id="li-sens-row">
+            <label for="li-sens">Sensitivity</label>
+            <input type="range" id="li-sens" min="0" max="100" step="5">
+          </div>
+          <div class="inline vo-set">
+            <span>Level</span>
+            <meter id="li-level" min="-70" max="-10" low="-55" high="-20" optimum="-30" value="-70"></meter>
+            <span id="li-level-db"></span>
+          </div>
+          <ul class="vo-log" id="li-heard"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="v-pilot">
+      <h1 class="vh">Pilot (beta)</h1>
+      <p class="note">Read from Status.json, NavRoute.json and the journal every 2 seconds. Nothing here presses a key.</p>
+      <div class="block">
+        <h2>Live <small id="lv-how"></small></h2>
+        <div class="inline">
+          <label for="lv-cmdr">Commander</label>
+          <select id="lv-cmdr"></select>
+          <span class="note" id="lv-cmdrs"></span>
+        </div>
+        <p id="lv-line" class="pl-line"></p>
+        <ul id="lv-alerts" class="lv-alerts"></ul>
+        <table class="grid"><tbody id="lv-state"></tbody></table>
+        <h3 class="lv-h">Video <small id="lv-video-how"></small></h3>
+        <table class="grid"><tbody id="lv-hud"></tbody></table>
+        <label class="check"><input type="checkbox" id="lv-train"> Record training frames (saved to disk, oldest deleted past the size limit)</label>
+        <p class="note" id="lv-train-note">The video is held in memory only. Frames are saved to disk when an alert starts, when the compass cannot be found in flight, and while this box is ticked.</p>
+        <h3 class="lv-h">Autopilot <small id="lv-ap-how"></small></h3>
+    <div class="row" id="lv-modes">
+      <label class="check"><input type="radio" name="lv-mode" value="watch"> Watch (sends nothing)</label>
+      <label class="check"><input type="radio" name="lv-mode" value="reflexes"> Reflexes (acts only for safety)</label>
+      <label class="check"><input type="radio" name="lv-mode" value="fly"> Fly (reflexes and orders)</label>
+    </div>
+    <label class="check"><input type="checkbox" id="lv-focus"> May bring this game to the front for orders (reflexes never do)</label>
+    <p class="note" id="lv-ap-note">Keys go only to this commander's game window, and only while it is in front. Esc stops a running order.</p>
+    <div class="row" id="lv-orders">
+      <button type="button" data-order="stop">Stop</button>
+      <button type="button" data-order="face">Face target</button>
+      <button type="button" data-order="supercruise">Supercruise</button>
+      <button type="button" data-order="jump">Jump once</button>
+      <button type="button" data-order="route">Fly the route</button>
+      <label for="lv-thr">Throttle</label><input id="lv-thr" type="number" min="0" max="100" step="25" value="50">
+      <button type="button" data-order="throttle">Set</button>
+    </div>
+    <p class="note" id="lv-order-note"></p>
+    <table class="grid"><tbody id="lv-rules"></tbody></table>
+    <h3 class="lv-h">Goal <small id="lv-goal-how"></small></h3>
+    <label for="lv-goal">What should this commander do?</label>
+    <textarea id="lv-goal" rows="2" maxlength="600" placeholder="Fly to Laconia, scanning every system on the way, and dock at Laconia Reclamation"></textarea>
+    <div class="row">
+      <button type="button" id="lv-goal-start">Start</button>
+      <button type="button" id="lv-goal-stop">Stop</button>
+    </div>
+    <p class="note" id="lv-goal-note">Starting a goal switches this commander to Fly and starts a Claude session in the background that sees and flies only this game through the pilot. Each goal uses your Claude plan.</p>
+    <p id="lv-goal-result" class="pl-line"></p>
+    <h3 class="lv-h">Decisions <small>newest first</small></h3>
+    <table class="grid"><tbody id="lv-decisions"></tbody></table>
+    <h3 class="lv-h">Events <small>newest first</small></h3>
+        <table class="grid lv-feed"><tbody id="lv-feed"></tbody></table>
+      </div>
+      <div class="block">
+        <h2>Ship <small id="pl-state"></small></h2>
+        <table class="grid"><tbody id="pl-ship"></tbody></table>
+      </div>
+      <div class="block">
+        <h2>Galaxy <small>plotted route</small></h2>
+        <p id="pl-route-line" class="pl-line"></p>
+        <div id="pl-route" class="pl-route"></div>
+        <form id="pl-plot" class="inline" autocomplete="off">
+          <input name="system" placeholder="Plot a route to a system (COVAS:NEXT types it into the galaxy map)" maxlength="64" class="wide">
+          <button class="btn" type="submit">Plot</button>
+          <span class="note" id="pl-plot-note"></span>
+        </form>
+      </div>
+      <div class="block">
+        <h2>System <small id="pl-sys-how"></small></h2>
+        <div id="pl-map" class="pl-map"></div>
+        <div class="pl-sys">
+          <table class="grid"><thead><tr><th>Body</th><th>Kind</th><th class="num">Distance</th></tr></thead><tbody id="pl-bodies"></tbody></table>
+        </div>
+      </div>
+      <div class="block">
+        <h2>Station</h2>
+        <p id="pl-station" class="pl-line"></p>
+      </div>
+      <div class="block">
+        <h2>Autopilot <small>edgoto and edtour log, today</small></h2>
+        <table class="grid"><tbody id="pl-log"></tbody></table>
+      </div>
+    </section>
+
     <section class="view" id="v-missions">
       <h1 class="vh">Missions</h1>
       <p class="plain-p">First the missions you carry now, with what each needs and where to buy it. Then the missions that help your campaigns most, nearest first among work of the same value: which faction to work for, which mission types count in its state right now, and whose missions to skip. Built from your plans, targets, goals and power.</p>
@@ -133,7 +341,15 @@
         <label class="check"><input type="checkbox" id="ms-safe"> Safe routes</label>
         <span class="note" id="ms-note"></span>
       </div>
-      <p class="ms-warn" id="ms-warn" hidden>Safe routes try to avoid enemy factions and powers. They can take more jumps, and safety is not guaranteed: it is space after all. Sometimes there is no way round. Settings are in the map's menu.</p>
+      <p class="ms-warn" id="ms-warn" hidden>Safe routes try to avoid enemy factions and powers. They can take more jumps, and safety is not guaranteed: it is space after all. Sometimes there is no way round. Settings are in the Galaxy page, under Routes.</p>
+      <div class="block">
+        <h2>Builds <small>colony ships and construction sites: each commodity needed, delivered and left</small></h2>
+        <div class="inline">
+          <button class="btn small" type="button" id="bd-refresh">Refresh</button>
+          <span class="note" id="bd-note"></span>
+        </div>
+        <ol class="plans ms-rows bd-rows" id="bd-rows"></ol>
+      </div>
       <div class="block">
         <h2>Missions you carry now <small>what they need and where to get it</small></h2>
         <div class="inline">
@@ -158,7 +374,7 @@
 
     <!-- MARKET -->
     <section class="view" id="v-market">
-      <h1 class="vh">Market</h1>
+      <h1 class="vh">Marketplace</h1>
       <div class="ac-cats mk-subtabs" role="tablist" aria-label="Market views">
         <button class="btn small ghost ac-cat" type="button" role="tab" data-mk="location" aria-selected="true">Location</button>
         <button class="btn small ghost ac-cat" type="button" role="tab" data-mk="compare" aria-selected="false">Compare two markets</button>
@@ -185,6 +401,7 @@
             <input id="mk-filter" class="mk-filter" placeholder="Filter goods or stations" maxlength="40">
             <button class="btn small ghost" type="button" id="mk-refresh">Refresh</button>
           </div>
+          <div class="mk-builds" hidden></div>
           <p class="note" id="mk-note"></p>
           <table class="grid mk-grid" id="mk-best">
             <thead><tr>
@@ -218,6 +435,7 @@
           <label class="mk-check"><input type="checkbox" id="cmp-all"> Goods with no trade too</label>
           <input id="cmp-filter" class="mk-filter" placeholder="Filter goods" maxlength="40">
         </div>
+        <div class="mk-builds" hidden></div>
         <p class="note" id="cmp-note"></p>
         <div id="cmp-out"></div>
       </div>
@@ -228,16 +446,19 @@
           <input name="q" id="mk-q" list="mk-names" placeholder="Commodity name: where to buy it and where to sell it near you" maxlength="60">
           <datalist id="mk-names"></datalist>
           <button class="btn" type="submit">Search</button>
+          <label class="mk-opt"><input type="checkbox" id="mk-carriers"> Include fleet carriers</label>
         </form>
+        <div class="mk-browse" id="mk-browse" aria-label="Commodities by type"></div>
         <div id="mk-found"></div>
       </div>
 
-      <div class="mk-drawer" id="mk-station" hidden role="dialog" aria-label="Station rates"></div>
     </section>
+    <!-- The market side panel: station rates, or a commodity's markets (from Market or a build). Outside the views so any tab can open it. -->
+    <div class="mk-drawer" id="mk-station" hidden role="dialog" aria-label="Market panel"></div>
 
     <!-- SYSTEM -->
     <section class="view" id="v-system">
-      <h1 class="vh">System</h1>
+      <h1 class="vh">System brief</h1>
       <form id="sys-form" class="inline" autocomplete="off">
         <input name="name" placeholder="System name (empty: where you are)" maxlength="60" class="wide">
         <button class="btn" type="submit">Scan</button>
@@ -249,9 +470,97 @@
     <!-- MAP -->
     <section class="view" id="v-map"><div id="map-root"></div></section>
 
+    <!-- TRIPS (stand-alone plan Step 3) -->
+    <section class="view" id="v-trip">
+      <h1 class="vh">Trips</h1>
+      <div class="ac-cats tr-views" role="tablist" aria-label="Trips">
+        <button class="btn small ghost ac-cat" type="button" role="tab" data-tr="history" aria-selected="true">History</button>
+        <button class="btn small ghost ac-cat" type="button" role="tab" data-tr="favs" aria-selected="false">Favourites <span class="ac-n" id="tr-nfav"></span></button>
+        <button class="btn small ghost ac-cat" type="button" role="tab" data-tr="plan" aria-selected="false">Plan a trip</button>
+      </div>
+      <p class="tr-now" id="tr-now" hidden></p>
+      <p class="note" id="tr-note" role="status"></p>
+
+      <div id="tr-history" role="tabpanel">
+        <div class="inline">
+          <label for="tr-cmdr">Commander</label>
+          <select id="tr-cmdr"></select>
+          <input id="tr-find" placeholder="Find a system, station or mission" maxlength="60" class="wide">
+        </div>
+        <div class="ac-cats" id="tr-cats" role="group" aria-label="What the trip was for"></div>
+        <ol class="plans ms-rows tr-rows" id="tr-rows"></ol>
+        <button class="btn ghost" type="button" id="tr-more" hidden>Show older trips</button>
+      </div>
+
+      <div id="tr-favs" role="tabpanel" hidden>
+        <form class="inline" id="tr-add" autocomplete="off">
+          <label for="tr-add-name">Add a system</label>
+          <input id="tr-add-name" name="system" maxlength="64" placeholder="system name" spellcheck="false">
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <ol class="plans ms-rows tr-rows" id="tr-favrows"></ol>
+      </div>
+
+      <div id="tr-plan" role="tabpanel" hidden>
+      <p class="note">A route of many stops from Spansh, or the safe route planner, followed stop by stop. With Follow on,
+        the next stop is plotted in the game a few seconds after you arrive at one. Stops with work to do (bodies to scan,
+        stations to trade at) wait for Plot next. Every stop and the game's own jumps are checked for threat.</p>
+      <div class="block">
+        <h2>Plan</h2>
+        <form id="tp-form" class="tp-form" autocomplete="off">
+          <label>Kind <select name="kind">
+            <option value="neutron">Neutron highway (Spansh)</option>
+            <option value="safe">Safe route (least threat)</option>
+            <option value="riches">Road to Riches (Spansh)</option>
+            <option value="exobiology">Exobiology (Spansh)</option>
+            <option value="trade">Trade (Spansh)</option>
+            <option value="carrier">Fleet carrier (Spansh)</option>
+          </select></label>
+          <label data-k="neutron riches exobiology trade carrier">From <input name="from" maxlength="64" class="wide"></label>
+          <label data-k="neutron safe riches exobiology">To <input name="to" maxlength="64" class="wide" placeholder=""></label>
+          <label data-k="neutron safe riches exobiology">Jump range (ly) <input name="range" type="number" min="1" max="150" step="0.1" class="short"></label>
+          <label data-k="neutron">Efficiency (%) <input name="efficiency" type="number" min="1" max="100" value="60" class="short"></label>
+          <label data-k="neutron">Supercharge <select name="supercharge"><option value="4">x4 (most ships)</option><option value="6">x6 (Caspian)</option></select></label>
+          <label data-k="safe">Avoid powers <select name="powers"><option value="rivals">Rivals of yours</option><option value="enemy">The campaign's enemy</option><option value="none">None</option></select></label>
+          <label data-k="safe"><input type="checkbox" name="factions" checked> Avoid hostile factions</label>
+          <label data-k="riches exobiology">Search radius (ly) <input name="radius" type="number" min="1" max="1000" value="25" class="short"></label>
+          <label data-k="riches exobiology">Systems <input name="max_results" type="number" min="1" max="1000" value="30" class="short"></label>
+          <label data-k="riches exobiology">Minimum value (cr) <input name="min_value" type="number" min="0" class="short"></label>
+          <label data-k="riches exobiology"><input type="checkbox" name="loop"> Come back to the start</label>
+          <label data-k="trade">Station <input name="station" maxlength="64" class="wide"></label>
+          <label data-k="trade">Credits <input name="capital" type="number" min="0" value="1000000" class="short"></label>
+          <label data-k="trade">Cargo space (t) <input name="cargo" type="number" min="1" max="2000" value="100" class="short"></label>
+          <label data-k="trade">Trades <input name="hops" type="number" min="1" max="10" value="4" class="short"></label>
+          <label data-k="trade">Light years per trade <input name="hop_ly" type="number" min="1" max="500" value="30" class="short"></label>
+          <label data-k="trade"><input type="checkbox" name="large_pad"> Large pad only</label>
+          <label data-k="carrier">Destinations, one a line <textarea name="destinations" rows="3" maxlength="1400"></textarea></label>
+          <label data-k="carrier">Cargo on the carrier (t) <input name="capacity_used" type="number" min="0" max="25000" value="0" class="short"></label>
+          <div class="inline"><button class="btn" type="submit">Make the route</button> <span class="note" id="tp-job" role="status"></span></div>
+        </form>
+      </div>
+      <div class="block" id="tp-trip" hidden>
+        <h2 id="tp-title">Trip</h2>
+        <p class="ct-line" id="tp-summary"></p>
+        <div class="inline">
+          <label><input type="checkbox" id="tp-follow"> Follow: plot the next stop after each arrival</label>
+          <button class="btn" type="button" id="tp-next">Plot next</button>
+          <button class="btn ghost" type="button" id="tp-skip">Skip a stop</button>
+          <button class="btn ghost" type="button" id="tp-back">Back a stop</button>
+          <button class="btn ghost" type="button" id="tp-map">Show in Galaxy</button>
+          <button class="btn ghost" type="button" id="tp-fav">Add to favourites</button>
+          <button class="btn ghost" type="button" id="tp-clear">Clear</button>
+        </div>
+        <table class="grid tp-stops"><thead><tr><th class="num">#</th><th>System</th><th class="num">Jumps</th><th>Threat</th><th>What</th></tr></thead>
+          <tbody id="tp-rows"></tbody></table>
+        <h3>Log</h3>
+        <ul class="tp-log" id="tp-log"></ul>
+      </div>
+      </div>
+    </section>
+
     <!-- FEED -->
     <section class="view" id="v-feed">
-      <h1 class="vh">Galaxy feed</h1>
+      <h1 class="vh">Live feed</h1>
       <p class="warn">Live data comes from other players' uploaders through EDDN. It cannot be verified, so use it for awareness, not as proof.</p>
       <div class="block">
         <h2>Status</h2>
@@ -396,6 +705,59 @@
     </section>
 
     <!-- LOG -->
+    <section class="view" id="v-setup">
+      <h1 class="vh">Setup</h1>
+      <p class="note" id="su-intro">Each part of Territory Advisor and what it needs. Lines marked Needed stop that part
+        from working; Optional lines are off by choice. Nothing here downloads or installs anything: where a package is
+        missing, the line gives the command to run yourself.</p>
+      <p class="ct-line" id="su-line" role="status"></p>
+      <ul class="su-rows" id="su-rows"></ul>
+      <div class="inline su-end">
+        <button class="btn ghost" type="button" id="su-recheck">Check again</button>
+        <button class="btn" type="button" id="su-done">Finish setup</button>
+        <span class="note" id="su-note"></span>
+      </div>
+
+    </section>
+
+    <section class="view" id="v-hotkeys">
+      <h1 class="vh">Hotkeys</h1>
+      <p class="note">The app presses your own key binds, read from the game. Change a bind in the game's Controls options and
+        it is picked up here. The push-to-talk button is on the Voice page.</p>
+      <div class="block">
+        <h2>Binds check</h2>
+        <p class="note" id="ct-presets"></p>
+        <table class="grid"><thead><tr><th>Board</th><th>Control</th><th>Problem</th></tr></thead><tbody id="ct-missing"></tbody></table>
+        <p class="note" id="ct-clashes"></p>
+      </div>
+      <div class="block">
+        <h2>Virtual pad</h2>
+        <label class="check"><input type="checkbox" id="pl-pad"> Turn the ship with the virtual pad when it is installed</label>
+        <p class="note" id="pl-pad-note"></p>
+      </div>
+    </section>
+
+    <section class="view" id="v-phone">
+      <h1 class="vh">Phone</h1>
+      <div class="block" id="ph-block">
+        <h2>Phone <small>this dashboard on your iPhone, over your own Tailscale network</small></h2>
+        <p class="ct-line" id="ph-line" role="status"></p>
+        <div class="inline">
+          <button class="btn" type="button" id="ph-toggle" hidden>Turn phone access on</button>
+          <button class="btn ghost" type="button" id="ph-pair" hidden>Pair a phone</button>
+          <span class="ph-code" id="ph-code"></span>
+        </div>
+        <p class="ph-url" id="ph-url"></p>
+        <ol class="ph-steps" id="ph-steps" hidden>
+          <li>On the iPhone, open the Tailscale app and make sure it is connected to the same account as this PC.</li>
+          <li>Open the link above in Safari.</li>
+          <li>Press Pair a phone here, and type the 6-digit code on the phone.</li>
+          <li>In Safari, tap Share, then Add to Home Screen. It then opens like an app and stays paired.</li>
+          <li>Hold the mic button to talk to your ship; tick Speak here to hear replies on the phone.</li>
+        </ol>
+      </div>
+    </section>
+
     <section class="view" id="v-log">
       <h1 class="vh">Work log</h1>
       <div class="block">
@@ -439,6 +801,9 @@
     <div class="cmd-hint" id="cmd-hint">Plain text goes to the COVAS:NEXT assistant, which can also fly the ship. Start with / to run an advisor command here. /help lists them.</div>
   </aside>
 </div>
+
+<!-- Phone: the sections and Comms along the bottom, filled in by app.js. -->
+<nav class="ios-tabbar" id="ios-tabbar" aria-label="Sections"></nav>
 
 <div class="toast" id="toast" hidden></div>
 </body>

@@ -3,9 +3,10 @@ Keep the locked target ahead by reading the HUD compass (orange ring, cyan dot) 
 Use it in supercruise when the ship drifts off heading. Stops after -Seconds, or when the stop flag (bit) is set.
   edtrack.ps1 -Seconds 60                 track for a minute
   edtrack.ps1 -Seconds 120 -StopBit 11    stop when ScoopingFuel shows
+  edtrack.ps1 -Seconds 45 -WhileBit 23    steer while the flag is on (being interdicted: the escape vector)
 Every reading is logged as 'track'.
 #>
-param([int]$Seconds = 60, [int]$StopBit = -1, [switch]$UntilChargeEnds, [double]$Deadband = 0.15, [double]$OffsetY = 0)
+param([int]$Seconds = 60, [int]$StopBit = -1, [int]$WhileBit = -1, [switch]$UntilChargeEnds, [double]$Deadband = 0.15, [double]$OffsetY = 0)
 
 $d = $PSScriptRoot
 . (Join-Path $d 'edloglib.ps1')
@@ -19,6 +20,7 @@ $t0 = Get-Date; $nFront = 0
 Write-EdLog 'track' "start seconds=$Seconds stopBit=$StopBit"
 while (((Get-Date) - $t0).TotalSeconds -lt $Seconds) {
   if ($StopBit -ge 0 -and ((Get-Flags) -band ([int64]1 -shl $StopBit))) { Write-EdLog 'track' "stop bit $StopBit set"; "STOP: bit $StopBit"; return }
+  if ($WhileBit -ge 0 -and -not ((Get-Flags) -band ([int64]1 -shl $WhileBit))) { Write-EdLog 'track' "bit $WhileBit cleared"; "STOP: bit $WhileBit off"; return }
   # FsdJump (bit 30) is set while FsdCharging is still on: stop at once then (12-07: kept steering into the jump)
   if ($UntilChargeEnds) { $cf = Get-Flags; if ($cf -band 0x40000000) { Write-EdLog 'track' 'jump started, stop steering'; 'STOP: jump started'; return } elseif ($cf -band 131072) { $seenCharge = $true } elseif ($seenCharge -or ($cf -band 0x40000010)) { Write-EdLog 'track' 'charge ended, stop steering'; 'STOP: charge ended'; return } }
   $r = Get-EdCompass   # bright dot first, then a dim one (12-07: the hollow dot of a target behind is dim)

@@ -861,6 +861,36 @@ def _side_file(data_dir: str | None, name: str) -> str:
     return os.path.join(os.path.dirname(_campaign_path(data_dir)), name)
 
 
+# Who hosts the dashboard, the game reader and event logging. The stand-alone app (ed_territory_app.py) writes
+# app_alive.txt every 30 s while it runs; the COVAS:NEXT plugin and the EDMC plugin stand by while it is fresh.
+APP_ALIVE = "app_alive.txt"
+APP_FRESH_S = 90
+
+
+def app_beat(data_dir: str | None) -> None:
+    try:
+        with open(_side_file(data_dir, APP_ALIVE), "w", encoding="utf-8") as fh:
+            fh.write(str(int(time.time())))
+    except OSError:
+        pass
+
+
+def app_running(data_dir: str | None) -> bool:
+    try:
+        with open(_side_file(data_dir, APP_ALIVE), encoding="utf-8") as fh:
+            t = float(fh.read().strip() or 0)
+    except (OSError, ValueError):
+        return False
+    return time.time() - t < APP_FRESH_S
+
+
+def app_gone(data_dir: str | None) -> None:
+    try:
+        os.remove(_side_file(data_dir, APP_ALIVE))
+    except OSError:
+        pass
+
+
 def _read_json(path: str, default):
     try:
         with open(path, encoding="utf-8") as fh:

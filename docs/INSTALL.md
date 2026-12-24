@@ -28,7 +28,7 @@ If you were given only the address, clone it somewhere the player will keep, for
 git clone https://github.com/Operation-Lipstick/ed-territory-advisor
 ```
 
-Without git, download `https://github.com/Operation-Lipstick/ed-territory-advisor/archive/refs/heads/main.zip` (ask first) and unzip it into its own new folder. Run every command below from the repo folder.
+Without git, download `https://github.com/Operation-Lipstick/ed-territory-advisor/releases/latest/download/ED-Territory-Advisor.zip` (ask first) and unzip it into its own new folder. Run every command below from the repo folder.
 
 ## Check the PC
 

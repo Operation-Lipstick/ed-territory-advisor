@@ -18,6 +18,8 @@ is backed up first. It never reads, prints or changes AI provider API keys.
   python tools/install.py check-update           installed version against the newest on GitHub
   python tools/install.py update-skill           add the Claude skill that checks for updates and installs them
   python tools/install.py pilot-skill            copy the ed-pilot flying skill (only without the Claude Code plugin)
+  python tools/install.py app                    install the stand-alone app (no COVAS:NEXT needed) and its Start menu entry
+  python tools/install.py app running|stop|start the stand-alone app
 
 Settings changes need COVAS:NEXT closed, because it writes its settings file
 when it exits and would undo them.
@@ -39,6 +41,23 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COVAS_SRC = os.path.join(ROOT, "covas-plugin", "EDTerritory")
+if not os.path.isdir(COVAS_SRC) and os.path.isdir(os.path.join(ROOT, "EDTerritory")):
+    COVAS_SRC = os.path.join(ROOT, "EDTerritory")   # the share zip's layout: the app folder at the top
+# The share zip and the Windows installer carry the EDMC plugin and the skills already built.
+PREBUILT = not os.path.isdir(os.path.join(ROOT, "edmc-plugin"))
+
+
+def _built(name: str, build_fn: str, out_attr: str) -> str:
+    """The built folder for an extra: from the repo by tools/build.py, or the copy shipped beside this file."""
+    if PREBUILT:
+        p = os.path.join(ROOT, *name.split("/"))
+        if not os.path.isdir(p):
+            raise SystemExit(f"This copy has no {name} folder.")
+        return p
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import build  # noqa: E402  (tools/build.py)
+    getattr(build, build_fn)()
+    return getattr(build, out_attr)
 BLOCK_FILE = os.path.join(ROOT, "covas-plugin", "character-block.txt")
 DEFAULT_CHARACTER = os.path.join(ROOT, "covas-plugin", "default-character.txt")
 BLOCK_START = "[ED Territory Advisor rules:"
@@ -376,20 +395,15 @@ def install_covas_plugin(dry: bool) -> str:
 def install_edmc_plugin(dry: bool) -> str:
     if not edmc_installed():
         raise SystemExit("EDMarketConnector is not installed. It is only needed by players who do not use COVAS:NEXT.")
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import build  # noqa: E402  (tools/build.py)
-    if not dry:
-        build.build_edmc()
-    return "EDMC plugin: " + _copy_tree(build.EDMC_OUT, os.path.join(edmc_plugins_dir(), "EDTerritory"), dry) \
+    src = _built("EDMC/EDTerritory", "build_edmc", "EDMC_OUT")
+    return "EDMC plugin: " + _copy_tree(src, os.path.join(edmc_plugins_dir(), "EDTerritory"), dry) \
         + ". Restart EDMarketConnector to load it."
 
 
 def install_skill(dry: bool) -> str:
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import build  # noqa: E402
-    if not dry:
-        build.build_skill()
-    return "Claude skill: " + _copy_tree(build.SKILL_OUT, skill_dir(), dry)
+    if dry:
+        return f"Claude skill: (dry run) would copy to {skill_dir()}"
+    return "Claude skill: " + _copy_tree(_built("elite-territory", "build_skill", "SKILL_OUT"), skill_dir(), dry)
 
 
 def install_update_skill(dry: bool) -> str:
@@ -410,12 +424,10 @@ def install_pilot_skill(dry: bool) -> str:
     """The ed-pilot skill replaces its folder whole, so scripts removed from the
     repo do not linger. Its memory, logs and plans live in the data folder and
     are never touched; logs or plans left in an old skill folder move there first."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import build  # noqa: E402
     dst, data = pilot_skill_dir(), pilot_data_dir()
     if dry:
         return f"Pilot skill: (dry run) would replace {dst}; data stays in {data}"
-    build.build_pilot()
+    src = _built("ed-pilot", "build_pilot", "PILOT_OUT")
     moved = []
     for sub in ("logs", "plans"):
         old = os.path.join(dst, sub)
@@ -424,10 +436,100 @@ def install_pilot_skill(dry: bool) -> str:
             moved.append(sub)
     shutil.rmtree(dst, ignore_errors=True)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    shutil.copytree(build.PILOT_OUT, dst)
+    shutil.copytree(src, dst)
     os.makedirs(os.path.join(data, "memory"), exist_ok=True)
     extra = f" Moved old {', '.join(moved)} to {data}." if moved else ""
     return f"Pilot skill: copied to {dst}. Memory, logs and plans: {data}.{extra}"
+
+
+# ------------------------------------------------------------ stand-alone app ---
+
+def app_dir() -> str:
+    return os.environ.get("ED_TERRITORY_APP_DIR") or os.path.join(_env("LOCALAPPDATA"), "Programs", "TerritoryAdvisor")
+
+
+def app_data_dir() -> str:
+    """The data folder the app uses: the same one as the COVAS:NEXT plugin when COVAS:NEXT is installed."""
+    if os.environ.get("ED_TERRITORY_DATA"):
+        return os.environ["ED_TERRITORY_DATA"]
+    if os.path.isdir(covas_dir()):
+        return os.path.join(covas_dir(), "plugin_data", "EDTerritory")
+    return os.path.join(os.path.expanduser("~"), ".ed-territory")
+
+
+def app_python() -> str:
+    """pythonw.exe next to a real Python (not COVAS:NEXT's, which lacks the standard pieces we use)."""
+    cands = [os.path.join(os.path.dirname(sys.executable), "pythonw.exe"), shutil.which("pythonw") or ""]
+    for c in cands:
+        if c and os.path.exists(c) and "covas" not in c.lower():
+            return c
+    raise SystemExit("No pythonw.exe found. Install Python 3.11 or newer from python.org, then try again.")
+
+
+def app_shortcut() -> str:
+    return os.path.join(_env("APPDATA"), "Microsoft", "Windows", "Start Menu", "Programs", "Territory Advisor.lnk")
+
+
+def app_running() -> bool:
+    p = os.path.join(app_data_dir(), "app_alive.txt")
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return time.time() - float(fh.read().strip() or 0) < 90
+    except (OSError, ValueError):
+        return False
+
+
+def app_start(open_page: bool = True) -> str:
+    if app_running():
+        return "The app is already running."
+    main_py = os.path.join(app_dir(), "ed_territory_app.py")
+    if not os.path.exists(main_py):
+        raise SystemExit("The app is not installed: run  python tools/install.py app  first.")
+    subprocess.Popen([app_python(), main_py] + ([] if open_page else ["--no-open"]), cwd=app_dir(), close_fds=True,
+                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    for _ in range(60):
+        time.sleep(0.5)
+        if app_running():
+            return "The app started (tray icon). COVAS:NEXT, if open, hands its dashboard over within about 10 s."
+    return "The app was started but has not reported in yet; see app.log in the data folder."
+
+
+def app_stop(wait: float = 15.0) -> str:
+    if not app_running():
+        return "The app is not running."
+    with open(os.path.join(app_data_dir(), "app_quit"), "w", encoding="utf-8") as fh:
+        fh.write("1")
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        if not os.path.exists(os.path.join(app_data_dir(), "app_alive.txt")):
+            return "The app closed."
+        time.sleep(0.5)
+    return "The app was asked to close but is still running."
+
+
+def install_app(dry: bool, start: bool = False, open_page: bool = True) -> str:
+    """Copy the app and make its Start menu entry. A running app is closed first and started again;
+    start=True also starts it when it was not running (the new-player installer)."""
+    py = app_python()
+    if dry:
+        return f"(dry run) would copy {COVAS_SRC} to {app_dir()} and add the Start menu entry {app_shortcut()} ({py})"
+    was = app_running()
+    if was:
+        app_stop()
+    msg = _copy_tree(COVAS_SRC, app_dir(), dry)
+    lnk = app_shortcut()
+    os.makedirs(os.path.dirname(lnk), exist_ok=True)
+    target = os.path.join(app_dir(), "ed_territory_app.py")
+    ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:EDT_LNK);"
+          "$s.TargetPath=$env:EDT_PY;$s.Arguments='\"'+$env:EDT_MAIN+'\"';"
+          "$s.WorkingDirectory=$env:EDT_DIR;$s.Description='Territory Advisor';"
+          "if(Test-Path $env:EDT_ICO){$s.IconLocation=$env:EDT_ICO};$s.Save()")
+    env = dict(os.environ, EDT_LNK=lnk, EDT_PY=py, EDT_MAIN=target, EDT_DIR=app_dir(),
+               EDT_ICO=os.path.join(app_data_dir(), "app.ico"))
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], env=env, capture_output=True, text=True, timeout=30)
+    short = f"Start menu entry: {lnk}" if r.returncode == 0 else f"Start menu entry not made: {r.stderr.strip()[:200]}"
+    again = " " + app_start(open_page) if (was or start) else ""
+    return f"Territory Advisor app {repo_version()}: {msg}. {short}.{again}"
 
 
 def _vtuple(v: str | None) -> tuple:
@@ -563,6 +665,10 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("check-update")
     sub.add_parser("update-skill")
     sub.add_parser("pilot-skill")
+    ap_ = sub.add_parser("app")
+    ap_.add_argument("action", nargs="?", choices=["install", "running", "stop", "start"], default="install")
+    ap_.add_argument("--start", action="store_true", help="start the app after installing, even if it was not running")
+    ap_.add_argument("--no-open", action="store_true", help="start it without opening the dashboard (updates)")
     a = p.parse_args(argv)
 
     if a.cmd == "status":
@@ -597,6 +703,10 @@ def main(argv: list[str] | None = None) -> None:
         print(install_update_skill(a.dry_run))
     elif a.cmd == "pilot-skill":
         print(install_pilot_skill(a.dry_run))
+    elif a.cmd == "app":
+        print({"install": lambda: install_app(a.dry_run, a.start, not a.no_open),
+               "running": lambda: "running" if app_running() else "not running",
+               "stop": app_stop, "start": lambda: app_start(not a.no_open)}[a.action]())
 
 
 if __name__ == "__main__":

@@ -7,14 +7,25 @@
   // ------------------------------------------------------------ key ---
   let KEY = "";
   let pageVersion = "";   // the version this page was loaded with
+  // Phone access (tailnet https) instead of a browser on the PC: the key is kept on the phone, so the
+  // home-screen app opens without pairing again.
+  const PHONE = location.protocol === "https:";
+  // Opened inside the EDRC phone remote: edremote serves this page under .../ta/ and adds the key on the PC,
+  // so the page holds no key and never pairs. BASE is that path prefix ("" on the PC).
+  const BASE = (/^(.*\/ta)\//.exec(location.pathname) || [null, ""])[1];
+  const EDRC = !!BASE;
+  if (EDRC) { KEY = "edrc"; history.replaceState(null, "", location.pathname); }
   const m =/[#&]k=([A-Za-z0-9_-]{32,})/.exec(location.hash);
   if (m) {
     KEY = m[1];
     try { sessionStorage.setItem("edt-key", KEY); } catch (e) { /* private window */ }
     history.replaceState(null, "", location.pathname);
-  } else {
+  } else if (!EDRC) {
     try { KEY = sessionStorage.getItem("edt-key") || ""; } catch (e) { KEY = ""; }
+    if (!KEY && PHONE) try { KEY = localStorage.getItem("edt-key") || ""; } catch (e) { KEY = ""; }
   }
+  if (PHONE) document.documentElement.classList.add("phone");
+  if (EDRC) document.documentElement.classList.add("edrc");
 
   // ---------------------------------------------------------- helpers ---
   const $ = (s, r = document) => r.querySelector(s);
@@ -45,11 +56,41 @@
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
     }
-    const r = await fetch(path, opts);
-    if (r.status === 401) throw new Error("This window has no access key. Open the dashboard from COVAS:NEXT or the command line again.");
+    const r = await fetch(BASE + path, opts);
+    if (r.status === 401) {
+      if (PHONE && !EDRC) { showPair("This phone is not paired, or the PC made a new key."); throw new Error("Not paired."); }
+      throw new Error("This window has no access key. Open the dashboard from COVAS:NEXT or the command line again.");
+    }
     const j = await r.json();
     if (j && j.error) throw new Error(j.error);
     return j;
+  }
+
+  // Pairing a phone: the PC's Phone page shows a 6-digit code for 5 minutes; the phone trades it for the key.
+  function showPair(why) {
+    if ($("#pair")) return;
+    const input = el("input", { inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", pattern: "[0-9]*",
+                                placeholder: "000000", "aria-label": "Pairing code" });
+    const msg = el("p", { class: "note", role: "status" }, why || "");
+    const form = el("form", { class: "pair-form" }, input, el("button", { class: "btn", type: "submit" }, "Pair"));
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      msg.textContent = "Pairing...";
+      try {
+        const r = await fetch(BASE + "/api/phone/claim", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                    body: JSON.stringify({ code: input.value.trim() }) });
+        const j = await r.json();
+        if (!j.key) { msg.textContent = j.error || "Pairing failed."; return; }
+        try { localStorage.setItem("edt-key", j.key); sessionStorage.setItem("edt-key", j.key); } catch (e) { /* ignore */ }
+        location.reload();
+      } catch (e) { msg.textContent = "Could not reach the PC: " + e.message; }
+    });
+    document.body.append(el("div", { class: "pair", id: "pair", role: "dialog", "aria-label": "Pair this phone" },
+      el("div", { class: "pair-box" },
+        el("h1", {}, "Pair this phone"),
+        el("p", {}, "On the PC, open Territory Command, go to Settings, then Phone, and press Pair a phone. Type the 6-digit code here."),
+        form, msg)));
+    input.focus();
   }
 
   let toastTimer = 0;
@@ -88,18 +129,747 @@
   }
 
   // ------------------------------------------------------------ state ---
+  // "$EXT_PANEL_ColonisationShip; Whitford Gateway" (a colony ship in the journal) -> "Colonisation ship: Whitford Gateway".
+  const stationName = (n) => (typeof n === "string" && n.startsWith("$EXT_PANEL_ColonisationShip")
+    ? "Colonisation ship: " + n.split(";").slice(1).join(";").trim() : n);
   const S = { overview: null, camp: {}, strategies: {}, commsAfter: 0, sim: null, replay: null };
 
   // -------------------------------------------------------------- tabs ---
   const loaders = {};
+  // The side menu holds the groups; the bar at the top of the page holds the group's pages.
+  const lastIn = {};
+  const PAGE_KEY = "edt-page";   // the page to come back to, whenever this window loads again
   function show(tab) {
-    $$(".tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+    const btn = $(`.tab[data-tab="${tab}"]`);
+    const grp = btn ? btn.dataset.grp : "";
+    if (grp) lastIn[grp] = tab;
+    $$(".grp").forEach((b) => b.classList.toggle("on", b.dataset.grp === grp));
+    $$(".fav").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+    $$(".tab").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.hidden = b.dataset.grp !== grp; });
     $$(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + tab));
-    try { localStorage.setItem("edt-tab", tab); } catch (e) { /* ignore */ }
+    try { localStorage.setItem(PAGE_KEY, tab); } catch (e) { /* ignore */ }
     document.body.classList.toggle("map-on", tab === "map");
+    document.body.classList.remove("ios-comms");
+    iosMark();
+    if (!$("#ph-sheet").hidden) closeSheet();
     if (loaders[tab]) loaders[tab]();
   }
+  // ------------------------------------------------------- phone layout ---
+  // On a narrow screen: a tab bar along the bottom for the sections and Comms, the page's name in the nav bar once
+  // its large title scrolls away, and the ship status in a sheet from the state at the right of the nav bar.
+  const IOS_ICONS = {
+    advisor: '<path d="M6 21V4h11l-2.5 4L17 12H6"/>',
+    game: '<path d="M12 3l7 17-7-4-7 4z"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+    comms: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
+  };
+  function iosIcon(k) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.innerHTML = IOS_ICONS[k] || "";
+    return svg;
+  }
+  for (const g of $$(".tabs .grp")) {
+    $("#ios-tabbar").append(el("button", { class: "ios-tab", type: "button", "data-grp": g.dataset.grp, onclick: () => g.click() },
+      iosIcon(g.dataset.grp), el("span", {}, g.textContent)));
+  }
+  $("#ios-tabbar").append(el("button", { class: "ios-tab", type: "button", "data-grp": "comms",
+    onclick: () => setComms(!document.body.classList.contains("ios-comms")) }, iosIcon("comms"), el("span", {}, "Comms")));
+  function setComms(on) {
+    document.body.classList.toggle("ios-comms", on);
+    iosMark();
+    if (on) { const log = $("#comms-log"); log.scrollTop = log.scrollHeight; }
+  }
+  function iosMark() {
+    const comms = document.body.classList.contains("ios-comms");
+    const cur = $(".tab.on");
+    const grp = cur ? cur.dataset.grp : "";
+    $$(".ios-tab").forEach((b) => {
+      const on = comms ? b.dataset.grp === "comms" : b.dataset.grp === grp;
+      b.classList.toggle("on", on);
+      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
+    const vh = $(".view.on .vh");
+    $("#ios-title").textContent = comms ? "Comms" : (vh ? vh.textContent : (cur ? cur.textContent : ""));
+    iosScroll();
+  }
+  // The small title in the nav bar shows once the page's large title has gone under the bars.
+  function iosScroll() {
+    const vh = $(".view.on .vh"), bar = $(".subtabs");
+    const under = vh && bar ? vh.getBoundingClientRect().bottom < bar.getBoundingClientRect().bottom : !vh;
+    document.body.classList.toggle("ios-small", under);
+  }
+  window.addEventListener("scroll", iosScroll, { passive: true });
+
+  // Ship status sheet: what the desktop shows in the strip and the readout, as rows.
+  function openSheet() {
+    const sh = clear($("#ph-sheet"));
+    const row = (k, v, cls) => el("li", { class: "ios-row" }, el("span", { class: "ios-k" }, k), el("span", { class: "ios-v" + (cls ? " " + cls : "") }, v));
+    const strip = $("#strip");
+    const ship = [];
+    const st = $(".s-state", strip);
+    const stv = st && !strip.hidden ? st.textContent : "No game data yet";
+    ship.push(row("State", stv.charAt(0).toUpperCase() + stv.slice(1)));
+    if (!strip.hidden) {
+      for (const it of $$(".s-item", strip)) {
+        const v = $(".s-v", it);
+        ship.push(row($(".s-k", it).textContent, v.textContent, [...v.classList].filter((c) => c !== "s-v").map((c) => "ios-" + c).join(" ")));
+      }
+      for (const a of $$(".s-alert", strip)) ship.push(el("li", { class: "ios-row ios-alert" }, a.textContent));
+    }
+    const adv = $$(".readout > div").map((d) => row($("dt", d).textContent, $("dd", d).textContent));
+    const panel = el("div", { class: "ios-sheet" },
+      el("div", { class: "ios-sheet-head" }, el("h2", {}, "Ship status"),
+        el("button", { class: "btn ghost small ios-done", type: "button", onclick: closeSheet }, "Close")),
+      el("ul", { class: "ios-list" }, ...ship),
+      el("div", { class: "ios-gname" }, "Advisor"),
+      el("ul", { class: "ios-list" }, ...adv));
+    sh.append(panel);
+    sh.onclick = (e) => { if (e.target === sh) closeSheet(); };
+    sh.hidden = false;
+    document.body.classList.add("ph-sheet-open");
+    $("#ios-status").setAttribute("aria-expanded", "true");
+    $(".ios-done", sh).focus();
+  }
+  function closeSheet() {
+    $("#ph-sheet").hidden = true;
+    document.body.classList.remove("ph-sheet-open");
+    $("#ios-status").setAttribute("aria-expanded", "false");
+  }
+  $("#ios-status").addEventListener("click", () => ($("#ph-sheet").hidden ? openSheet() : closeSheet()));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#ph-sheet").hidden) closeSheet(); });
   $$(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+  $$(".grp").forEach((g) => g.addEventListener("click", () => {
+    const first = $(`.tab[data-grp="${g.dataset.grp}"]`);
+    show(lastIn[g.dataset.grp] || (first && first.dataset.tab));
+  }));
+
+  // ------------------------------------------------------- menu layout ---
+  // The player's own menu, kept in this browser: the side menu's order ("g:<group>" for a group,
+  // "p:<page>" for a page starred into it) and each group's page order. Drag to reorder, or Alt+arrows.
+  const MENU_KEY = "edt-menu";
+  const menuNav = $(".tabs"), menuBar = $(".subtabs");
+  const GROUPS = $$(".grp").map((g) => g.dataset.grp);
+  const PAGES = $$(".tab").map((t) => t.dataset.tab);
+  const tabOf = (p) => $(`.tab[data-tab="${p}"]`);
+  let layout = { side: GROUPS.map((g) => "g:" + g), pages: {} };
+  try {
+    const m = JSON.parse(localStorage.getItem(MENU_KEY) || "null");
+    if (m && Array.isArray(m.side)) {
+      const side = m.side.filter((id, i, a) => a.indexOf(id) === i &&
+        ((id.startsWith("g:") && GROUPS.includes(id.slice(2))) || (id.startsWith("p:") && PAGES.includes(id.slice(2)))));
+      GROUPS.forEach((g) => { if (!side.includes("g:" + g)) side.push("g:" + g); });
+      layout = { side, pages: (m.pages && typeof m.pages === "object") ? m.pages : {} };
+    }
+  } catch (e) { /* ignore */ }
+  function saveMenu() {
+    try { localStorage.setItem(MENU_KEY, JSON.stringify(layout)); } catch (e) { /* ignore */ }
+    $("#menu-reset").hidden = false;
+  }
+
+  // Each page button in the top bar gets a star beside it, in one draggable wrapper.
+  $$(".tab").forEach((t) => {
+    const w = el("span", { class: "tw", draggable: "true", "data-id": "p:" + t.dataset.tab });
+    t.replaceWith(w);
+    w.append(t, el("button", { class: "star", type: "button", "data-tab": t.dataset.tab, onclick: () => toggleFav(t.dataset.tab) }));
+  });
+  menuNav.insertBefore(el("button", { class: "menu-reset", type: "button", id: "menu-reset", hidden: "", onclick: resetMenu }, "Reset menu"), $("#ver"));
+
+  function renderSide() {
+    $$(".fav").forEach((f) => f.remove());
+    const reset = $("#menu-reset");
+    // Groups in the saved order; each starred page sits right under its own group, in the order it was starred.
+    const starred = layout.side.filter((id) => id.startsWith("p:")).map((id) => id.slice(2));
+    for (const id of layout.side) {
+      if (!id.startsWith("g:")) continue;
+      const g = id.slice(2), node = $(`.grp[data-grp="${g}"]`);
+      node.draggable = true;
+      node.dataset.id = id;
+      menuNav.insertBefore(node, reset);
+      for (const p of starred) {
+        if (tabOf(p).dataset.grp !== g) continue;
+        const f = el("button", { class: "fav", type: "button", "data-tab": p, "data-grp": g, title: "Starred page", onclick: () => show(p) }, tabOf(p).textContent);
+        f.draggable = true;
+        f.dataset.id = "p:" + p;
+        menuNav.insertBefore(f, reset);
+      }
+    }
+    for (const g of GROUPS) {
+      for (const p of (layout.pages[g] || [])) { const t = tabOf(p); if (t && t.dataset.grp === g) menuBar.append(t.parentElement); }
+      // pages not in the saved order keep their place at the end
+    }
+    $$(".star").forEach((s) => {
+      const on = layout.side.includes("p:" + s.dataset.tab);
+      s.textContent = on ? "★" : "☆";
+      s.classList.toggle("on", on);
+      s.setAttribute("aria-pressed", on ? "true" : "false");
+      s.title = (on ? "Remove " : "Add ") + tabOf(s.dataset.tab).textContent + (on ? " from" : " to") + " the side menu";
+      s.setAttribute("aria-label", s.title);
+    });
+    const cur = $(".tab.on");
+    $$(".fav").forEach((b) => b.classList.toggle("on", !!cur && b.dataset.tab === cur.dataset.tab));
+  }
+  function toggleFav(p) {
+    const id = "p:" + p;
+    const i = layout.side.indexOf(id);
+    if (i >= 0) layout.side.splice(i, 1); else layout.side.push(id);
+    saveMenu(); renderSide();
+  }
+  function resetMenu() {
+    layout = { side: GROUPS.map((g) => "g:" + g), pages: {} };
+    try { localStorage.removeItem(MENU_KEY); } catch (e) { /* ignore */ }
+    // page order back to the page's own
+    PAGES.forEach((p) => menuBar.append(tabOf(p).parentElement));
+    renderSide();
+    $("#menu-reset").hidden = true;
+  }
+  function readOrder(box) {
+    if (box === menuNav) { layout.side = $$(".tabs [data-id]").map((n) => n.dataset.id); saveMenu(); renderSide(); return; }   // starred pages follow their group
+    else {
+      const cur = $(".tab.on");
+      const g = cur && cur.dataset.grp;
+      if (g) layout.pages[g] = $$(".subtabs .tw").map((w) => w.firstChild).filter((t) => t.dataset.grp === g).map((t) => t.dataset.tab);
+    }
+    saveMenu();
+  }
+
+  // Drag and drop, within one box only. In the side menu items stack down (or across on a narrow window).
+  function sortable(box, sel) {
+    let dragged = null;
+    const across = () => getComputedStyle(box).flexDirection.startsWith("row");
+    box.addEventListener("dragstart", (e) => {
+      const it = e.target.closest && e.target.closest(sel);
+      if (!it || !box.contains(it)) return;
+      dragged = it;
+      it.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+      try { e.dataTransfer.setData("text/plain", it.dataset.id || ""); } catch (err) { /* ignore */ }
+    });
+    box.addEventListener("dragover", (e) => {
+      if (!dragged) return;
+      e.preventDefault();
+      const over = e.target.closest && e.target.closest(sel);
+      if (!over || over === dragged || !box.contains(over) || over.hidden) return;
+      const r = over.getBoundingClientRect();
+      const after = across() ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+      box.insertBefore(dragged, after ? over.nextSibling : over);
+    });
+    box.addEventListener("drop", (e) => { if (dragged) e.preventDefault(); });
+    box.addEventListener("dragend", () => {
+      if (!dragged) return;
+      dragged.classList.remove("dragging");
+      dragged = null;
+      readOrder(box);
+    });
+    // Keyboard: Alt with an arrow key moves the focused item one place.
+    box.addEventListener("keydown", (e) => {
+      if (!e.altKey || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+      const it = e.target.closest && e.target.closest(sel);
+      if (!it || !box.contains(it)) return;
+      e.preventDefault();
+      const back = e.key === "ArrowUp" || e.key === "ArrowLeft";
+      const sibs = $$(sel).filter((n) => box.contains(n) && !n.hidden && !(n.matches(".tw") && n.firstChild.hidden));
+      const j = sibs.indexOf(it) + (back ? -1 : 1);
+      if (j < 0 || j >= sibs.length) return;
+      box.insertBefore(it, back ? sibs[j] : sibs[j].nextSibling);
+      e.target.focus();
+      readOrder(box);
+    });
+  }
+  // ---------------------------------------------------------- game keys ---
+  // Move around the page with the game's own menu keys, read from the player's binds file:
+  // CyclePrevious/NextPanel switch the side menu's groups, CyclePrevious/NextPage the pages in the top bar,
+  // the UI arrows move between controls by where they sit, UI_Select presses, UI_Back goes back a page.
+  // Keyboard and game pad. Nothing happens while typing in a box.
+  const UIK = { keys: {} };
+  const held = new Set();
+  const CODE_NAMES = {
+    ControlLeft: "ctrl", ControlRight: "rctrl", ShiftLeft: "shift", ShiftRight: "rshift", AltLeft: "alt", AltRight: "ralt",
+    ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Equal: "equals",
+    BracketLeft: "leftbracket", BracketRight: "rightbracket", Quote: "apostrophe", Backquote: "grave",
+    NumpadAdd: "numpad_add", NumpadSubtract: "numpad_subtract", NumpadMultiply: "numpad_multiply",
+    NumpadDivide: "numpad_divide", NumpadDecimal: "numpad_decimal", NumpadEnter: "numpad_enter",
+  };
+  const MODS = new Set(["ctrl", "rctrl", "shift", "rshift", "alt", "ralt"]);
+  function codeName(code) {
+    if (CODE_NAMES[code]) return CODE_NAMES[code];
+    let m;
+    if ((m = /^Key([A-Z])$/.exec(code))) return m[1].toLowerCase();
+    if ((m = /^Digit(\d)$/.exec(code))) return m[1];
+    if ((m = /^Numpad(\d)$/.exec(code))) return "numpad_" + m[1];
+    return String(code || "").toLowerCase();   // space, enter, backspace, home, insert, pageup, f1, tab, minus, comma ...
+  }
+  // Standard game pad buttons, by the names the game writes in its binds file.
+  const PAD = { 0: "pad_a", 1: "pad_b", 2: "pad_x", 3: "pad_y", 4: "pad_lbumper", 5: "pad_rbumper", 6: "pad_ltrigger",
+    7: "pad_rtrigger", 8: "pad_back", 9: "pad_start", 10: "pad_lthumb", 11: "pad_rthumb",
+    12: "pad_dpadup", 13: "pad_dpaddown", 14: "pad_dpadleft", 15: "pad_dpadright" };
+  function actionFor(main, pad) {
+    for (const [a, list] of Object.entries(UIK.keys)) {
+      for (const b of list) {
+        const k = b.keys || [];
+        if (!k.length || k[k.length - 1] !== main) continue;
+        if (pad) { if (b.device !== "Keyboard" && k.length === 1) return a; continue; }
+        if (b.device !== "Keyboard") continue;
+        const mods = k.slice(0, -1);
+        if (mods.every((m) => held.has(m)) && [...held].every((h) => mods.includes(h))) return a;
+      }
+    }
+    return null;
+  }
+  const typing = (n) => !!n && (n.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName));
+  const visible = (n) => n.getClientRects().length > 0 && !n.closest("[hidden]");
+  function focusables() {
+    return $$("button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex='-1'])")
+      .filter((n) => !n.disabled && visible(n) && !n.closest(".mk-drawer[hidden]"));
+  }
+  function moveFocus(dir) {
+    const all = focusables();
+    const cur = document.activeElement && all.includes(document.activeElement) ? document.activeElement : null;
+    if (!cur) { const first = $(".main .view.on") && focusables().find((n) => $(".main").contains(n)); if (first) first.focus(); return; }
+    const r = cur.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let best = null, bestScore = Infinity;
+    for (const n of all) {
+      if (n === cur) continue;
+      const c = n.getBoundingClientRect();
+      const x = c.left + c.width / 2, y = c.top + c.height / 2;
+      let main, side;
+      if (dir === "up") { if (c.bottom > r.top + 1) continue; main = cy - y; side = Math.abs(x - cx); }
+      else if (dir === "down") { if (c.top < r.bottom - 1) continue; main = y - cy; side = Math.abs(x - cx); }
+      else if (dir === "left") { if (c.right > r.left + 1) continue; main = cx - x; side = Math.abs(y - cy); }
+      else { if (c.left < r.right - 1) continue; main = x - cx; side = Math.abs(y - cy); }
+      const score = main + side * 2;
+      if (score < bestScore) { bestScore = score; best = n; }
+    }
+    if (best) { best.focus(); best.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+  }
+  function cycle(list, step) {
+    if (!list.length) return;
+    const i = list.findIndex((n) => n.classList.contains("on"));
+    const n = list[(i + step + list.length) % list.length];
+    n.click(); n.focus();
+  }
+  const tabHist = [];
+  function uiAction(a) {
+    if (a === "CycleNextPanel" || a === "CyclePreviousPanel") cycle($$(".tabs .grp"), a === "CycleNextPanel" ? 1 : -1);
+    else if (a === "CycleNextPage" || a === "CyclePreviousPage") cycle($$(".subtabs .tab").filter((t) => !t.hidden), a === "CycleNextPage" ? 1 : -1);
+    else if (a === "UI_Up") moveFocus("up");
+    else if (a === "UI_Down") moveFocus("down");
+    else if (a === "UI_Left") moveFocus("left");
+    else if (a === "UI_Right") moveFocus("right");
+    else if (a === "UI_Select") {
+      const n = document.activeElement;
+      if (n && n !== document.body && !typing(n)) n.click(); else moveFocus("down");
+    } else if (a === "UI_Back") {
+      const drawer = $("#mk-station");
+      if (drawer && !drawer.hidden) { drawer.hidden = true; return; }
+      const prev = tabHist.pop();
+      if (prev) { show(prev); tabHist.pop(); }
+    }
+  }
+  document.addEventListener("keydown", (e) => {
+    const name = codeName(e.code);
+    if (MODS.has(name)) { held.add(name); return; }
+    if (typing(e.target) || e.metaKey) return;
+    const a = actionFor(name, false);
+    if (!a) return;
+    e.preventDefault();
+    uiAction(a);
+  });
+  document.addEventListener("keyup", (e) => held.delete(codeName(e.code)));
+  window.addEventListener("blur", () => held.clear());
+  // Pages visited, for UI_Back.
+  {
+    let last = null;
+    const was = show;
+    show = function (tab) {
+      if (last && last !== tab) { tabHist.push(last); if (tabHist.length > 30) tabHist.shift(); }
+      last = tab;
+      return was(tab);
+    };
+  }
+  // Game pad: read the buttons while one is connected, acting on each new press.
+  let padPrev = {}, padOn = false;
+  function padPoll() {
+    const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+    if (!pads.length) { padOn = false; return; }
+    for (const p of pads) {
+      p.buttons.forEach((b, i) => {
+        const id = p.index + ":" + i, down = b.pressed;
+        if (down && !padPrev[id] && PAD[i] && !typing(document.activeElement)) { const a = actionFor(PAD[i], true); if (a) uiAction(a); }
+        padPrev[id] = down;
+      });
+    }
+    requestAnimationFrame(padPoll);
+  }
+  window.addEventListener("gamepadconnected", () => { if (!padOn) { padOn = true; requestAnimationFrame(padPoll); } });
+  function keyText(a) {
+    const b = (UIK.keys[a] || []).find((x) => x.device === "Keyboard") || (UIK.keys[a] || [])[0];
+    if (!b) return "";
+    return b.keys.map((k) => k.replace(/^pad_/, "pad ").replace(/^numpad_/, "numpad ").replace(/^(r?)(ctrl|shift|alt)$/, (m, r, x) => (r ? "right " : "") + x)).join("+").toUpperCase();
+  }
+  async function loadUiKeys() {
+    try { const j = await api("/api/uikeys"); if (j && j.keys) UIK.keys = j.keys; } catch (e) { return; }
+    const p = [keyText("CyclePreviousPanel"), keyText("CycleNextPanel")].filter(Boolean).join(" ");
+    const g = [keyText("CyclePreviousPage"), keyText("CycleNextPage")].filter(Boolean).join(" ");
+    const hint = $("#game-keys");
+    if (hint) hint.textContent = (p || g) ? `Game keys: ${p ? p + " groups" : ""}${p && g ? ", " : ""}${g ? g + " pages" : ""}` : "";
+    $$(".tabs .grp").forEach((n) => { if (p) n.title = `${p} to switch groups`; });
+  }
+  menuNav.insertBefore(el("p", { class: "game-keys", id: "game-keys" }), $("#ver"));
+
+  sortable(menuNav, ".grp, .fav");
+  sortable(menuBar, ".tw");
+  renderSide();
+  try { if (localStorage.getItem(MENU_KEY)) $("#menu-reset").hidden = false; } catch (e) { /* ignore */ }
+
+  // ------------------------------------------------------------- setup ---
+  // Stand-alone plan Step 4: one row per part of the app, from /api/setup. Opens by itself once, on the app's first run.
+  const SU_WORD = { ok: "Ready", todo: "Needed", warn: "Check", optional: "Optional" };
+  let suTimer = 0;
+  async function setupAct(body, okText) {
+    try {
+      const r = await api("/api/setup", body);
+      note("#su-note", r.note || okText || "Saved.");
+      loadSetup();
+    } catch (e) { note("#su-note", e.message, true); }
+  }
+  function setupControls(r) {
+    const box = el("div", { class: "su-ctl" });
+    if (r.id === "game") {
+      const inp = el("input", { type: "text", value: r.chosen || "", placeholder: r.default, "aria-label": "Journal folder" });
+      box.append(inp,
+        el("button", { class: "btn small", type: "button", onclick: () => setupAct({ action: "journal_dir", path: inp.value }) }, "Use this folder"));
+      if (r.chosen) box.append(el("button", { class: "btn small ghost", type: "button", onclick: () => setupAct({ action: "journal_dir", path: "" }) }, "Back to the default"));
+      if (r.pending) box.append(el("span", { class: "note" }, r.pending));
+    } else if (r.id === "advisor" && r.models) {
+      const on = el("input", { type: "checkbox", checked: r.on, onchange: () => setupAct({ action: "advisor", on: on.checked }) });
+      const sel = el("select", { "aria-label": "Advisor model", onchange: () => setupAct({ action: "advisor_model", model: sel.value }, "Model saved; the next question starts a new session.") },
+        r.models.map((m) => el("option", { value: m.id, selected: m.id === r.model }, m.label)));
+      box.append(el("label", {}, on, " Answer chat and speech"), el("label", {}, "Model ", sel));
+    } else if (r.id === "autostart" && S.setupApp) {
+      const on = el("input", { type: "checkbox", checked: r.on, onchange: () => setupAct({ action: "autostart", on: on.checked }) });
+      box.append(el("label", {}, on, " Start with Windows"));
+    } else if (r.id === "updates" && S.setupApp) {
+      const on = el("input", { type: "checkbox", checked: r.on, onchange: () => setupAct({ action: "updates", on: on.checked }) });
+      box.append(el("label", {}, on, " Update by itself"));
+    }
+    if (r.tab) box.append(el("button", { class: "btn small ghost", type: "button", onclick: () => show(r.tab) }, "Open " + ($(`.tab[data-tab="${r.tab}"]`) || {}).textContent));
+    return box.childNodes.length ? box : null;
+  }
+  async function loadSetup() {
+    clearTimeout(suTimer);
+    let d;
+    try { d = await api("/api/setup"); } catch (e) { note("#su-line", e.message, true); return; }
+    S.setupApp = d.app;
+    const list = clear($("#su-rows"));
+    for (const r of d.rows) {
+      list.append(el("li", { class: "su-row" },
+        el("span", { class: "su-label" }, r.label),
+        el("span", { class: "su-state " + r.state }, SU_WORD[r.state] || r.state),
+        el("span", { class: "su-text" }, r.text),
+        setupControls(r)));
+    }
+    note("#su-line", d.todo ? `${d.todo} ${d.todo === 1 ? "part needs" : "parts need"} something before it works.` : "Everything needed is ready.");
+    $("#su-done").hidden = !d.first_run;
+    if (d.rows.some((r) => r.checking) && $("#v-setup").classList.contains("on")) suTimer = setTimeout(loadSetup, 2000);
+  }
+  loaders.setup = loadSetup;
+  loaders.phone = () => loadPhone(true);
+  $("#su-recheck").addEventListener("click", () => setupAct({ action: "recheck" }, "Checked again."));
+  $("#su-done").addEventListener("click", () => setupAct({ action: "done" }, "Setup finished. This page stays under Settings."));
+
+  // ------------------------------------------------------------- pilot ---
+  // Ship state and its place at four scales: galaxy (plotted route), system (top-down
+  // plot from the bodies' orbits), station, and what the autopilot last did.
+  const fmtLs = (ls) => ls < 0.01 ? `${Math.round(ls * 299792)} km` : `${Number(ls).toLocaleString(undefined, { maximumFractionDigits: 2 })} ls`;
+  function row(k, v) { return el("tr", {}, el("td", { class: "pl-k" }, k), el("td", {}, v === undefined || v === null || v === "" ? "None" : v)); }
+  // fitted is not working: a module at 0% or revived by Reboot/Repair does nothing useful
+  function assistText(state, okText, badText) {
+    if (state === "ok") return okText;
+    if (!state || state === "none") return "not fitted";
+    return `${state} (${badText})`;
+  }
+
+  function renderPilot(p) {
+    const sh = p.ship || {};
+    $("#pl-state").textContent = sh.state ? `${sh.state}, ${sh.screen} screen` : "";
+    const fl = (sh.flags || []).filter((f) => f !== "in_main_ship").map(title).join(", ");
+    const pips = Array.isArray(sh.pips) ? `SYS ${sh.pips[0]}, ENG ${sh.pips[1]}, WEP ${sh.pips[2]}` : "";
+    const dest = sh.destination ? `${sh.destination.name}${sh.destination.body_id !== undefined ? ` (body ${sh.destination.body_id})` : ""}` : "";
+    const near = sh.near_body ? `${sh.near_body}: lat ${Number(sh.lat).toFixed(3)}, lon ${Number(sh.lon).toFixed(3)}, alt ${fmtNum(Math.round(sh.alt_m || 0))} m, heading ${sh.heading}` : "";
+    clear($("#pl-ship")).append(
+      row("Ship", [sh.ship, sh.ship_name].filter(Boolean).join(" ") + (sh.jump_ly ? `, ${sh.jump_ly} ly jump` : "")),
+      row("Flags", fl),
+      row("Fuel", sh.fuel_t !== undefined ? `${Number(sh.fuel_t).toFixed(1)} t (reservoir ${Number(sh.reservoir_t || 0).toFixed(2)} t)` : ""),
+      row("Cargo", sh.cargo_t !== undefined ? `${sh.cargo_t} t` : ""),
+      row("Power", pips),
+      row("Destination", dest),
+      row("Near planet", near),
+      row("Trip frame", (() => { const f = p.frame || {}; if (!f.pos) return "";
+        const km = (v) => (Number(v) / 1000).toFixed(1);
+        return `ship at ${km(f.pos[0])}, ${km(f.pos[1])}, ${km(f.pos[2])} km from where ${f.trip || "the approach"} started, ${Math.round(f.speed_ms || 0)} m/s` +
+          (f.target_m !== null && f.target_m !== undefined ? `; station ${km(f.target_m)} km away (from ${f.bearings} bearings)` : `; fixing the station (${f.bearings} bearings)`); })()),
+      row("Assists", `supercruise assist ${assistText(sh.supercruise_assist ? "ok" : sh.sca_state, "working", "does not fly")}, ` +
+        `docking computer ${sh.docking_computer && sh.docking_computer !== "none" ? sh.docking_computer : assistText(sh.docking_computer_state, "working", "land by hand")}`),
+      row("Legal", sh.legal));
+
+    const r = p.route || {};
+    const here = (r.here || {}).name || "Unknown";
+    let line = `In ${here}.`;
+    if (r.plotted) {
+      line += r.index === null || r.index === undefined ? ` Not on the plotted route yet; it starts at ${(r.hops[0] || {}).name}.` : ` Jump ${r.index + 1} of ${r.plotted}.`;
+      line += ` ${r.jumps_left} jumps and ${fmtNum(r.left_ly)} ly left to ${r.end}.`;
+      if (r.next) line += ` Next: ${r.next}.`;
+    } else line += " No route plotted.";
+    $("#pl-route-line").textContent = line;
+    clear($("#pl-route")).append(...(r.hops || []).map((h, i) =>
+      el("span", { class: "pl-hop" + (i === r.index ? " on" : i < (r.index ?? -1) ? " done" : "") }, h.name)));
+
+    const sy = p.system || {};
+    const tb = clear($("#pl-bodies"));
+    if (!sy.ok) {
+      $("#pl-sys-how").textContent = sy.error || "";
+    } else {
+      const err = sy.ship.error_ls === null ? "error unknown while in supercruise" : `within ${fmtLs(sy.ship.error_ls)}`;
+      $("#pl-sys-how").textContent = `${sy.system}: ship placed by ${sy.ship.how}, ${err}`;
+      // The nearest 25 bodies, plus any further one with a station on or round it; each body's
+      // stations, outposts and settlements listed under it, since routes go to those.
+      const shown = sy.bodies.filter((b, i) => i < 25 || (b.stations && b.stations.length));
+      const facKind = (f) => [f.type || (f.surface ? "Settlement" : "Station"),
+        f.how === "on" ? "on the surface" : f.how === "orbits" ? "in orbit" : f.how === "near" ? "in space, nearest this body" : f.surface ? "on the surface" : "in space",
+        f.pad ? `pad ${f.pad}` : ""].filter(Boolean).join(", ");
+      // A station's name opens its market page (Marketplace); with no market id known, the system's markets.
+      const facName = (f) => el("td", { class: "pl-fac-name" }, el("button", { class: "mk-link", type: "button",
+        title: f.market_id ? "Show this station's market" : "Show the markets in this system",
+        onclick: () => {
+          if (f.market_id) { show("market"); openStation(f.market_id, sy.system, f.name); const d = $("#mk-station"); if (d) d.scrollIntoView({ block: "start" }); }
+          else openSystemMarkets(sy.system);
+        } }, f.name));
+      for (const b of shown) {
+        tb.append(el("tr", { class: b.stations ? "pl-has-fac" : "" }, el("td", {}, b.name), el("td", {}, b.kind || ""), el("td", { class: "num" }, fmtLs(b.ls))));
+        for (const f of b.stations || []) {
+          tb.append(el("tr", { class: "pl-fac" }, facName(f), el("td", {}, facKind(f)), el("td", { class: "num" }, "")));
+        }
+      }
+      const loose = sy.stations_elsewhere || [];
+      if (loose.length) {
+        tb.append(el("tr", {}, el("td", { colspan: "3", class: "pl-k" }, `Not matched to a body (${loose.length})`)));
+        for (const f of loose) tb.append(el("tr", { class: "pl-fac" }, facName(f), el("td", {}, facKind(f)),
+          el("td", { class: "num" }, f.ls_from_star ? `${fmtNum(Math.round(f.ls_from_star))} ls from star` : "")));
+      }
+    }
+
+    const st = p.station || {};
+    const dk = st.docking || {};
+    let sl = st.docked ? `Docked at ${st.last_place}.` : `Last at ${st.last_place || "unknown"} (${st.last_event || "no event"}).`;
+    if (dk.event && dk.event !== "Docked") sl += ` Last docking answer: ${title(dk.event)}${dk.pad ? `, pad ${dk.pad}` : ""}${dk.reason ? ` (${dk.reason})` : ""} from ${dk.station}.`;
+    $("#pl-station").textContent = sl;
+
+    const lg = (p.autopilot || {}).lines || [];
+    clear($("#pl-log")).append(...(lg.length ? lg.slice().reverse().map((l) => el("tr", {}, el("td", { class: "num" }, l.time), el("td", {}, l.tag), el("td", {}, l.text)))
+      : [el("tr", {}, el("td", {}, "Nothing from the autopilot today."))]));
+  }
+  // Live: the always-running sensor (ed_territory_sense), one commander at a time, polled once a second.
+  const live = { cmdr: "", seq: 0, feed: [], busy: false };
+  const fmtT = (t) => new Date(t * 1000).toLocaleTimeString([], { hour12: false });
+  function renderLive(d) {
+    const sel = $("#lv-cmdr");
+    const names = (d.commanders || []).map((c) => c.name);
+    if (sel.options.length !== names.length || names.some((n, i) => sel.options[i].value !== n)) {
+      clear(sel).append(...names.map((n) => el("option", { value: n }, n)));
+    }
+    if (d.selected && sel.value !== d.selected) sel.value = d.selected;
+    $("#lv-cmdrs").textContent = (d.commanders || []).map((c) =>
+      `${c.name}: ${c.state}${c.system ? " in " + c.system : ""}${c.alerts ? `, ${c.alerts} alert${c.alerts > 1 ? "s" : ""}` : ""}`).join("; ");
+    const sf = d.status_from || {};
+    $("#lv-how").textContent = `sensor running ${Math.round((d.running_s || 0) / 60)} min; Status.json last given to ${sf.commander || "nobody"} (${sf.how || "none yet"})`;
+    const s = d.state;
+    if (!s) { $("#lv-line").textContent = "No commander found in the journals of the last few hours."; return; }
+    const st = s.status || {}, sh = s.ship || {}, w = s.where || {};
+    const fuel = st.fuel_t !== undefined && st.fuel_t !== null ? `${Number(st.fuel_t).toFixed(2)} of ${sh.tank_t ?? "?"} t` : "unknown";
+    const rate = s.fuel_rate_t_min !== null && s.fuel_rate_t_min !== undefined ? `, ${s.fuel_rate_t_min > 0 ? "+" : ""}${s.fuel_rate_t_min} t/min` : "";
+    $("#lv-line").textContent = `${s.state}${w.station ? " at " + w.station : ""}${w.system ? " in " + w.system : ""}. Fuel ${fuel}${rate}. Hull ${s.hull !== null && s.hull !== undefined ? Math.round(s.hull * 100) + "%" : "unknown"}.`;
+    const al = Object.entries(s.alerts || {});
+    clear($("#lv-alerts")).append(...al.map(([k, v]) => el("li", { class: "lv-alert" }, v)));
+    const next = (s.target || {}).route_next;
+    clear($("#lv-state")).append(
+      row("Ship", [sh.type, sh.name && sh.name.trim(), sh.ident].filter(Boolean).join(" ") + (sh.jump_ly ? `, ${sh.jump_ly} ly jump` : "") +
+        (sh.overcharge_fsd ? ", overcharge drive" : "") + (sh.fuel_scoop ? ", fuel scoop" : "")),
+      row("Flags", (s.flags || []).filter((f) => f !== "in_main_ship").map(title).join(", ")),
+      row("Screen", st.screen),
+      row("Last jump", s.last_jump && s.last_jump.system ? `${s.last_jump.system}: ${Number(s.last_jump.ly || 0).toFixed(1)} ly, ${Number(s.last_jump.fuel_used_t || 0).toFixed(2)} t` : ""),
+      row("Next jump", next ? `${next.system} (${next.class})${next.jumps_left !== undefined ? `, ${next.jumps_left} left` : ""}` : ""),
+      row("Scans", s.scans && s.scans.honked ? `${s.scans.bodies} bodies${s.scans.all_found ? ", all found" : ""}${s.scans.scanned ? `, ${s.scans.scanned} scanned` : ""}` : ""),
+      row("Damaged modules", Object.entries(sh.module_health_low || {}).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(", ")),
+      row("Readings", `status ${s.status_age_s ?? "?"} s ago, journal ${s.journal_age_s ?? "?"} s ago`));
+    renderVideo(d.video || {}, s.hud, s);
+    renderPilot(d.pilot);
+    if (d.selected !== live.cmdr) { live.feed = []; live.cmdr = d.selected; }
+    live.feed = (d.events || []).concat(live.feed).slice(0, 200);
+    live.seq = d.seq;
+    clear($("#lv-feed")).append(...(live.feed.length ? live.feed.map((e) =>
+      el("tr", { class: e.kind === "alert" ? "lv-alert" : "" }, el("td", { class: "num" }, fmtT(e.t)), el("td", {}, e.kind), el("td", {}, e.text)))
+      : [el("tr", {}, el("td", {}, "Nothing new since the sensor started."))]));
+  }
+  // Why there is no compass reading: only "not found" while flying, where it should be there.
+  function compassWhy(h, s) {
+    const f = new Set(s.flags || []);
+    if (s.state === "game closed") return "not looked for: the game has shut down (its window is still open)";
+    if (!h.brightness && !h.change) return "not looked for: the game window is black (closing, loading or minimised)";
+    if (!f.size || ["docked", "landed", "fsd_jump"].some((k) => f.has(k)) || f.has("in_srv") || f.has("in_fighter"))
+      return `not looked for while ${s.state || "in menus"}`;
+    return `not found${h.compass_missing_s ? ` for ${h.compass_missing_s} s` : ""}`;
+  }
+  const fmtGB = (b) => `${(Number(b || 0) / 2 ** 30).toFixed(2)} GB`;
+  function renderVideo(v, h, s) {
+    const wins = v.windows || [];
+    $("#lv-video-how").textContent = v.running
+      ? `watching ${wins.length} game window${wins.length === 1 ? "" : "s"}: ${wins.map((w) => `${w.commander || "pid " + w.pid} ${w.fps} fps`).join(", ")}`
+      : `not running${v.error ? ": " + v.error : ""}`;
+    const c = h && h.compass, dis = h && h.disengage;
+    clear($("#lv-hud")).append(...(h ? [
+      row("Capture", h.error ? h.error : `${h.fps} fps, ${h.client ? h.client.join("x") : "?"}, last frame ${h.age_s} s ago, ${h.buffer_s} s held in memory`),
+      row("Compass", c ? `target ${c.front ? "ahead" : "behind"}, ${c.dx < 0 ? "left" : "right"} ${Math.abs(c.dx).toFixed(2)}, ${c.dy < 0 ? "up" : "down"} ${Math.abs(c.dy).toFixed(2)} (of the ring's radius), confidence ${c.conf}${c.white ? ", read through glare" : ""}${c.stale ? ", last seen" : ""}`
+        : compassWhy(h, s || {})),
+      row("DISENGAGE", dis ? (dis.on ? "showing" : "not showing") : ""),
+      row("Glare", h.glare !== undefined ? `${Math.round(h.glare * 100)}% of the view near white` : ""),
+    ] : [row("Window", v.running ? "No game window matched to this commander." : "The video is not running.")]));
+    const t = v.training || {};
+    const box = $("#lv-train");
+    if (document.activeElement !== box) box.checked = !!t.on;
+    $("#lv-train-note").textContent = t.on
+      ? `Recording ${t.fps} frames a second per window. ${fmtGB(t.used)} of ${fmtGB(t.cap)} used; the oldest are deleted past that.`
+      : `The video is held in memory only. Frames are saved to disk when an alert starts, when the compass cannot be found in flight, and while this box is ticked.${t.used ? ` Training frames on disk: ${fmtGB(t.used)}.` : ""}`;
+  }
+  $("#lv-train").addEventListener("change", async (ev) => {
+    try { await api("/api/pilot/live/settings", { training: ev.target.checked }); }
+    catch (e) { ev.target.checked = !ev.target.checked; note("#lv-train-note", e.message, true); }
+  });
+
+  // Autopilot: mode, may bring to front, orders and reflex rules for the selected commander (ed_territory_act).
+  function renderPilot(p) {
+    const on = !!p;
+    $("#lv-ap-how").textContent = !on ? "not running"
+      : `${p.mode}${p.running ? `, flying ${p.running.name} for ${p.running.for_s} s` : ""}; window ${p.window ? (p.in_front ? "in front" : "behind other windows") : "not found"}`;
+    for (const r of document.querySelectorAll('input[name="lv-mode"]')) { r.disabled = !on; if (on && document.activeElement !== r) r.checked = r.value === p.mode; }
+    const fb = $("#lv-focus");
+    fb.disabled = !on;
+    if (on && document.activeElement !== fb) fb.checked = !!p.may_focus;
+    for (const b of document.querySelectorAll("#lv-orders button")) b.disabled = !on || (p.mode !== "fly" && b.dataset.order !== "stop");
+    if (!on) return;
+    const g = p.goal;
+    $("#lv-goal-how").textContent = !g ? "none yet"
+      : g.running ? `running ${Math.round(g.for_s / 60)} min (${g.agent})` : `ended${g.cost_usd ? `, about $${Number(g.cost_usd).toFixed(2)} of usage` : ""}`;
+    $("#lv-goal-start").disabled = !!(g && g.running);
+    $("#lv-goal-stop").disabled = !(g && g.running);
+    if (g && document.activeElement !== $("#lv-goal") && !$("#lv-goal").value) $("#lv-goal").value = g.goal;
+    $("#lv-goal-result").textContent = g ? (g.running ? `Goal: ${g.goal}` : `Goal: ${g.goal} Result: ${(g.result || "none").replace(/\*\*/g, "")}`) : "";
+    const ds = p.decisions || [];
+    clear($("#lv-decisions")).append(...(ds.length ? ds.map((d) => el("tr", {},
+      el("td", { class: "num" }, fmtT(d.t)), el("td", {}, d.choice), el("td", {}, d.why || "")))
+      : [el("tr", {}, el("td", {}, "No decisions yet."))]));
+    clear($("#lv-rules")).append(...(p.rules || []).map((r) => {
+      const box = el("input", { type: "checkbox" });
+      box.checked = r.on;
+      box.addEventListener("change", async () => {
+        try { await api("/api/pilot/rule", { rule: r.name, on: box.checked }); }
+        catch (e) { box.checked = !box.checked; note("#lv-order-note", e.message, true); }
+      });
+      return el("tr", {}, el("td", {}, el("label", { class: "check" }, box, " " + title(r.name))), el("td", {}, r.text));
+    }));
+  }
+  async function pilotPost(path, body) {
+    const cmdr = $("#lv-cmdr").value;
+    if (!cmdr) return;
+    try {
+      const r = await api(path, Object.assign({ cmdr }, body));
+      if (r && r.error) throw new Error(r.error);
+      note("#lv-order-note", "");
+      loadLive();
+    } catch (e) { note("#lv-order-note", e.message, true); loadLive(); }
+  }
+  for (const r of document.querySelectorAll('input[name="lv-mode"]')) r.addEventListener("change", () => pilotPost("/api/pilot/mode", { mode: r.value }));
+  $("#lv-focus").addEventListener("change", (ev) => {
+    const mode = (document.querySelector('input[name="lv-mode"]:checked') || {}).value || "watch";
+    pilotPost("/api/pilot/mode", { mode, may_focus: ev.target.checked });
+  });
+  $("#lv-goal-start").addEventListener("click", () => pilotPost("/api/pilot/goal", { goal: $("#lv-goal").value }));
+  $("#lv-goal-stop").addEventListener("click", () => pilotPost("/api/pilot/goal/stop", {}));
+  for (const b of document.querySelectorAll("#lv-orders button")) b.addEventListener("click", () => {
+    const args = b.dataset.order === "throttle" ? { pct: Number($("#lv-thr").value) || 0 } : {};
+    pilotPost("/api/pilot/order", { order: b.dataset.order, args });
+  });
+
+  async function loadLive() {
+    if (live.busy) return;
+    live.busy = true;
+    try {
+      const q = new URLSearchParams({ since: String(live.cmdr && live.cmdr === $("#lv-cmdr").value ? live.seq : 0) });
+      if ($("#lv-cmdr").value) q.set("cmdr", $("#lv-cmdr").value);
+      const d = await api("/api/pilot/live?" + q);
+      d.events = (d.events || []).slice().reverse();   // newest first
+      renderLive(d);
+    } catch (e) { $("#lv-line").textContent = e.message; }
+    finally { live.busy = false; }
+  }
+  $("#lv-cmdr").addEventListener("change", () => { live.seq = 0; live.feed = []; loadLive(); });
+  setInterval(() => { if ($("#v-pilot").classList.contains("on")) loadLive(); }, 1000);
+
+  async function loadPilot() {
+    try { renderPilot(await api("/api/pilot")); } catch (e) { $("#pl-route-line").textContent = e.message; }
+  }
+  function padNote(r) {
+    const box = $("#pl-pad");
+    box.checked = !!r.pad_turning;
+    box.disabled = !r.installed && !r.pad_turning;
+    const parts = [];
+    if (!r.installed) parts.push(r.driver && !r.server_script
+      ? "The ed-pilot skill is older than this plugin and has no pad server: update the skill. Turning uses the keyboard."
+      : !r.driver ? "The virtual pad is not installed: the ViGEmBus driver is missing. Turning uses the keyboard."
+      : `The virtual pad is not installed: Python 3.14 could not load vgamepad${r.python_error ? " (" + r.python_error + ")" : ""}. Turning uses the keyboard.`);
+    else if (r.pad_turning) {
+      parts.push(r.running ? "Pad plugged in." : "Pad not running.");
+      parts.push(r.binds.length === 3 ? "Stick binds are in the binds file." : "Stick binds are missing from the binds file.");
+      parts.push("Start COVAS:NEXT (or this dashboard) before Elite, so the pad is there when Elite reads its binds.");
+    } else parts.push("Off: the autopilot turns with held keys.");
+    if (r.note) parts.push(r.note);
+    if (r.backup) parts.push(`Binds backed up as ${r.backup}.`);
+    if (r.pad_turning && r.missing_pad_logged) parts.push("Elite last started without the pad and ignored the custom binds: restart Elite with the pad running.");
+    note("#pl-pad-note", (r.error ? r.error + " " : "") + parts.join(" "), !!r.error);
+  }
+  async function loadPadSettings() {
+    try { padNote(await api("/api/pilot/settings")); } catch (e) { note("#pl-pad-note", e.message, true); }
+  }
+  $("#pl-pad").addEventListener("change", async (ev) => {
+    const on = ev.target.checked;
+    ev.target.disabled = true;
+    note("#pl-pad-note", on ? "Adding the stick binds and starting the pad..." : "Taking the stick binds out...");
+    try { padNote(await api("/api/pilot/settings", { pad_turning: on })); }
+    catch (e) { note("#pl-pad-note", e.message, true); ev.target.checked = !on; }
+    ev.target.disabled = false;
+  });
+  let sysMap = null;
+  loaders.pilot = () => {
+    loadLive();
+    loadPilot();
+    if (sysMap) return;
+    sysMap = import(BASE + "/map/sysmap.js").then((m) => m.mount($("#pl-map"), { key: KEY }))
+      .catch((err) => { sysMap = null; $("#pl-map").textContent = "The system map could not load: " + err.message; });
+  };
+  setInterval(() => { if ($("#v-pilot").classList.contains("on")) loadPilot(); }, 2000);
+  $("#pl-plot").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = ev.target.elements.system.value.trim();
+    if (!name) return;
+    try {
+      note("#pl-plot-note", `Plotting ${name} in the galaxy map...`);
+      const r = await api("/api/map/plot", { system: name });
+      if (r.mode === "game") { note("#pl-plot-note", r.text, !r.ok); return; }
+      note("#pl-plot-note", await copied(r));
+    } catch (e) { note("#pl-plot-note", e.message, true); }
+  });
 
   // ---------------------------------------------------------- overview ---
   async function loadOverview() {
@@ -109,7 +879,7 @@
     S.camp = o.campaign || {};
     const ctx = o.context || {};
     $("#ro-system").textContent = ctx.system || S.camp.home_system || "Unknown";
-    $("#ro-station").textContent = ctx.station || "In space";
+    $("#ro-station").textContent = stationName(ctx.station) || "In space";
     $("#ro-tick").textContent = o.tick ? o.tick + " UTC" : "Unknown";
     const lv = o.live || {};
     const feed = $("#ro-feed");
@@ -134,26 +904,30 @@
     let later = "";
     try { later = localStorage.getItem("edt-upd-later") || ""; } catch (e) { /* ignore */ }
     const job = (u && u.job) || {};
-    const busy = job.state === "downloading" || job.state === "unpacking";
+    const busy = job.state === "downloading" || job.state === "unpacking" || job.state === "installing";
+    const self = !!(u && u.app);   // the app installs its own updates
     const show = !!(u && u.available && (later !== u.latest || busy || job.state === "ready"));
     bar.hidden = !show;
     document.body.classList.toggle("has-update", show);
     if (!show) return;
     const t = clear($("#upd-text"));
     bar.classList.toggle("err", job.state === "failed");
-    if (job.state === "ready") {
-      t.append("Version ", el("b", {}, job.version), " is downloaded. Install with Claude, which closes and restarts COVAS:NEXT only after you say yes.");
+    if (job.state === "ready" && self) {
+      t.append("Version ", el("b", {}, job.version), " is downloaded and matches GitHub's release. Install now closes the app and starts it again in about 10 s; the game keeps running.");
+    } else if (job.state === "ready") {
+      t.append("Version ", el("b", {}, job.version), " is downloaded and matches GitHub's release. Install with Claude, which closes and restarts COVAS:NEXT only after you say yes.");
     } else if (busy || job.state === "failed") {
       t.append(job.note || "Downloading.");
     } else {
       t.append("Update available: ", el("b", {}, `v${u.latest}`), u.title ? `, ${u.title}` : "", `. You have v${u.installed}.`);
     }
-    $("#upd-download").hidden = job.state === "ready";
     $("#upd-download").disabled = busy;
     $("#upd-download").textContent = busy ? "Downloading" : job.state === "failed" ? "Try again" : "Download";
-    $("#upd-claude").hidden = !(job.state === "ready" && u.claude_cli);
-    $("#upd-copy").hidden = job.state !== "ready";
-    $("#upd-folder").hidden = job.state !== "ready";
+    $("#upd-download").hidden = job.state === "ready" || job.state === "installing";
+    $("#upd-install").hidden = !(job.state === "ready" && self);
+    $("#upd-claude").hidden = !(job.state === "ready" && u.claude_cli && !self);
+    $("#upd-copy").hidden = job.state !== "ready" || self;
+    $("#upd-folder").hidden = job.state !== "ready" || self;
     $("#upd-later").hidden = busy || job.state === "ready";
     clearTimeout(updFast);
     if (busy) updFast = setTimeout(loadOverview, 1500);
@@ -170,6 +944,7 @@
     loadOverview();
   }
   $("#upd-download").addEventListener("click", () => updAct("download"));
+  $("#upd-install").addEventListener("click", () => updAct("install"));
   $("#upd-claude").addEventListener("click", () => updAct("claude"));
   $("#upd-copy").addEventListener("click", () => updAct("prompt"));
   $("#upd-folder").addEventListener("click", () => updAct("folder"));
@@ -381,7 +1156,7 @@
       el("span", { class: "sys-name" }, r.system),
       el("span", { class: "sys-src" + (live ? " live" : "") },
         `Source: ${r.source || "?"}${r.timestamp ? ", " + r.timestamp : ""}`),
-      el("button", { class: "btn sys-mk", type: "button", title: `Open the Market tab with every market in ${r.system}`,
+      el("button", { class: "btn sys-mk", type: "button", title: `Open the Marketplace with every market in ${r.system}`,
         onclick: () => openSystemMarkets(r.system) }, "Markets in this system")));
 
     const kv = el("dl", { class: "kv" });
@@ -931,18 +1706,25 @@
       await new Promise((r) => setTimeout(r, 500));
     }
   }
-  async function msRoute(system) {
+  // No game window to plot in: the name goes to the clipboard for the galaxy map search, with the reason.
+  async function copied(d) {
+    const why = d.note ? d.note + " " : "";
+    try { await navigator.clipboard.writeText(d.system); return `${why}${d.waiting ? "It is also copied, if you would rather paste it yourself." : d.system + " was copied: paste it into the galaxy map search."}`; }
+    catch (e) { return `${why}Type ${d.system} into the galaxy map search.`; }
+  }
+  async function msRoute(system, why) {
     if (safeCfg().on) { withMap((m) => { m.routeTo(system); return true; }); return; }
     try {
-      const d = await api("/api/map/plot", { system });
-      if (d.mode === "covas") { note("#ms-note", `Sent to COVAS:NEXT: plot a route to ${d.system}.${d.note ? " " + d.note : ""}`, d.focus === "refused" || d.focus === "not running"); return; }
-      try { await navigator.clipboard.writeText(d.system); note("#ms-note", `COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
-      catch (e) { note("#ms-note", `COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
+      note("#ms-note", `Plotting ${system} in the galaxy map...`);
+      const d = await api("/api/map/plot", { system, why });
+      if (d.mode === "game") { note("#ms-note", d.text, !d.ok); return; }
+      note("#ms-note", await copied(d));
     } catch (e) { note("#ms-note", e.message, true); }
   }
 
   async function loadMissions() {
     setSafe(!!safeCfg().on);
+    loadBuilds();
     loadActive();             // on top of the tab, and its market lookup is the slow part
     let b;
     try { b = await api("/api/missions"); } catch (e) { note("#ms-note", e.message, true); return; }
@@ -974,8 +1756,8 @@
           el("span", { class: "p-meta" }, dist),
           r.threat && el("span", { class: `ms-threat lv-${r.threat.level}`, title: (r.threat.why || []).join("; ") || "Nothing known against you here" }, `${r.threat.level} threat`),
           el("span", { class: "p-ops" },
-            el("button", { class: "btn small", type: "button", onclick: () => msRoute(r.system) }, safeCfg().on ? "Safe route" : "Plot route"),
-            el("button", { class: "btn small ghost", type: "button", onclick: () => withMap((m) => m.showSystem(r.system)) }, "Show on map"),
+            el("button", { class: "btn small", type: "button", onclick: () => msRoute(r.system, { purpose: "campaign", what: r.work_for ? `Work for ${r.work_for}` : r.verb }) }, safeCfg().on ? "Safe route" : "Plot route"),
+            el("button", { class: "btn small ghost", type: "button", onclick: () => withMap((m) => m.showSystem(r.system)) }, "Show in Galaxy"),
             el("button", { class: "btn small ghost", type: "button", onclick: () => { $("#sys-form").elements.name.value = r.system; show("system"); scanSystem(r.system); } }, "Brief"))),
         (r.why || []).map((w) => el("p", { class: "p-line" }, w)),
         r.threat && r.threat.why && r.threat.why.length && r.threat.threat >= 10 ? el("p", { class: `p-line ms-threat-why lv-${r.threat.level}` }, `Threat here: ${r.threat.why.join("; ")}.`) : null,
@@ -993,14 +1775,14 @@
 
   // Active missions: what each needs, progress, time left, and for goods to find the nearest
   // markets ranked by the whole trip. Legs plot one at a time (the game takes one destination).
-  async function activePlot(system) {
+  async function activePlot(system, why) {
     if (safeCfg().on) { withMap((m) => { m.routeTo(system); return true; }); return; }
     const say = (t, bad) => { note("#ac-note", t, bad); toast(t, bad); };
     try {
-      const d = await api("/api/active/plot", { system });
-      if (d.mode === "covas") { say(`Sent to COVAS:NEXT: plot a route to ${d.system}.${d.note ? " " + d.note : ""}`, d.focus === "refused" || d.focus === "not running"); return; }
-      try { await navigator.clipboard.writeText(d.system); say(`COVAS:NEXT is not running, so ${d.system} was copied. Paste it into the galaxy map search.`); }
-      catch (e) { say(`COVAS:NEXT is not running. Type ${d.system} into the galaxy map search.`); }
+      say(`Plotting ${system} in the galaxy map...`);
+      const d = await api("/api/active/plot", { system, why });
+      if (d.mode === "game") { say(d.text, !d.ok); return; }
+      say(await copied(d));
     } catch (e) { say(e.message, true); }
   }
   function leftText(s) {
@@ -1009,6 +1791,77 @@
     return h ? `${h} h ${m} min left` : `${m} min left`;
   }
   const fmt = (n) => Number(n || 0).toLocaleString();
+  // Builds: every construction site in the journal, with each commodity's needed, delivered, left and percentage.
+  const pctText = (p) => (p >= 100 ? "100" : p >= 10 ? p.toFixed(0) : p.toFixed(1)) + "%";
+  const pctBar = (p, done) => el("div", { class: "bar-cell" },
+    el("div", { class: "bar" + (done ? " blue" : "") }, el("i", { style: `width:${Math.min(100, Math.max(0, p))}%` })),
+    el("b", {}, pctText(p)));
+  async function loadBuilds() {
+    const op = clear($("#bd-rows"));
+    let b;
+    try { b = await api("/api/builds"); } catch (e) { note("#bd-note", e.message, true); return; }
+    note("#bd-note", b.note || "");
+    setMkBuilds(b.builds);
+    const setHidden = async (id, hide) => {
+      try { await api("/api/builds", { id, hide }); await loadBuilds(); } catch (e) { note("#bd-note", e.message, true); }
+    };
+    if (!b.builds.length) op.append(el("li", { class: "empty" }, "No open builds. Dock at a colony ship or construction site to read what it needs."));
+    for (const s of b.builds) {
+      const state = s.complete ? (s.became ? `complete, now ${s.became}` : "complete") : s.failed ? "failed" : `${pctText(s.pct)} built`;
+      const age = s.age_h === null ? "" : s.age_h < 1 ? "read just now" : s.age_h < 48 ? `read ${Math.round(s.age_h)} h ago` : `read ${Math.round(s.age_h / 24)} days ago`;
+      const li = el("li", {},
+        el("div", { class: "p-head" },
+          el("span", { class: "p-name" }, s.station),
+          el("span", { class: "p-state " + (s.complete ? "won" : s.failed ? "hurt" : "") }, state),
+          el("span", { class: "p-meta" }, [s.owner ? `${s.owner}'s build` : "", s.system, s.by_hand ? "from the system map, dock there to update it" : age,
+            !s.by_hand && s.read_by ? `by ${s.read_by}` : ""].filter(Boolean).join(", ")),
+          el("button", { class: "btn ghost small", type: "button", title: "Take this build off the list; you can bring it back below",
+            onclick: () => setHidden(s.market_id, true) }, "Hide")),
+        el("div", { class: "bd-total" }, pctBar(s.pct, s.complete)),
+        el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Total "),
+          `${fmt(s.done)} of ${fmt(s.need)} t delivered, ${fmt(s.left)} t left. ${s.goods_done} of ${s.commodities.length} commodities done.`
+          + (Math.abs(s.game_pct - s.pct) > 0.5 ? ` The game shows ${pctText(s.game_pct)}.` : "")));
+      const tb = el("table", { class: "ac-mk bd-mk" }, el("thead", {}, el("tr", {},
+        ["Commodity", "Needed", "Delivered", "Left", "Complete", "In your hold", "You gave"].map((h) => el("th", {}, h)))));
+      const body = el("tbody");
+      for (const r of s.commodities) {
+        const tr = el("tr", { class: r.left === 0 ? "bd-done" : "" },
+          el("td", {}, el("button", { class: "bd-good", type: "button",
+            title: `Markets near ${s.system} that sell ${r.name}`, onclick: () => buildSellers(r, s) }, r.name)), el("td", { class: "num" }, fmt(r.need)), el("td", { class: "num" }, fmt(r.done)),
+          el("td", { class: "num" }, r.left ? fmt(r.left) : "done"),
+          el("td", { class: "bd-pct" }, pctBar(r.pct, r.left === 0)),
+          el("td", { class: "num" + (r.in_hold && r.left ? " bd-hold" : "") }, r.in_hold ? fmt(r.in_hold) : ""),
+          el("td", { class: "num" }, r.yours ? fmt(r.yours) : ""));
+        body.append(tr);
+      }
+      tb.append(body);
+      li.append(tb);
+      op.append(li);
+    }
+    for (const h of b.hidden || []) {
+      op.append(el("li", {}, el("div", { class: "p-head" }, el("span", { class: "p-meta" }, `Hidden: ${h.station}, ${h.system}`),
+        el("button", { class: "btn ghost small", type: "button", onclick: () => setHidden(h.market_id, false) }, "Show"))));
+    }
+  }
+  // Click a commodity: the market side panel opens with that good's markets around the build, as in the Market tab.
+  async function buildSellers(r, s) {
+    const d = $("#mk-station");
+    d.hidden = false;
+    const closeBtn = el("button", { class: "btn ghost small", type: "button", onclick: () => { d.hidden = true; } }, "Close");
+    const body = el("div", {}, el("p", { class: "note" }, `Looking up ${r.name} near ${s.system}. The first lookup of a good can take half a minute.`));
+    clear(d).append(el("div", { class: "mk-dhead" }, el("div", {}, el("h2", {}, r.name),
+      el("p", { class: "mk-sub" }, `For ${s.station}, ${s.system}: ${fmt(r.done)} of ${fmt(r.need)} delivered, ${r.left ? fmt(r.left) + " still needed" : "done"}`
+        + (r.in_hold ? `, ${fmt(r.in_hold)} in your hold` : "") + ".")), closeBtn), body);
+    let j;
+    try { j = await api(`/api/market/commodity?key=${encodeURIComponent(r.key)}&near=${encodeURIComponent(s.system || "")}`); }
+    catch (e) { clear(body).append(el("p", { class: "note err" }, e.message)); return; }
+    if (d.hidden) return;
+    clear(body);
+    if (j.error) { body.append(el("p", { class: "note err" }, j.error)); return; }
+    commodityView(body, j, MK.names && MK.names.find((c) => c.key === r.key));
+  }
+  $("#bd-refresh").addEventListener("click", loadBuilds);
+
   async function loadActive() {
     const op = clear($("#ms-open"));
     op.append(el("li", { class: "empty" }, "Reading your missions and looking up markets."));
@@ -1048,7 +1901,7 @@
     if (!list.length) { op.append(el("li", { class: "empty" }, `No ${catName(acCat)} missions right now.`)); return; }
     for (const m of list) {
       const urgent = m.left_s !== null && m.left_s < 3 * 3600;
-      const meta = [leftText(m.left_s), m.reward ? `${fmt(m.reward)} cr` : "", m.wing ? "wing" : ""].filter(Boolean).join(", ");
+      const meta = [m.cmdr ? `${m.cmdr}'s` : "", leftText(m.left_s), m.reward ? `${fmt(m.reward)} cr` : "", m.wing ? "wing" : ""].filter(Boolean).join(", ");
       const li = el("li", { class: "ms-" + m.verdict },
         el("div", { class: "p-head" },
           el("span", { class: "p-name" }, m.title),
@@ -1073,7 +1926,7 @@
             `${i ? " then " : ""}${lg.why} at ${lg.station ? lg.station + ", " : ""}${lg.to} `,
             lg.enemy ? el("span", { class: "ac-enemy-tag", title: lg.enemy }, "Enemy") : null,
             lg.here ? el("span", { class: "p-meta" }, "(here)") :
-              lg.plottable ? el("button", { class: "btn small", type: "button", onclick: () => activePlot(lg.to) }, safeCfg().on ? "Safe route" : "Plot") : null))));
+              lg.plottable ? el("button", { class: "btn small", type: "button", onclick: () => activePlot(lg.to, { purpose: "mission", what: m.title }) }, safeCfg().on ? "Safe route" : "Plot") : null))));
       }
       const src = m.sources;
       if (src) {
@@ -1094,7 +1947,7 @@
               el("td", {}, `${fmt(r.price)} cr`), el("td", {}, String(r.runs)),
               el("td", { class: r.age_days > 14 ? "ac-old" : "" }, r.updated),
               el("td", {}, r.threat ? el("span", { class: `ms-threat lv-${r.threat.level}`, title: (r.threat.why || []).join("; ") || "Nothing known against you here" }, r.threat.level) : ""),
-              el("td", {}, el("button", { class: "btn small ghost", type: "button", onclick: () => activePlot(r.system) }, "Plot"))));
+              el("td", {}, el("button", { class: "btn small ghost", type: "button", onclick: () => activePlot(r.system, { purpose: "mission", what: `Goods for ${m.title}` }) }, "Plot"))));
             if (r.enemy) body.append(el("tr", { class: "ac-notes ac-enemy-why" }, el("td", { colspan: "11" }, `Enemy ground, avoid: ${r.enemy}.`)));
             const rest = (r.notes || []).filter((t) => !/campaign target/.test(t) || !r.enemy);
             if (rest.length) body.append(el("tr", { class: "ac-notes" }, el("td", { colspan: "11" }, rest.join(" "))));
@@ -1145,10 +1998,23 @@
     return el("span", { class: "mk-mission", title: tip }, m.length > 1 ? `Mission x${m.length}` : "Mission");
   }
 
-  function goodCell(r) {
-    return [el("div", { class: "mk-good" }, r.name, missionTag(r.mission)), el("span", { class: "mk-sub" }, r.category)];
+  // A good one of your unfinished builds (colony ship or construction site) still needs.
+  function buildTag(b) {
+    if (!b || !b.length) return null;
+    const tip = b.map((x) => `${x.site}${x.system ? ", " + x.system : ""}: ${cr(x.left)} still needed`).join("\n");
+    return el("span", { class: "mk-build", title: tip }, b.length > 1 ? `Build x${b.length}` : "Build");
   }
 
+  function goodCell(r) {
+    return [el("div", { class: "mk-good" }, r.name, missionTag(r.mission), buildTag(r.build)), el("span", { class: "mk-sub" }, r.category)];
+  }
+
+  // Plot a route to a market's system from any market list or panel (the safe route when safe routes are on).
+  function plotBtn(system) {
+    if (!system) return null;
+    return el("button", { class: "btn small mk-plot", type: "button", title: `Plot a route to ${system}`,
+      onclick: (e) => { e.stopPropagation(); activePlot(system); } }, safeCfg().on ? "Safe route" : "Plot route");
+  }
   function stationLink(r) {
     return el("button", { class: "mk-link", type: "button", title: "Show this station's rates",
       onclick: () => openStation(r.market_id, r.system, r.station) }, r.station);
@@ -1172,7 +2038,7 @@
   function placeCell(r) {
     return el("div", { class: "mk-place" }, stationLink(r),
       el("span", { class: "mk-sub" }, [r.system, `${r.ly} ly`, `${fmtNum(r.ls)} ls`, padText(r)].filter(Boolean).join(", ")),
-      padWarn(r.pad_n));
+      padWarn(r.pad_n), plotBtn(r.system));
   }
 
   function fillCats(sel, cats) {
@@ -1256,6 +2122,8 @@
           detail ? `${where}. Prices from ${detail.source}, ${ageText(detail.age_days, detail.updated)}.` : where), padWarn(pn));
         chosen.append(left);
         if (detail) chosen.append(alignCell(detail.align));
+        const sy = (detail && detail.system) || r.system;
+        if (sy) chosen.append(el("div", { class: "mk-chosen-plot" }, plotBtn(sy)));
       },
     };
     return ctl;
@@ -1338,8 +2206,34 @@
     }
   }
 
+  // Builds chosen in the market filters: only goods those builds still need show. Saved between visits.
+  const BSEL = new Set((() => { try { return JSON.parse(localStorage.getItem("mk-builds") || "[]"); } catch (e) { return []; } })().map(String));
+  let MK_BUILDS = [];
+  const forBuilds = (r) => !BSEL.size || (r.build || []).some((x) => BSEL.has(String(x.mid)));
+  function setMkBuilds(list) {
+    MK_BUILDS = (list || []).filter((b) => !b.complete && !b.failed && b.left > 0);
+    const live = new Set(MK_BUILDS.map((b) => String(b.market_id)));
+    for (const id of [...BSEL]) if (!live.has(id)) BSEL.delete(id);
+    localStorage.setItem("mk-builds", JSON.stringify([...BSEL]));
+    for (const box of document.querySelectorAll(".mk-builds")) {
+      clear(box);
+      box.hidden = !MK_BUILDS.length;
+      if (!MK_BUILDS.length) continue;
+      box.append(el("span", { class: "mk-builds-k" }, "Build needs"));
+      for (const b of MK_BUILDS) {
+        const id = String(b.market_id);
+        const name = String(b.station || "").replace(/^(Colonisation ship|Orbital Construction Site|Planetary Construction Site):\s*/, "");
+        box.append(el("button", { class: "btn small ghost mk-bchip", type: "button", "aria-pressed": String(BSEL.has(id)),
+          title: `${b.owner ? b.owner + "'s " : ""}${b.station}, ${b.system || ""}${b.read_by ? ", last read by " + b.read_by : ""}: ${fmt(b.left)} t still needed. Show only goods it needs.`,
+          onclick: () => { BSEL.has(id) ? BSEL.delete(id) : BSEL.add(id); setMkBuilds(MK_BUILDS); renderLists(); if (MK.cmp) renderCompare(); } },
+          name, (b.owner || b.read_by) ? el("span", { class: "mk-bchip-by" }, (b.owner || b.read_by).split(" ")[0]) : null));
+      }
+    }
+  }
+  async function loadMkBuilds() { try { setMkBuilds((await api("/api/builds")).builds); } catch (e) { /* the filter just stays hidden */ } }
+
   function keep(r, f, cat, mis) {
-    return (!cat || r.category === cat) && (!mis || r.mission)
+    return (!cat || r.category === cat) && (!mis || r.mission) && forBuilds(r)
       && (!f || r.name.toLowerCase().includes(f) || r.category.toLowerCase().includes(f)
         || (r.sources || []).some((s) => s.station.toLowerCase().includes(f) || s.system.toLowerCase().includes(f)));
   }
@@ -1391,7 +2285,7 @@
     if (!rows.length) tb.append(el("tr", {}, el("td", { colspan: "4", class: "empty" }, "No goods match.")));
     for (const r of rows) {
       tb.append(el("tr", { class: r.mission ? "mk-has-mission" : "" },
-        el("td", {}, el("div", { class: "mk-good" }, r.name, missionTag(r.mission))),
+        el("td", {}, el("div", { class: "mk-good" }, r.name, missionTag(r.mission), buildTag(r.build))),
         el("td", {}, el("span", { class: "mk-sub" }, r.category)),
         el("td", { class: "num" }, cr(r.buy)), el("td", { class: "num" }, cr(r.stock))));
     }
@@ -1407,17 +2301,86 @@
 
   // -------------------------------------------------------- find a commodity ---
   async function loadNames() {
-    try { MK.names = (await api("/api/market/commodities")).rows || []; } catch (e) { return; }
+    try { const r = await api("/api/market/commodities"); MK.names = r.rows || []; $("#mk-carriers").checked = !!r.carriers; } catch (e) { return; }
     const dl = clear($("#mk-names"));
     for (const c of MK.names) dl.append(el("option", { value: c.name }));
+    renderBrowse();
   }
 
-  async function searchCommodity(text) {
+  // Under the search box: every commodity by type, each type folding open, and a star on each
+  // commodity. Starred ones gather in Favorites at the top. Kept in this browser.
+  const GOODS_KEY = "edt-fav-goods";
+  let favGoods = [];
+  try { favGoods = JSON.parse(localStorage.getItem(GOODS_KEY) || "[]").filter((k) => typeof k === "string"); } catch (e) { /* ignore */ }
+  let browseCur = "★";   // the open type ("" for none); Favorites open at first
+  function goodStar(c) {
+    const on = favGoods.includes(c.key);
+    return el("button", { class: "star" + (on ? " on" : ""), type: "button", "aria-pressed": on ? "true" : "false",
+      title: (on ? "Remove " : "Add ") + c.name + (on ? " from" : " to") + " favorites", "aria-label": (on ? "Remove " : "Add ") + c.name + (on ? " from" : " to") + " favorites",
+      onclick: (e) => { e.stopPropagation(); toggleGood(c.key); } }, on ? "★" : "☆");
+  }
+  function toggleGood(key) {
+    const i = favGoods.indexOf(key);
+    if (i >= 0) favGoods.splice(i, 1); else favGoods.push(key);
+    try { localStorage.setItem(GOODS_KEY, JSON.stringify(favGoods)); } catch (e) { /* ignore */ }
+    renderBrowse();
+    const h = $("#mk-found .mk-found-h .star");
+    if (h && h.dataset.key) h.replaceWith(foundStar(h.dataset.key));
+  }
+  function foundStar(key) {
+    const c = MK.names.find((x) => x.key === key);
+    if (!c) return null;
+    const s = goodStar(c);
+    s.dataset.key = key;
+    return s;
+  }
+  function renderBrowse() {
+    const box = $("#mk-browse");
+    if (!box || !MK.names.length) return;
+    const pick = (c) => { $("#mk-q").value = c.name; searchCommodity(c.name, c); };
+    const item = (c) => el("li", {}, goodStar(c), el("button", { class: "mk-good", type: "button", onclick: () => pick(c) }, c.name));
+    const favs = MK.names.filter((c) => favGoods.includes(c.key));
+    const types = {};
+    const rares = MK.names.filter((c) => c.rare);
+    const mats = {};
+    for (const c of MK.names) {
+      if (c.material) (mats[c.category] = mats[c.category] || []).push(c);
+      else if (!c.rare) (types[c.category || "Other"] = types[c.category || "Other"] || []).push(c);
+    }
+    const groups = [];
+    if (favs.length) groups.push({ id: "\u2605", title: "Favorites", rows: favs });
+    if (rares.length) groups.push({ id: "\u2726rare", title: "Rare goods", rows: rares });
+    for (const t of Object.keys(types).sort()) groups.push({ id: t, title: t, rows: types[t] });
+    // Engineering materials last: not sold at markets, the search shows material traders for them.
+    for (const t of ["Raw materials", "Manufactured materials", "Encoded materials"]) {
+      if (mats[t]) groups.push({ id: "\u2699" + t, title: t, rows: mats[t] });
+    }
+    if (browseCur && !groups.some((g) => g.id === browseCur)) browseCur = "";
+    // Types in a row, left to right; the open one's commodities below, also left to right.
+    const row = el("div", { class: "mk-types" }, groups.map((g) => el("button", {
+      class: "mk-type-btn" + (g.id === browseCur ? " on" : ""), type: "button",
+      "aria-expanded": g.id === browseCur ? "true" : "false", "aria-controls": "mk-type-list",
+      onclick: () => { browseCur = browseCur === g.id ? "" : g.id; renderBrowse(); },
+    }, g.title, el("span", { class: "mk-sub" }, String(g.rows.length)))));
+    clear(box).append(row);
+    const open = groups.find((g) => g.id === browseCur);
+    if (open) box.append(el("ul", { class: "mk-type-list", id: "mk-type-list", "aria-label": open.title }, open.rows.map(item)));
+    if (!favs.length) box.append(el("p", { class: "note" }, "Star a commodity to keep it in Favorites, first in the row."));
+  }
+
+  $("#mk-carriers").addEventListener("change", async (ev) => {
+    try { await api("/api/market/carriers", { on: ev.target.checked }); }
+    catch (e) { ev.target.checked = !ev.target.checked; note("#mk-note", e.message, true); return; }
+    if (MK.lastSearch) searchCommodity(MK.lastSearch, MK.lastPick);
+  });
+  async function searchCommodity(text, picked) {
     const t = (text || "").trim().toLowerCase();
     if (!t) return;
-    const hit = MK.names.find((c) => c.name.toLowerCase() === t)
+    const hit = picked || MK.names.find((c) => c.name.toLowerCase() === t)
       || MK.names.find((c) => c.name.toLowerCase().startsWith(t))
       || MK.names.find((c) => c.name.toLowerCase().includes(t));
+    if (hit && hit.material) { MK.lastSearch = text; MK.lastPick = hit; return searchMaterial(hit); }
+    MK.lastPick = null;
     const key = hit ? hit.key : t.replace(/[^a-z0-9]/g, "");
     const box = clear($("#mk-found"));
     box.append(el("p", { class: "note" }, `Looking up ${hit ? hit.name : text}...`));
@@ -1426,27 +2389,65 @@
     catch (e) { clear(box).append(el("p", { class: "note err" }, e.message)); return; }
     if (j.error) { clear(box).append(el("p", { class: "note err" }, j.error)); return; }
     clear(box);
-    box.append(el("h3", { class: "mk-found-h" }, j.name, missionTag(j.mission),
-      el("span", { class: "mk-sub" }, `${j.category}. Within ${j.ly} ly of ${j.origin} (change the range in Location).`)));
+    MK.lastSearch = text;
+    commodityView(box, j, hit);
+  }
+  // One commodity's markets, as the Market tab shows them: where to buy, nearest first, and where to sell.
+  function commodityView(box, j, hit) {
+    const jk = (MK.names.find((c) => c.name.toLowerCase() === String(j.name || "").toLowerCase()) || hit || {}).key;
+    box.append(el("h3", { class: "mk-found-h" }, jk ? foundStar(jk) : null, j.name, missionTag(j.mission), buildTag(j.build),
+      el("span", { class: "mk-sub" }, `${j.rare ? "Rare good, " + j.category.toLowerCase() : j.category}. Within ${j.ly} ly of ${j.origin} (change the range in Location)${j.carriers ? ", fleet carriers included" : ""}.`)));
     if (j.at_target) {
       box.append(el("p", { class: "plans-status" },
         `${j.at_target.station}: ` + (j.at_target.sell ? `buys at ${cr(j.at_target.sell)} (wants ${cr(j.at_target.demand)})` : "does not buy it")
         + (j.at_target.stock ? `, sells at ${cr(j.at_target.buy)} (${cr(j.at_target.stock)} in stock)` : "") + "."));
     }
+    // Nothing in the chosen range: the server searched further out, and says how far.
+    const wider = (far, verb) => (far && far > j.ly
+      ? el("p", { class: "note" }, `No station within ${j.ly} ly ${verb} it, so this searched out to ${far} ly.`) : null);
     const table = (rows, qtyKey, qtyHead) => {
       if (!rows.length) return el("p", { class: "empty" }, "None in range that fits your ship.");
       return el("table", { class: "grid mk-grid" },
         el("thead", {}, el("tr", {}, el("th", {}, "Station"), el("th", { class: "num" }, "Price"), el("th", { class: "num" }, qtyHead),
           el("th", {}, "Alignment"))),
         el("tbody", {}, rows.map((r) => el("tr", {},
-          el("td", {}, placeCell(r)),
+          el("td", {}, placeCell(r), r.carrier ? el("span", { class: "mk-sub" }, "Fleet carrier: it can jump away") : null),
           el("td", { class: "num" }, cr(r.price), el("span", { class: "mk-sub" }, ageText(r.age_days, r.updated))),
           el("td", { class: "num" }, cr(r[qtyKey])),
           el("td", {}, alignCell(r.align))))));
     };
-    box.append(
-      el("h3", {}, "Where to buy it, nearest first"), table(j.buy_from, "stock", "Stock"),
-      el("h3", {}, "Where to sell it, best price first"), table(j.sell_to, "demand", "Demand"));
+    box.append(...[   // a range note only when the search had to go further out (null otherwise, which append would print)
+      el("h3", {}, "Where to buy it, nearest first"), wider(j.buy_ly, "sells"), table(j.buy_from, "stock", "Stock"),
+      el("h3", {}, "Where to sell it, best price first"), wider(j.sell_ly, "buys"), table(j.sell_to, "demand", "Demand")].filter(Boolean));
+  }
+
+  // An engineering material: no market sells it, so show what it is, how many you hold, how to get it,
+  // and the nearest material traders that take its type.
+  async function searchMaterial(m) {
+    const box = clear($("#mk-found"));
+    box.append(el("p", { class: "note" }, `Looking up ${m.name}...`));
+    let j;
+    try { j = await api("/api/market/material?key=" + encodeURIComponent(m.key)); }
+    catch (e) { clear(box).append(el("p", { class: "note err" }, e.message)); return; }
+    clear(box);
+    if (!j.name) { box.append(el("p", { class: "note err" }, j.error || "Not found.")); return; }
+    const what = `${j.kind} material, grade ${j.grade}` + (j.group ? `, ${j.group}` : "") + ".";
+    box.append(el("h3", { class: "mk-found-h" }, foundStar(j.key), j.name, el("span", { class: "mk-sub" }, what)));
+    if (j.have !== null && j.have !== undefined) {
+      box.append(el("p", { class: "plans-status" }, `You hold ${j.have}` + (j.cap ? ` of ${j.cap}.` : ".")));
+    }
+    box.append(el("p", {}, j.how));
+    if (!j.tradeable) return;
+    box.append(el("p", { class: "mk-sub" },
+      `Engineering materials are not sold at markets. A ${j.kind.toLowerCase()} material trader (at ${j.trader_economy} stations) swaps `
+      + `${j.kind.toLowerCase()} materials you hold for this one: 6 of a grade buy 1 of the next grade up, 1 buys 3 of the `
+      + "grade below, and swapping from another group costs 6 times as much."));
+    box.append(el("h3", {}, `${j.kind} material traders, nearest first` + (j.origin ? ` from ${j.origin}` : "")));
+    if (j.error) { box.append(el("p", { class: "note err" }, j.error)); return; }
+    if (!j.traders.length) { box.append(el("p", { class: "empty" }, `No ${j.kind.toLowerCase()} material trader that fits your ship among the 20 nearest traders.`)); return; }
+    box.append(el("table", { class: "grid mk-grid" },
+      el("thead", {}, el("tr", {}, el("th", {}, "Station"), el("th", {}, "Economy"))),
+      el("tbody", {}, j.traders.map((r) => el("tr", {}, el("td", {}, placeCell(r)), el("td", {}, r.economy))))));
   }
 
   // ---------------------------------------------------------- station panel ---
@@ -1475,7 +2476,7 @@
         el("thead", {}, el("tr", {}, el("th", {}, "Commodity"), el("th", {}, "Type"),
           el("th", { class: "num" }, sells ? "Price" : "It pays"), el("th", { class: "num" }, sells ? "Stock" : "Demand"))),
         el("tbody", {}, rows.filter(ok).map((i) => el("tr", {},
-          el("td", {}, i.name, missionTag(i.mission)), el("td", {}, el("span", { class: "mk-sub" }, i.category)),
+          el("td", {}, i.name, missionTag(i.mission), buildTag(i.build)), el("td", {}, el("span", { class: "mk-sub" }, i.category)),
           el("td", { class: "num" }, cr(sells ? i.buy : i.sell)), el("td", { class: "num" }, cr(sells ? i.stock : i.demand))))));
       clear(body).append(
         el("h3", {}, `It sells (${j.sells.length})`), tbl(j.sells, true),
@@ -1485,7 +2486,7 @@
     const side = { market_id: j.market_id, station: j.station, system: j.system, pad_n: j.pad_n };
     // DOM append() prints null as the word "null", so leave the line out instead.
     d.append(
-      el("div", { class: "mk-dhead" }, el("div", {}, el("h2", {}, j.station), el("p", { class: "mk-sub" }, j.system)), closeBtn),
+      el("div", { class: "mk-dhead" }, el("div", {}, el("h2", {}, j.station), el("p", { class: "mk-sub" }, j.system)), plotBtn(j.system), closeBtn),
       alignCell(a),
       ...(j.pad_n || j.type ? [el("p", { class: "mk-sub" }, [j.type, j.body ? `on ${j.body}` : null, padText(j)].filter(Boolean).join(", "))] : []),
       ...(padWarn(j.pad_n) ? [padWarn(j.pad_n)] : []),
@@ -1552,7 +2553,7 @@
     const f = ($("#cmp-filter").value || "").toLowerCase();
     const asc = $("#cmp-sort").value === "asc";
     const val = (r) => r[dir] === null || r[dir] === undefined ? (asc ? Infinity : -Infinity) : r[dir];
-    const rows = j.rows.filter((r) => (all || r[dir] !== null) && (!cat || r.category === cat) && (!mis || r.mission)
+    const rows = j.rows.filter((r) => (all || r[dir] !== null) && (!cat || r.category === cat) && (!mis || r.mission) && forBuilds(r)
       && (!f || r.name.toLowerCase().includes(f) || r.category.toLowerCase().includes(f)))
       .sort((x, y) => asc ? val(x) - val(y) : val(y) - val(x));
     out.append(el("p", { class: "mk-explain" }, (j.ly !== null ? `${j.ly} ly apart. ` : "") +
@@ -1599,7 +2600,8 @@
     if (!j || !p) { box.hidden = true; return; }
     const closeBtn = el("button", { class: "btn ghost small", type: "button", onclick: () => { MK.place = null; MK.sys = null; box.hidden = true; } }, "Close");
     const kind = p.kind === "sector" ? "Sector" : p.kind === "body" ? `${p.star ? "Star" : "Planet"} in ${p.system}` : "System";
-    box.append(el("div", { class: "mk-dhead" }, el("div", {}, el("h3", { class: "mk-sys-h" }, p.name), el("span", { class: "mk-sub" }, kind)), closeBtn));
+    box.append(el("div", { class: "mk-dhead" }, el("div", {}, el("h3", { class: "mk-sys-h" }, p.name), el("span", { class: "mk-sub" }, kind)),
+      p.kind === "sector" ? null : plotBtn(p.kind === "body" ? p.system : p.name), closeBtn));
     if (j.error) { box.append(el("p", { class: "note err" }, j.error)); return; }
     const all = j.rows || [];
     const fit = (r) => !r.pad_n || !MK.ship || !MK.ship.known || r.pad_n >= MK.ship.pad;
@@ -1631,7 +2633,7 @@
         el("td", {}, padText(r) || "Pad: not known", padWarn(r.pad_n)),
         el("td", { class: "num" }, `${fmtNum(r.ls)} ls`),
         el("td", {}, r.faction || el("span", { class: "mk-sub" }, "not known")),
-        el("td", {}, el("button", { class: "btn small", type: "button", onclick: () => setLocation(r) }, "View market"))))));
+        el("td", { class: "mk-acts" }, el("button", { class: "btn small", type: "button", onclick: () => setLocation(r) }, "View market"), plotBtn(r.system))))));
     const space = rows.filter((r) => !r.surface), surf = rows.filter((r) => r.surface);
     if (space.length) box.append(el("h3", {}, `In space (${space.length})`), table(space));
     if (surf.length) box.append(el("h3", {}, `On the surface (${surf.length})`), table(surf));
@@ -1652,7 +2654,8 @@
   loaders.market = () => loadMarket(false);
   MK.find = makePicker($("#mk-find"), "Type a station, system, planet or sector, or pick one you docked at",
     (r) => setLocation(r), null, openPlace);
-  $("#mk-refresh").addEventListener("click", () => { MK.best = null; MK.target = null; loadMarket(true); });
+  $("#mk-refresh").addEventListener("click", () => { MK.best = null; MK.target = null; loadMarket(true); loadMkBuilds(); });
+  loadMkBuilds();
   for (const id of ["#mk-filter", "#mk-cat", "#mk-sort", "#mk-mis"]) $(id).addEventListener(id === "#mk-filter" ? "input" : "change", renderLists);
   for (const id of ["#cmp-filter", "#cmp-cat", "#cmp-sort", "#cmp-mis", "#cmp-all", "#cmp-dir"]) $(id).addEventListener(id === "#cmp-filter" ? "input" : "change", renderCompare);
   $("#cmp-swap").addEventListener("click", () => {
@@ -1667,18 +2670,215 @@
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#mk-station").hidden = true; });
 
+  // ------------------------------------------------------------- trips ---
+  // Stand-alone plan Step 3: Spansh routes and safe routes, followed stop by stop (ed_territory_trip).
+  const TP_WORD = { low: "low", moderate: "moderate", high: "high", extreme: "extreme" };
+  let tpTimer = 0, tpDefaults = false, tpNow = null;
+  function tpFields() {
+    const f = $("#tp-form"), kind = f.elements.kind.value;
+    f.querySelectorAll("label[data-k]").forEach((l) => { l.hidden = !l.dataset.k.split(" ").includes(kind); });
+    f.elements.to.placeholder = kind === "riches" || kind === "exobiology" ? "optional" : "";
+  }
+  async function tripAct(body, quiet) {
+    try {
+      const r = await api("/api/trip", body);
+      if (!quiet) toast(r.text || (r.job && r.job.note) || "Done.", r.ok === false);
+      loadTrip();
+      return r;
+    } catch (e) { toast(e.message, true); return null; }
+  }
+  async function loadTrip() {
+    let r;
+    try { r = await api("/api/trip"); } catch (e) { note("#tp-job", e.message, true); return; }
+    const f = $("#tp-form");
+    if (!tpDefaults && r.defaults) {
+      tpDefaults = true;
+      if (!f.elements.from.value) f.elements.from.value = r.defaults.from || "";
+      if (!f.elements.range.value && r.defaults.range) f.elements.range.value = r.defaults.range;
+    }
+    const j = r.job;
+    note("#tp-job", j ? j.note : "", j && j.state === "error");
+    f.querySelector("button[type=submit]").disabled = !!(j && j.state === "running");
+    clearTimeout(tpTimer);
+    if (j && j.state === "running") tpTimer = setTimeout(loadTrip, 2000);
+    const t = tpNow = r.trip;
+    $("#tp-trip").hidden = !t;
+    const now = clear($("#tr-now")), going = t && t.stops[t.next];
+    now.hidden = !going;
+    if (going) now.append(`${t.label}: next stop ${going.name}, ${t.next + 1} of ${t.stops.length}. `, el("button", { class: "btn small ghost", type: "button", onclick: () => trView("plan") }, "Open the trip"));
+    if (!t) return;
+    $("#tp-title").textContent = t.label;
+    $("#tp-summary").textContent = t.summary;
+    $("#tp-follow").checked = !!t.follow;
+    const nx = t.stops[t.next];
+    $("#tp-next").disabled = !nx || !nx.plot;
+    $("#tp-next").textContent = nx ? `Plot next: ${nx.name}` : "Finished";
+    const rows = clear($("#tp-rows"));
+    t.stops.forEach((s, k) => {
+      const what = el("td", {}, s.note || "");
+      if (s.bodies && s.bodies.length) {
+        what.append(el("span", { class: "tp-sub" }, s.bodies.slice(0, 6).map((b) => `${b.name} (${b.what}, ${b.ls.toLocaleString()} ls)`).join("; ")));
+      }
+      if (s.why && s.why.length && (s.threat || 0) >= 10) what.append(el("span", { class: "tp-sub" }, s.why.join("; ")));
+      rows.append(el("tr", { class: k < t.next ? "done" : k === t.next ? "next" : "" },
+        el("td", { class: "num" }, k + 1), el("td", {}, s.name),
+        el("td", { class: "num" }, s.jumps === null || s.jumps === undefined ? "" : s.jumps),
+        el("td", { class: "tp-lvl-" + (s.level || "low") }, s.level ? `${TP_WORD[s.level] || s.level} ${s.threat || 0}` : ""),
+        what));
+    });
+    const log = clear($("#tp-log"));
+    (t.log || []).slice().reverse().forEach((x) => log.append(el("li", {}, `${x.t} ${x.text}`)));
+  }
+  $("#tp-form").elements.kind.addEventListener("change", tpFields);
+  $("#tp-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target, kind = f.elements.kind.value, p = {};
+    f.querySelectorAll("label[data-k]").forEach((l) => {
+      if (l.hidden) return;
+      l.querySelectorAll("input,select,textarea").forEach((i) => {
+        if (i.type === "checkbox") p[i.name] = i.checked;
+        else if (i.name === "destinations") p[i.name] = i.value.split(/\n/).map((x) => x.trim()).filter(Boolean);
+        else if (i.value !== "") p[i.name] = i.value;
+      });
+    });
+    tripAct({ action: "plan", kind, params: p });
+  });
+  $("#tp-follow").addEventListener("change", (e) => tripAct({ action: "follow", on: e.target.checked }));
+  $("#tp-next").addEventListener("click", () => tripAct({ action: "plot_next" }));
+  $("#tp-skip").addEventListener("click", () => tripAct({ action: "skip" }));
+  $("#tp-back").addEventListener("click", () => tripAct({ action: "back" }));
+  $("#tp-clear").addEventListener("click", () => tripAct({ action: "clear" }));
+  $("#tp-map").addEventListener("click", () => {
+    show("map");
+    if (mapInst) mapInst.then((m) => m && m.showTrip && setTimeout(() => m.showTrip(), 400));
+  });
+  $("#tp-fav").addEventListener("click", async () => {
+    await loadRoutes();
+    const r = tpNow && TR.data && TR.data.routes.find((x) => x.trip === tpNow.created);
+    if (r) routeAct({ action: "fav", id: r.id }); else toast("This trip was made before the history was kept. Plan it again to star it.", true);
+  });
+  tpFields();
+  loaders.trip = () => { loadTrip(); loadRoutes(); };
+  setInterval(() => { if ($("#v-trip").classList.contains("on")) loaders.trip(); }, 5000);
+
+  // Trip history and favourites (ed_territory_routes): every route plotted, what it was for, and one press to go again.
+  const TR = { data: null, view: "history", cat: "all", cmdr: "", shown: 40, sig: "" };
+  const TR_STATUS = { plotted: "plotted, not started", flying: "on the way", arrived: "arrived", stopped: "stopped on the way", unflown: "not flown" };
+  function trView(v) {
+    TR.view = v;
+    $$(".tr-views [data-tr]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tr === v)));
+    for (const k of ["history", "favs", "plan"]) $("#tr-" + k).hidden = k !== v;
+  }
+  $$(".tr-views [data-tr]").forEach((b) => b.addEventListener("click", () => trView(b.dataset.tr)));
+  async function loadRoutes(force) {
+    let d;
+    try { d = await api("/api/routes" + (TR.cmdr ? "?cmdr=" + encodeURIComponent(TR.cmdr) : "")); } catch (e) { note("#tr-note", e.message, true); return; }
+    TR.data = d;
+    const sig = JSON.stringify(d);
+    // Redrawn only when something changed, and never under a box being used.
+    const busy = document.activeElement && document.activeElement.closest("#tr-rows select, #tr-favrows input");
+    if (!force && (sig === TR.sig || busy)) return;
+    TR.sig = sig;
+    renderRoutes();
+  }
+  async function routeAct(body) {
+    try {
+      const r = await api("/api/routes", { cmdr: TR.data ? TR.data.commander : "", ...body });
+      note("#tr-note", ""); toast(r.text || "Done.", r.ok === false);
+      await loadRoutes(true);
+      return r;
+    } catch (e) { toast(e.message, true); return null; }
+  }
+  async function routePlot(r, system) {
+    if (safeCfg().on && !r.n_stops) { withMap((m) => { m.routeTo(system); return true; }); return; }
+    const say = (t, bad) => { note("#tr-note", t, bad); toast(t, bad); };
+    try {
+      say(r.n_stops ? "Getting the trip ready..." : `Plotting ${system} in the galaxy map...`);
+      const d = await api("/api/routes", { action: "plot", id: r.id, cmdr: TR.data.commander });
+      if (d.trip) { say(d.text); trView("plan"); loadTrip(); return; }
+      if (d.mode === "game") { say(d.text, !d.ok); return; }
+      say(await copied(d));
+    } catch (e) { say(e.message, true); }
+  }
+  const lyText = (v) => (v === null || v === undefined ? "" : v < 0.05 ? "you are here" : `${v.toLocaleString()} ly away`);
+  function routeButtons(r, system, star) {
+    return el("span", { class: "p-ops" },
+      el("button", { class: "btn small", type: "button", onclick: () => routePlot(r, system) }, r.n_stops ? "Start trip" : safeCfg().on ? "Safe route" : "Plot route"),
+      el("button", { class: "btn small ghost", type: "button", onclick: () => withMap((m) => m && m.ready() && (m.openSystem(system), true)) }, "System view"),
+      star);
+  }
+  function renderRoutes() {
+    const d = TR.data;
+    $("#tr-nfav").textContent = d.favs.length || "";
+    const sel = clear($("#tr-cmdr"));
+    d.commanders.forEach((n) => sel.append(el("option", { value: n, selected: n === d.commander }, n)));
+    const q = $("#tr-find").value.trim().toLowerCase();
+    const found = d.routes.filter((r) => !q || [r.to, r.from, r.station, r.what, r.label].some((x) => x && x.toLowerCase().includes(q)));
+    const cats = clear($("#tr-cats"));
+    for (const [k, label] of [["all", "All"], ...Object.entries(d.purposes)]) {
+      const n = k === "all" ? found.length : found.filter((r) => r.purpose === k).length;
+      if (n || k === "all" || k === TR.cat) cats.append(el("button", { class: "btn small ghost ac-cat", type: "button", "aria-pressed": String(TR.cat === k), "aria-selected": String(TR.cat === k),
+        onclick: () => { TR.cat = k; TR.shown = 40; renderRoutes(); } }, label, el("span", { class: "ac-n" }, String(n))));
+    }
+    const list = TR.cat === "all" ? found : found.filter((r) => r.purpose === TR.cat);
+    const ol = clear($("#tr-rows"));
+    if (!list.length) ol.append(el("li", { class: "empty" }, !d.ready ? "Reading your journals." : d.routes.length ? "No trips match." : "No plotted routes in your journals yet."));
+    let day = "";
+    for (const r of list.slice(0, TR.shown)) {
+      const t = new Date(r.t * 1000), today = t.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+      if (today !== day) { day = today; ol.append(el("li", { class: "tr-day" }, el("h2", {}, today))); }
+      const pick = el("select", { class: "tr-for", "aria-label": `What the trip to ${r.to} was for`, onchange: (e) => { e.target.blur(); routeAct({ action: "purpose", id: r.id, purpose: e.target.value }); } },
+        Object.entries(d.purposes).map(([k, label]) => el("option", { value: k, selected: k === r.purpose }, label)));
+      const facts = [t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + (r.from ? `, from ${r.from}` : ""),
+        r.n_stops || r.trip ? `${r.done} of ${r.n_stops || "?"} stops` : r.jumps ? (r.done < r.jumps && r.status !== "arrived" ? `${r.done} of ${r.jumps} jumps` : r.jumps === 1 ? "1 jump" : `${r.done || r.jumps} jumps`) : "",
+        r.flown ? `${r.flown.toLocaleString()} ly flown` : r.ly ? `${r.ly.toLocaleString()} ly` : "", TR_STATUS[r.status]].filter(Boolean).join(", ");
+      const star = el("button", { class: "star tr-star" + (r.fav ? " on" : ""), type: "button", "aria-pressed": String(!!r.fav), title: r.fav ? "Take off the favourites" : "Add to favourites",
+        "aria-label": `${r.fav ? "Remove" : "Add"} ${r.to} ${r.fav ? "from" : "to"} favourites`, onclick: () => routeAct({ action: r.fav ? "unfav" : "fav", id: r.id }) }, r.fav ? "★" : "☆");
+      ol.append(el("li", {},
+        el("div", { class: "p-head" }, el("span", { class: "p-name" }, r.trip ? `${r.label} to ${r.to}` : r.station ? stationName(r.station) : r.to),
+          el("span", { class: "p-meta" }, [r.station && !r.trip ? r.to : "", lyText(r.dist)].filter(Boolean).join(", ")), routeButtons(r, r.to, star)),
+        el("p", { class: "p-line" }, pick, r.what && r.what !== r.label ? el("span", { class: "tr-what" }, r.what) : null),
+        el("p", { class: "p-line tr-facts" }, facts)));
+    }
+    $("#tr-more").hidden = list.length <= TR.shown;
+    const fv = clear($("#tr-favrows"));
+    if (!d.favs.length) fv.append(el("li", { class: "empty" }, "No favourites yet. Press the star on a trip, or add a system here."));
+    for (const f of d.favs) {
+      const name = el("span", { class: "p-name" }, f.name);
+      const rename = () => {
+        const inp = el("input", { value: f.name, maxlength: "80", "aria-label": "Name", onkeydown: (e) => { if (e.key === "Enter") inp.blur(); else if (e.key === "Escape") { inp.value = f.name; inp.blur(); } },
+          onblur: () => { const v = inp.value.trim(); if (v && v !== f.name) routeAct({ action: "rename", id: f.id, name: v }); else loadRoutes(true); } });
+        name.replaceWith(inp); inp.focus(); inp.select();
+      };
+      fv.append(el("li", {},
+        el("div", { class: "p-head" }, name,
+          el("span", { class: "p-meta" }, [f.name !== f.system ? f.system : "", d.purposes[f.purpose], f.n_stops ? `${f.n_stops} stops` : "", lyText(f.dist)].filter(Boolean).join(", ")),
+          routeButtons(f, f.system, [el("button", { class: "btn small ghost", type: "button", onclick: rename }, "Rename"),
+            el("button", { class: "btn small ghost", type: "button", onclick: () => routeAct({ action: "unfav", id: f.id }) }, "Remove")]))));
+    }
+  }
+  $("#tr-find").addEventListener("input", () => { TR.shown = 40; if (TR.data) renderRoutes(); });
+  $("#tr-cmdr").addEventListener("change", (e) => { TR.cmdr = e.target.value; TR.shown = 40; loadRoutes(true); });
+  $("#tr-more").addEventListener("click", () => { TR.shown += 80; renderRoutes(); });
+  $("#tr-add").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const inp = e.target.elements.system;
+    if (inp.value.trim() && await routeAct({ action: "fav", system: inp.value.trim() })) inp.value = "";
+  });
+
   // --------------------------------------------------------------- map ---
   // The map is an ES module loaded on first open; it reads the same key.
   let mapInst = null;
   loaders.map = () => {
     if (mapInst) return;
-    mapInst = import("/map/map.js").then((m) => m.mount($("#map-root"), { embedded: true, key: KEY }))
+    mapInst = import(BASE + "/map/map.js").then((m) => m.mount($("#map-root"), { embedded: true, key: KEY }))
       .catch((err) => { mapInst = null; $("#map-root").textContent = "The map could not load: " + err.message; });
   };
   $("#map-root").addEventListener("edmap:action", (e) => {
     const { action, system } = e.detail || {};
     if (!system) return;
-    if (action === "brief") { $("#sys-form").elements.name.value = system; show("system"); scanSystem(system); }
+    if (action === "market") { show("market"); openStation(e.detail.market_id, system, e.detail.station); }
+    else if (action === "brief") { $("#sys-form").elements.name.value = system; show("system"); scanSystem(system); }
     else if (action === "simulate") { $("#sim-form").elements.system.value = system; show("sim"); runSim(); }
   });
 
@@ -1789,11 +2989,13 @@
       r.lines.forEach((l) => {
         if (l.id <= S.commsAfter) return;
         S.commsAfter = l.id;
+        if (S.commsPrimed && PHONE) phoneSpeak(l);
         const [cls, label] = WHO[l.who] || ["system", l.who];
         log.append(el("div", { class: "msg " + cls },
           el("div", { class: "who" }, label, el("time", {}, l.utc)),
           el("div", { class: "body" }, l.text)));
       });
+      S.commsPrimed = true;   // lines from before the page opened are not read aloud
       while (log.childElementCount > 300) log.firstElementChild.remove();
       if (r.lines.length && atBottom) log.scrollTop = log.scrollHeight;
     } catch (e) { /* shown by the overview poll */ }
@@ -1808,7 +3010,7 @@
     if (!text) return;
     history_.push(text); histAt = history_.length;
     try {
-      await api("/api/command", { text });
+      await api("/api/command", { text, instant: true });
       pollComms();
       setTimeout(pollComms, 600);
     } catch (e) { toast(e.message, true); }
@@ -1911,7 +3113,8 @@
   // voice: the browser's own speech recognition (Edge and Chrome)
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const mic = $("#mic");
-  if (!SR) { mic.disabled = true; mic.title = "Speech input needs Edge or Chrome"; }
+  if (PHONE) phoneTalk(mic);
+  else if (!SR) { mic.disabled = true; mic.title = "Speech input needs Edge or Chrome"; }
   else {
     let rec = null;
     mic.addEventListener("click", () => {
@@ -1944,21 +3147,476 @@
     if (e.ctrlKey && e.code === "Space" && !mic.disabled) { e.preventDefault(); mic.click(); }
   });
 
+  // -------------------------------------------------------------- phone ---
+  // Hold the mic button to talk: the phone records one line, the PC turns it into text with its own speech model
+  // and acts on it like a line said into the PC's microphone.
+  function phoneTalk(btn) {
+    btn.title = "Hold to talk";
+    btn.setAttribute("aria-label", "Hold to talk");
+    if (!navigator.mediaDevices || !window.MediaRecorder) { btn.disabled = true; btn.title = "This browser cannot record"; return; }
+    let rec = null, chunks = [], started = 0, stream = null, holding = false;
+    const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
+    async function start(ev) {
+      ev.preventDefault();
+      if (rec) return;
+      holding = true;
+      try {
+        stream = stream || await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      } catch (e) { toast("Microphone: " + e.message, true); return; }
+      if (window.speechSynthesis) speechSynthesis.cancel();
+      chunks = [];
+      rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = async () => {
+        const held = Date.now() - started;
+        const blob = new Blob(chunks, { type: (rec && rec.mimeType) || type || "audio/mp4" });
+        rec = null;
+        btn.classList.remove("on");
+        if (held < 400) { toast("Hold the button while you speak."); return; }
+        try {
+          const r = await fetch(BASE + "/api/phone/talk", { method: "POST", body: blob,
+            headers: { "X-ED-Key": KEY, "Content-Type": blob.type.split(";")[0] || "audio/mp4" } });
+          const j = await r.json();
+          if (j.error) toast(j.error, true); else { toast("Sent. Working out what you said."); setTimeout(pollComms, 1500); }
+        } catch (e) { toast("Could not send: " + e.message, true); }
+      };
+      started = Date.now();
+      rec.start();
+      btn.classList.add("on");
+      if (navigator.vibrate) navigator.vibrate(15);
+      if (!holding) rec.stop();   // let go while the microphone was still opening
+    }
+    function stop(ev) { if (ev) ev.preventDefault(); holding = false; if (rec && rec.state !== "inactive") rec.stop(); }
+    btn.addEventListener("pointerdown", start);
+    btn.addEventListener("pointerup", stop);
+    btn.addEventListener("pointercancel", stop);
+    btn.addEventListener("pointerleave", stop);
+    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  // Replies read aloud on the phone (the phone's own voice), when "Speak here" is ticked.
+  const SPEAK_WHO = new Set(["ship", "advisor", "alert"]);
+  function phoneSpeakOn() { try { return localStorage.getItem("edt-speak") === "1"; } catch (e) { return false; } }
+  function phoneSpeak(l) {
+    if (!phoneSpeakOn() || !window.speechSynthesis || !SPEAK_WHO.has(l.who)) return;
+    const u = new SpeechSynthesisUtterance(String(l.text).slice(0, 600));
+    u.lang = "en-US";
+    speechSynthesis.speak(u);
+  }
+  if (PHONE) {
+    const box = el("input", { type: "checkbox", id: "speak-here" });
+    box.checked = phoneSpeakOn();
+    box.addEventListener("change", () => {
+      try { localStorage.setItem("edt-speak", box.checked ? "1" : "0"); } catch (e) { /* ignore */ }
+      // iPhone only lets a page speak after a tap has started speech once
+      if (box.checked && window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance("Speaking here."));
+      if (!box.checked && window.speechSynthesis) speechSynthesis.cancel();
+    });
+    const head = $(".comms-head");
+    head.append(el("label", { class: "check speak-here" }, box, " Speak here"));
+    const toggleComms = (focus) => {
+      const c = $(".comms");
+      c.classList.toggle("open");
+      const open = c.classList.contains("open");
+      fab.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) { const log = $("#comms-log"); log.scrollTop = log.scrollHeight; if (focus) $("#cmd").focus(); }
+    };
+    head.addEventListener("click", (ev) => {
+      if (ev.target.closest(".speak-here")) return;
+      toggleComms(false);
+    });
+    // Phone held sideways: comms is a panel that slides in from the right, opened by this button, so the
+    // page gets the whole height.
+    const fab = el("button", { type: "button", class: "btn comms-fab", "aria-label": "Comms", "aria-expanded": "false" }, "Comms");
+    fab.addEventListener("click", () => toggleComms(true));
+    document.body.append(fab);
+    $("#cmd-hint").textContent = "Hold the mic to talk. The PC hears it with its own speech model and acts on it as your own words.";
+  }
+
+  // Desktop: Comms slides closed to the right edge (a button in its header) and back open from a slim tab there.
+  // The choice is kept on this PC. Phones keep their own Comms panel above.
+  if (!PHONE) {
+    const COMMS_KEY = "edt-comms-closed";
+    const hide = el("button", { type: "button", class: "comms-hide", title: "Hide Comms", "aria-label": "Hide Comms" }, "\u203A");
+    const tab = el("button", { type: "button", class: "comms-tab", title: "Show Comms", "aria-label": "Show Comms" }, el("span", {}, "Comms"));
+    const panel = $(".comms");
+    const SLIDE_MS = 300;
+    let timer = 0;
+    const setClosed = (closed, save, instant) => {
+      clearTimeout(timer);
+      const body = document.body;
+      panel.inert = closed;
+      panel.setAttribute("aria-hidden", closed ? "true" : "false");
+      tab.setAttribute("aria-expanded", closed ? "false" : "true");
+      if (save) try { localStorage.setItem(COMMS_KEY, closed ? "1" : "0"); } catch (e) { /* ignore */ }
+      const relayout = () => window.dispatchEvent(new Event("resize"));   // the map fills the new width
+      if (instant) {
+        body.classList.add("comms-instant");
+        requestAnimationFrame(() => requestAnimationFrame(() => body.classList.remove("comms-instant")));
+        body.classList.toggle("comms-out", closed);
+        body.classList.toggle("comms-closed", closed);
+        relayout();
+        return;
+      }
+      if (closed) {
+        // slide out first, then give the page the room
+        body.classList.add("comms-out");
+        timer = setTimeout(() => { body.classList.add("comms-closed"); relayout(); }, SLIDE_MS);
+      } else {
+        // make room while the panel is still out of sight, then slide it in
+        body.classList.remove("comms-closed");
+        relayout();
+        const log = $("#comms-log"); log.scrollTop = log.scrollHeight;
+        void panel.offsetWidth;                                         // start the slide from the new place
+        requestAnimationFrame(() => body.classList.remove("comms-out"));
+      }
+    };
+    hide.addEventListener("click", () => setClosed(true, true));
+    tab.addEventListener("click", () => { setClosed(false, true); setTimeout(() => $("#cmd").focus({ preventScroll: true }), SLIDE_MS); });
+    $(".comms-head").append(hide);
+    $(".frame").append(tab);
+    let closed = false;
+    try { closed = localStorage.getItem(COMMS_KEY) === "1"; } catch (e) { /* ignore */ }
+    setClosed(closed, false, true);                                      // no slide on page load
+  }
+
+  // Settings, Phone: phone access (switched on and off on the PC; a code pairs each phone).
+  async function loadPhone(check) {
+    let d;
+    try { d = await api("/api/phone" + (check ? "?check=1" : "")); } catch (e) { note("#ph-line", e.message, true); return; }
+    const on = d.enabled;
+    $("#ph-toggle").textContent = on ? "Turn phone access off" : "Turn phone access on";
+    $("#ph-toggle").hidden = !d.here;
+    $("#ph-pair").hidden = !on;
+    $("#ph-url").textContent = on ? d.url : "";
+    $("#ph-steps").hidden = !on;
+    let line;
+    if (!d.tailscale) line = "Tailscale is not installed on this PC. Phone access goes through your own Tailscale network.";
+    else if (!on) line = "Off. Turn it on to use this dashboard on your phone over your Tailscale network (never the open internet).";
+    else if (d.funnel) line = "Funnel is on for this port, which would put the dashboard on the internet. Turn it off.";
+    else if (d.serving === false) line = "On, but Tailscale is not serving it right now. Turn it off and on again.";
+    else line = "On. Any phone signed in to your Tailscale network can open the link; it still needs a pairing code once.";
+    if (d.note) line += " " + d.note;
+    note("#ph-line", line, !!(d.note || d.funnel || d.serving === false));
+    $("#ph-code").textContent = d.code ? `Code ${d.code}, good for ${Math.max(1, Math.round(d.code_seconds / 60))} min` : "";
+  }
+  $("#ph-toggle").addEventListener("click", async () => {
+    const on = $("#ph-toggle").textContent.includes(" on");
+    $("#ph-toggle").disabled = true;
+    try { const r = await api("/api/phone", { action: on ? "on" : "off" }); if (r.error) note("#ph-line", r.error, true); else loadPhone(true); }
+    catch (e) { note("#ph-line", e.message, true); }
+    $("#ph-toggle").disabled = false;
+  });
+  $("#ph-pair").addEventListener("click", async () => {
+    try { const r = await api("/api/phone", { action: "code" }); if (r.error) toast(r.error, true); loadPhone(false); }
+    catch (e) { toast(e.message, true); }
+  });
+
+  // ------------------------------------------------------------ controls ---
+  // Control boards: the player's own presses. Rebuilt only when something changed, so a click is never lost.
+  let ctLast = "";
+  let ctCmdr = null;
+  const WHERE = { ship: "in the ship", srv: "in the SRV", foot: "on foot" };
+  async function loadControls() {
+    let d;
+    try { d = await api("/api/controls"); } catch (e) { $("#ct-line").textContent = e.message; return; }
+    const sig = JSON.stringify(d);
+    if (sig === ctLast) return;
+    ctLast = sig;
+    ctCmdr = d.commander;
+    $("#ct-line").textContent = !d.commander ? "No commander yet: start the game." :
+      `${d.commander}, ${WHERE[d.where] || "unknown"}. ` +
+      (!d.window ? "No game window found." : d.in_front ? "The game is in front." : "A press brings the game to the front.") +
+      (d.busy ? ` The autopilot is flying ${d.busy}: buttons wait until it stops.` : "");
+    const box = clear($("#ct-boards"));
+    const ctxOf = { flight: "ship", combat: "ship", travel: "ship", srv: "srv", foot: "foot" };
+    for (const g of d.groups) {
+      const row = el("div", { class: "ct-row" });
+      for (const a of g.actions) {
+        const why = !a.bound ? (a.why_unbound || "not bound") : (d.busy ? "the autopilot is flying" : a.blocked);
+        const b = el("button", {
+          class: "ct-btn" + (a.lit ? " on" : ""), type: "button", disabled: !!why,
+          title: why ? `${a.label}: ${why}` : `${a.label}${a.key ? " (" + a.key + ")" : ""}`,
+          "aria-pressed": a.toggle ? String(!!a.lit) : null,
+          onclick: () => pressControl(a, b),
+        }, el("span", {}, a.label), el("span", { class: "ct-k" }, a.key || "not bound"));
+        row.append(b);
+      }
+      box.append(el("div", { class: "ct-board" + (d.where && ctxOf[g.id] !== d.where ? " away" : "") },
+        el("h2", {}, g.label), row));
+    }
+  }
+  async function pressControl(a, btn) {
+    btn.classList.add("sending");
+    btn.disabled = true;
+    const out = $("#ct-result");
+    try {
+      const r = await api("/api/controls/press", { cmdr: ctCmdr, action: a.id });
+      out.textContent = r.text;
+      out.classList.toggle("err", !r.ok || r.confirmed === false);
+    } catch (e) {
+      out.textContent = e.message;
+      out.classList.add("err");
+    }
+    ctLast = "";
+    loadControls();
+  }
+  async function loadBindsCheck() {
+    let d;
+    try { d = await api("/api/controls/binds"); } catch (e) { $("#ct-presets").textContent = e.message; return; }
+    if (d.error) { $("#ct-presets").textContent = d.error; return; }
+    const names = { general: "General", ship: "Ship", srv: "SRV", foot: "On foot" };
+    $("#ct-presets").textContent = "Binds read from: " + d.presets.map((p) =>
+      `${names[p.context]} ${p.preset || "?"}${p.file ? (p.file.includes("ControlSchemes") ? " (built into the game)" : "") : " (file not found)"}`).join(", ") + ".";
+    const tb = clear($("#ct-missing"));
+    const boards = { flight: "Flight", combat: "Combat", travel: "Maps and travel", srv: "SRV", foot: "On foot" };
+    if (!d.missing.length) tb.append(el("tr", {}, el("td", { colspan: "3" }, "Every control has a keyboard or mouse bind.")));
+    for (const m of d.missing) tb.append(el("tr", {}, el("td", {}, boards[m.group] || m.group), el("td", {}, m.label), el("td", {}, m.why)));
+    $("#ct-clashes").textContent = d.clashes.length
+      ? "Same key on two controls: " + d.clashes.map((c) => `${c.key} (${c.actions.join(" and ")})`).join("; ") + "."
+      : "No two controls share a key in the same place.";
+  }
+  $("#ct-plot").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = ev.target.elements.system.value.trim();
+    if (!name) return;
+    const btn = ev.target.querySelector("button");
+    btn.disabled = true;
+    note("#ct-plot-note", `Plotting ${name} in the galaxy map...`);
+    try {
+      const r = await api("/api/plot", { cmdr: ctCmdr, system: name });
+      note("#ct-plot-note", r.text || r.error, !r.ok);
+    } catch (e) { note("#ct-plot-note", e.message, true); }
+    btn.disabled = false;
+  });
+  $("#ct-target").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = ev.target.elements.target.value.trim();
+    if (!name) return;
+    const btn = ev.target.querySelector("button");
+    btn.disabled = true;
+    note("#ct-target-note", `Looking for ${name} in the Navigation panel...`);
+    try {
+      const r = await api("/api/target", { cmdr: ctCmdr, target: name });
+      note("#ct-target-note", r.text || r.error, !r.ok);
+    } catch (e) { note("#ct-target-note", e.message, true); }
+    btn.disabled = false;
+  });
+  loaders.controls = () => { ctLast = ""; loadControls(); };
+  loaders.hotkeys = () => { loadBindsCheck(); loadPadSettings(); };
+  setInterval(() => { if ($("#v-controls").classList.contains("on")) loadControls(); }, 1000);
+
+  // --------------------------------------------------------------- voice ---
+  // Voice settings (stand-alone app only). Rebuilt when the server's answer changes; edits post at once.
+  let voLast = "";
+  const MODES = [["speak", "Speak"], ["quiet", "Keep quiet"], ["off", "Ignore"]];
+  async function saveVoice(changes) {
+    try { showVoice(await api("/api/voice", changes)); } catch (e) { $("#vo-line").textContent = e.message; }
+  }
+  function showVoice(d) {
+    if (d.available === false) {
+      $("#vo-line").textContent = d.text;
+      $("#vo-controls").hidden = true;
+      return;
+    }
+    $("#vo-controls").hidden = false;
+    const s = d.settings;
+    const names = { windows: "Windows voices", edge: "Microsoft Edge voices" };
+    $("#vo-line").textContent = (s.enabled ? "Speaking with " + names[d.engine] + "." : "Not speaking: tick Speak to turn it on.") +
+      (d.speaking ? ` Saying: "${d.speaking}"` : "") +
+      (!d.engines.edge && s.engine !== "windows" ? " Edge voices need the edge-tts package, so Windows voices are used." : "") +
+      (d.error ? ` Last problem: ${d.error}` : "");
+    const sig = JSON.stringify([s, d.engine, d.voices, d.reactions]);
+    if (sig !== voLast) {
+      voLast = sig;
+      $("#vo-on").checked = !!s.enabled;
+      $("#vo-engine").value = s.engine;
+      const sel = clear($("#vo-voice"));
+      sel.append(el("option", { value: "" }, "Default"));
+      for (const v of d.voices[d.engine] || []) sel.append(el("option", { value: v }, v));
+      sel.value = (d.voices[d.engine] || []).includes(s.voice) ? s.voice : "";
+      $("#vo-rate").value = s.rate;
+      $("#vo-vol").value = s.volume;
+      const tb = clear($("#vo-events"));
+      for (const r of d.reactions) {
+        const pick = el("select", { "aria-label": r.label, onchange: () => saveVoice({ events: { [r.key]: pick.value } }) },
+          ...MODES.map(([v, t]) => el("option", { value: v }, t + (v === r.default ? " (default)" : ""))));
+        pick.value = r.mode;
+        tb.append(el("tr", {}, el("td", {}, r.label), el("td", {}, pick)));
+      }
+    }
+    const log = clear($("#vo-log"));
+    if (!d.log.length) log.append(el("li", {}, "Nothing yet. Lines appear here as things happen in the game."));
+    for (const l of d.log) {
+      const when = new Date(l.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const tag = l.mode === "speak" ? (l.spoken ? "said" : "voice off") : l.mode === "quiet" ? "kept quiet" : "ignored";
+      log.append(el("li", {}, el("span", { class: "vo-mode" }, tag),
+        `${when} ${l.cmdr ? l.cmdr + ": " : ""}${l.text}`));
+    }
+  }
+  async function loadVoice() {
+    try { showVoice(await api("/api/voice")); } catch (e) { $("#vo-line").textContent = e.message; }
+  }
+  $("#vo-on").addEventListener("change", (e) => saveVoice({ enabled: e.target.checked }));
+  $("#vo-engine").addEventListener("change", (e) => saveVoice({ engine: e.target.value, voice: "" }));
+  $("#vo-voice").addEventListener("change", (e) => saveVoice({ voice: e.target.value }));
+  $("#vo-rate").addEventListener("change", (e) => saveVoice({ rate: Number(e.target.value) }));
+  $("#vo-vol").addEventListener("change", (e) => saveVoice({ volume: Number(e.target.value) }));
+  $("#vo-test").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try { await api("/api/voice/say", { text: $("#vo-text").value }); } catch (e) { $("#vo-line").textContent = e.message; }
+    setTimeout(loadVoice, 300);
+  });
+  $("#vo-stop").addEventListener("click", async () => { try { await api("/api/voice/stop", {}); } catch (e) { /* shown on next load */ } loadVoice(); });
+  loaders.voice = () => { voLast = ""; liLast = ""; loadVoice(); loadListen(); };
+  setInterval(() => { if ($("#v-voice").classList.contains("on")) loadVoice(); }, 2000);
+
+  // Listening: microphone, push-to-talk and speech to text (stand-alone app only).
+  let liLast = "";
+  async function saveListen(changes) {
+    try { showListen(await api("/api/listen", changes)); } catch (e) { $("#li-line").textContent = e.message; }
+  }
+  async function loadListen() {
+    try { showListen(await api("/api/listen")); } catch (e) { $("#li-line").textContent = e.message; }
+  }
+  function showListen(d) {
+    if (d.available === false) {
+      $("#li-line").textContent = d.text;
+      $("#li-controls").hidden = true;
+      return;
+    }
+    $("#li-controls").hidden = false;
+    const s = d.settings;
+    const missing = [];
+    if (!d.packages.sounddevice) missing.push("sounddevice");
+    if (!d.packages.faster_whisper) missing.push("faster-whisper");
+    const model = d.model.state === "loading" ? " Loading the speech model..." :
+      d.model.state === "failed" ? ` The speech model did not load: ${d.model.error}` : "";
+    $("#li-line").textContent = (missing.length ? `Listening needs the ${missing.join(" and ")} package. ` : "") +
+      (s.enabled ? `Listening: ${d.state}.` : "Not listening: tick Listen to turn it on.") +
+      (d.learning ? " Press the key, mouse button or joystick button you want for push-to-talk..." : "") +
+      model + (d.error ? ` ${d.error}` : "");
+    $("#li-ptt-name").textContent = s.mode === "ptt" ? (s.ptt ? `Button: ${s.ptt.name}` : "No button set") : "";
+    $("#li-learn").hidden = s.mode !== "ptt";
+    $("#li-sens-row").hidden = s.mode !== "auto";
+    const sig = JSON.stringify([s, d.devices, d.models]);
+    if (sig !== liLast) {
+      liLast = sig;
+      $("#li-on").checked = !!s.enabled;
+      $("#li-mode").value = s.mode;
+      const dev = clear($("#li-device"));
+      dev.append(el("option", { value: "" }, "Windows default"));
+      for (const x of d.devices) dev.append(el("option", { value: String(x.id) }, x.name + (x.default ? " (default)" : "")));
+      dev.value = s.device === null ? "" : String(s.device);
+      const md = clear($("#li-model"));
+      for (const m of d.models) md.append(el("option", { value: m.id }, m.label));
+      md.value = s.model;
+      $("#li-sens").value = s.sensitivity;
+    }
+    const lv = s.enabled ? d.level_db : -70;
+    $("#li-level").value = Math.max(-70, Math.min(-10, lv));
+    $("#li-level-db").textContent = s.enabled ? `${Math.round(lv)} dB` : "";
+    const ul = clear($("#li-heard"));
+    if (!d.heard.length) ul.append(el("li", {}, "Nothing heard yet."));
+    for (const h of d.heard) {
+      const when = new Date(h.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      ul.append(el("li", {}, el("span", { class: "vo-mode" }, h.text ? "heard" : "note"),
+        `${when} ${h.text ? '"' + h.text + '" ' : ""}(${h.note})`));
+    }
+  }
+  $("#li-on").addEventListener("change", (e) => saveListen({ enabled: e.target.checked }));
+  $("#li-mode").addEventListener("change", (e) => saveListen({ mode: e.target.value }));
+  $("#li-device").addEventListener("change", (e) => saveListen({ device: e.target.value === "" ? null : Number(e.target.value) }));
+  $("#li-model").addEventListener("change", (e) => saveListen({ model: e.target.value }));
+  $("#li-sens").addEventListener("change", (e) => saveListen({ sensitivity: Number(e.target.value) }));
+  $("#li-learn").addEventListener("click", async () => {
+    try { showListen(await api("/api/listen/learn", {})); } catch (e) { $("#li-line").textContent = e.message; }
+  });
+  setInterval(() => { if ($("#v-voice").classList.contains("on")) loadListen(); }, 500);
+
+  // ------------------------------------------------- live status strip ---
+  // One line under the header from the game state core: what the ship is doing, where, fuel, cargo, route.
+  function stripT(v) { return v === null || v === undefined ? "?" : (Math.round(v * 10) / 10).toString(); }
+  async function loadStrip() {
+    const box = $("#strip");
+    let s;
+    try { s = await api("/api/game/strip"); } catch (e) { s = null; }
+    const stale = !s || !s.commander ||
+      (s.status_age_s === null || s.status_age_s > 900) && (s.journal_age_s === null || s.journal_age_s > 900);
+    if (!s || !s.commander) {
+      box.hidden = true;
+      document.body.classList.remove("has-strip");
+      return;
+    }
+    const item = (k, v, cls) => (v === null || v === undefined || v === "") ? null
+      : el("span", { class: "s-item" }, el("span", { class: "s-k" }, k), el("span", { class: "s-v" + (cls ? " " + cls : "") }, v));
+    const kids = [el("span", { class: "s-state" + (stale ? " s-stale" : "") }, stale ? "Game not running" : (s.state || "Unknown"))];
+    const place = [stationName(s.station) || s.settlement || s.body, s.system].filter(Boolean).join(", ");
+    kids.push(item("At", place));
+    kids.push(item("Ship", s.ship));
+    if (s.fuel_t !== null && s.fuel_t !== undefined) {
+      const low = s.tank_t && s.fuel_t / s.tank_t < 0.25;
+      kids.push(item("Fuel", stripT(s.fuel_t) + (s.tank_t ? " of " + stripT(s.tank_t) : "") + " t", low ? "warn" : ""));
+    }
+    if (s.cargo_t !== null && s.cargo_t !== undefined) kids.push(item("Cargo", s.cargo_t + (s.cargo_cap_t ? " of " + s.cargo_cap_t : "") + " t"));
+    if (s.jump_ly) kids.push(item("Jump", stripT(s.jump_ly) + " ly"));
+    if (s.hull !== null && s.hull !== undefined && s.hull < 0.999) kids.push(item("Hull", Math.round(s.hull * 100) + "%", s.hull < 0.6 ? "bad" : "warn"));
+    if (s.next_system) kids.push(item("Next", s.next_system + (s.next_class ? " (" + s.next_class + ")" : "") +
+      (s.route_left ? ", " + s.route_left + (s.route_left === 1 ? " jump" : " jumps") + " left" : "")));
+    else if (s.destination) kids.push(item("Target", stationName(s.destination)));
+    if (s.target) kids.push(item("Locked", s.target + (s.target_legal ? " (" + s.target_legal + ")" : ""), s.target_legal === "Wanted" ? "warn" : ""));
+    if (!stale && s.screen && s.screen !== "cockpit") kids.push(item("Screen", s.screen));
+    if (s.legal && s.legal !== "Clean") kids.push(item("Legal", s.legal, "warn"));
+    if (!stale) for (const a of Object.values(s.alerts || {})) kids.push(el("span", { class: "s-alert" }, a));
+    clear(box).append(...kids.filter(Boolean));
+    box.hidden = false;
+    document.body.classList.add("has-strip");
+    // the phone's nav bar shows the state; the rest is in its sheet
+    const pill = $("#ios-status");
+    const stt = stale ? "Offline" : (s.state || "Status");
+    $("#ios-status-t").textContent = stt.charAt(0).toUpperCase() + stt.slice(1);
+    pill.classList.toggle("stale", stale);
+    pill.classList.toggle("alert", !stale && (Object.keys(s.alerts || {}).length > 0 || (s.hull !== null && s.hull !== undefined && s.hull < 0.6)));
+  }
+
+  // Back to the EDRC remote: the remote shows this page in a frame over itself and closes it on this message.
+  if (EDRC) {
+    const back = $("#edrc-back");
+    back.hidden = false;
+    back.addEventListener("click", () => {
+      if (window.parent !== window) window.parent.postMessage({ edrc: "close-territory" }, location.origin);
+      else history.back();
+    });
+  }
+
   // -------------------------------------------------------------- start ---
   (async () => {
+    if (!KEY && PHONE) { showPair(""); return; }
     if (!KEY) { setLink(false, "This window has no access key. Open the dashboard from COVAS:NEXT (say 'open the dashboard') or run ed_territory.py dashboard."); return; }
     try {
       const sel = $("#camp-form").elements.strategy;
       ["direct", "dilution", "dilution_then_direct", "election_only", "combat_only", "starve_negative", "quiet_minimum"]
         .forEach((s) => sel.append(el("option", { value: s }, title(s))));
     } catch (e) { /* ignore */ }
+    let tab = "", before = "";
+    try { tab = localStorage.getItem(PAGE_KEY) || ""; before = localStorage.getItem("edt-tab") || ""; } catch (e) { /* ignore */ }
+    const used = !!(tab || before);                  // this window has been open before
+    tab = tab || (before === "setup" ? "" : before);   // older versions kept forcing Setup, so that one was not chosen
+    show($(`.tab[data-tab="${tab}"]`) ? tab : "campaign");
+    if (!used && !PHONE && !EDRC) {
+      try {
+        const su = await api("/api/setup");
+        if (su.app && su.first_run) { show("setup"); api("/api/setup", { action: "seen" }).catch(() => {}); }
+      } catch (e) { /* older host: no setup */ }
+    }
     await loadOverview();
     pollComms();
     setInterval(loadOverview, 6000);
     setInterval(pollComms, 1500);
+    loadStrip();
+    setInterval(loadStrip, 1000);
     setInterval(() => { if ($("#v-campaign").classList.contains("on")) loadPlans(); }, 30000);
-    let tab = "campaign";
-    try { tab = localStorage.getItem("edt-tab") || "campaign"; } catch (e) { /* ignore */ }
-    show($("#v-" + tab) ? tab : "campaign");
+    loadUiKeys();
+    window.addEventListener("focus", loadUiKeys);
   })();
 })();

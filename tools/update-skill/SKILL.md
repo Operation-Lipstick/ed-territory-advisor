@@ -35,7 +35,7 @@ Tell the player in one or two lines:
 
 1. **Get the new files.**
    - `repo_is_git` true: `git pull`. If git reports local changes, stop and tell the player instead of overwriting anything.
-   - `repo_is_git` false: ask, then download `https://github.com/Operation-Lipstick/ed-territory-advisor/archive/refs/heads/main.zip`, unzip it into a new folder, and from now on use that folder. Run `python tools/install.py update-skill` from the new folder at the end so this skill points to it.
+   - `repo_is_git` false: ask, then download `https://github.com/Operation-Lipstick/ed-territory-advisor/releases/latest/download/ED-Territory-Advisor.zip`, unzip it into a new folder, and from now on use that folder. Run `python tools/install.py update-skill` from the new folder at the end so this skill points to it.
 2. **Check:** `python tools/install.py status`. `repo_version` should now equal `latest`.
 3. **Plugin:** `python tools/install.py covas-plugin`. It keeps the player's campaign, squadron link and data. If they use EDMC (`edmc_plugin` true): `python tools/install.py edmc-plugin`, then they restart EDMC themselves.
 4. **Claude skill:** if `claude_skill_folder` is true, `python tools/install.py skill`. Also run `python tools/install.py update-skill` so this skill is current.

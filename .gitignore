@@ -12,6 +12,8 @@ tick.json
 addresses.json
 missions_open.json
 market_cache.json
+bodies.json
+tour.json
 market_snaps.json
 market_prefs.json
 commodity_names.json
@@ -33,6 +35,7 @@ merits_log.json
 seen_events.json
 covas_alive.txt
 *.tmp
+Microsoft/
 
 # this squadron's own server settings (Cloudflare account and database ids); wrangler.example.toml is the template
 server/wrangler.toml

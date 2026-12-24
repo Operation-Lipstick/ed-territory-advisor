@@ -2,6 +2,6 @@ Easiest: let Claude Code install everything (see the README), and it adds this f
 
 By hand: paste the three lines of character-block.txt (in this folder) at the end of your character in COVAS:NEXT > Character, below your own character text. Keep the block exactly as it is, including its first and last lines; the installer finds it by those lines, and updates replace only the block.
 
-Your own character text above it can be anything: name, backstory, tone, humour. The block is kept short on purpose because it is sent with every request; the tool descriptions carry the rest. Works with any AI provider.
+Your own character text above it can be anything: name, backstory, tone, humor. The block is kept short on purpose because it is sent with every request; the tool descriptions carry the rest. Works with any AI provider.
 
 What breaks the advisor: deleting or rewording the block, or adding character text that contradicts it, such as "never use tools", "always answer in detail", "you love war" or "repeat actions until told to stop". See docs/INSTALL.md for the full list.

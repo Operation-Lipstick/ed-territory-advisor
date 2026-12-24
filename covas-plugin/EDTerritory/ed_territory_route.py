@@ -25,6 +25,7 @@ inside each leg. Every answer carries that note.
 """
 from __future__ import annotations
 
+import calendar
 import glob
 import heapq
 import json
@@ -98,7 +99,7 @@ STANDING_EVENTS = ('"event":"Powerplay"', '"event":"PowerplayJoin"', '"event":"P
 
 def _ts(s: Any) -> float:
     try:
-        return time.mktime(time.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+        return float(calendar.timegm(time.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S")))
     except (ValueError, OverflowError):
         return 0.0
 

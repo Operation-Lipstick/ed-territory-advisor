@@ -23,7 +23,7 @@ Look for an existing copy first (a folder named `ed-territory-advisor`, often in
   ```
   git clone https://github.com/Operation-Lipstick/ed-territory-advisor
   ```
-  Without git, ask first, then download `https://github.com/Operation-Lipstick/ed-territory-advisor/archive/refs/heads/main.zip` and unzip it into its own new folder.
+  Without git, ask first, then download `https://github.com/Operation-Lipstick/ed-territory-advisor/releases/latest/download/ED-Territory-Advisor.zip` and unzip it into its own new folder.
 
 Check `covas-plugin/EDTerritory/manifest.json` says version `2.8.0` or newer before going on.
 

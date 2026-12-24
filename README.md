@@ -113,6 +113,10 @@ Typing `/` in comms lists every command, grouped by where it works.
 
 The dashboard's Map page shows the populated galaxy in 3D, coloured by faction or power, with your campaign targets, your route, wars and elections, and amber marks where the advisor recommends you work next. It needs a browser with WebGL and nothing else to install; the first time it offers to fill the whole galaxy from a galaxy dump. What it needs, how to use it and its keys: [docs/MAP.md](docs/MAP.md).
 
+### Trips
+
+The dashboard's Trips tab plans a route of many stops with Spansh (neutron highway, Road to Riches, exobiology, fleet carrier, trade) or the safe route planner, shows it on the map, and with Follow ticked plots each next stop in the game when you arrive. Every stop and the game's own jumps are checked for threat, and on arrival it warns when the next jump is likely behind the star.
+
 ### Live galaxy feed
 
 While COVAS:NEXT runs, the advisor listens to EDDN, the network other players' uploaders send every system arrival to, and keeps the latest influence, states and Powerplay numbers of every populated system it hears. Briefs use it when it is fresher than EDSM (labelled as unverified player reports; the change report, the simulator and campaign results never do), and you are warned when a target changes hands, our or the target faction heads into a conflict, or a system our power controls starts being undermined. Ask "any alerts", "where is Faction X present" or "which Aisling Duval systems are under pressure". Full guide: [docs/LIVE.md](docs/LIVE.md).
@@ -187,6 +191,14 @@ python tools/install.py verify
 
 Settings changes need COVAS:NEXT closed; `install.py` backs up its settings file before each change.
 
+### Territory Advisor app (Windows installer)
+
+The app runs everything on its own, without COVAS:NEXT: the dashboard, the map, voice, the microphone and the advisor AI. Run **TerritoryAdvisor-Setup-<version>.exe**: it brings its own Python and lets you pick the parts (Edge voices, quick Windows voices, microphone and speech model, beta pilot pad), each with what it gives and what you go without. Build it with `python tools/build_installer.py` (needs Inno Setup 6 and Python 3.14 with the optional packages installed).
+
+Without the installer: unzip `ED-Territory-Advisor.zip` (or this repo) and double-click **Install Territory Advisor.cmd**. It needs Python 3.11 or newer from python.org (tick "Add python.exe to PATH"), installs for your Windows user only, adds a Start menu entry and starts the app; its Setup page shows what works and what is missing. It downloads nothing.
+
+The app installs its own updates: when the bar at the top says a new version is out, **Download** and then **Install now** close the app, copy the new files and start it again in about 10 s. Tick **Update by itself** on the Setup page to have new versions download and install on their own while the game is closed. The COVAS:NEXT and EDMC plugins, if you use them too, still update through Claude or `tools/install.py`.
+
 ### COVAS:NEXT plugin by hand
 
 - Download this repo (Code > Download ZIP) and unzip it, or unzip `ED-Territory-Advisor.zip` if someone sent you that.
@@ -245,6 +257,9 @@ Update later with `/plugin marketplace update operation-lipstick`.
 | `covas-plugin/EDTerritory/ed_territory_live.py` | EDDN live feed listener, store, lookups and alerts |
 | `covas-plugin/EDTerritory/ed_territory_dash.py` | Dashboard server (local only) |
 | `covas-plugin/EDTerritory/dashboard/` | Dashboard page, style and script |
+| `covas-plugin/EDTerritory/ed_territory_trip.py` | Trips: Spansh and safe routes followed stop by stop, behind the star warning |
+| `covas-plugin/EDTerritory/ed_territory_navread.py`, `ed_territory_ocr.ps1` | Lock an in-system target by reading the Navigation list on screen |
+| `tools/obscured_experiment.py` | Measures how often the next jump is behind the star, by angle, from the journals |
 | `edmc-plugin/EDTerritory/load.py` | EDMC plugin: logs work for players without COVAS:NEXT, uses the same shared modules |
 | `server/` | Squadron sync server (Cloudflare Worker and D1 schema) |
 | `docs/SIMULATOR.md` | Simulator guide and file formats |
