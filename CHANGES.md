@@ -2,6 +2,10 @@
 
 What changed in each version and why. Newest first.
 
+## Unreleased
+
+- **The Territory iPhone app pairs with the advisor itself.** It no longer needs EDRC or Tailscale, or a link pasted by hand. Settings, Phone shows a code; the app scans it, and you approve the number the phone shows. The code works once and for 10 minutes. Phone and PC sign every connection with a key that is only in the code, and everything between them is encrypted (ECDH P-256, AES-256-GCM), so the pairing service passes on what it cannot read, change or repeat. The PC keeps its own list of approved phones and can remove one or all. Setup, updates and pairing stay on the PC (`ed_territory_link.py`, `ed_territory_qr.py`, `server/link`).
+
 ## 2.12.0: new menus, trip history, Galaxy and system view, the stand-alone app
 
 - **Updates come only from verified releases.** The update bar used to take whatever was on the main branch. It now reads GitHub's newest release, which must be locked (its tag and files can never change after publishing), and the download must match the SHA-256 GitHub recorded, or it is thrown away. Updating from 2.11.3 or older still goes the old way, once.

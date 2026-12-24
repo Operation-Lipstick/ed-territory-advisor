@@ -26,6 +26,9 @@
   }
   if (PHONE) document.documentElement.classList.add("phone");
   if (EDRC) document.documentElement.classList.add("edrc");
+  // In the Territory iPhone app's own link the page has no web server: modules and reloads go through the app's page.
+  const load = (path) => (window.EDT_MODULE ? window.EDT_MODULE(path) : import(BASE + path));
+  const again = () => (window.EDT_RELOAD ? window.EDT_RELOAD() : location.reload());
 
   // ---------------------------------------------------------- helpers ---
   const $ = (s, r = document) => r.querySelector(s);
@@ -576,7 +579,7 @@
     if (d.rows.some((r) => r.checking) && $("#v-setup").classList.contains("on")) suTimer = setTimeout(loadSetup, 2000);
   }
   loaders.setup = loadSetup;
-  loaders.phone = () => loadPhone(true);
+  loaders.phone = () => { loadPhone(true); loadLink(); };
   $("#su-recheck").addEventListener("click", () => setupAct({ action: "recheck" }, "Checked again."));
   $("#su-done").addEventListener("click", () => setupAct({ action: "done" }, "Setup finished. This page stays under Settings."));
 
@@ -855,7 +858,7 @@
     loadLive();
     loadPilot();
     if (sysMap) return;
-    sysMap = import(BASE + "/map/sysmap.js").then((m) => m.mount($("#pl-map"), { key: KEY }))
+    sysMap = load("/map/sysmap.js").then((m) => m.mount($("#pl-map"), { key: KEY }))
       .catch((err) => { sysMap = null; $("#pl-map").textContent = "The system map could not load: " + err.message; });
   };
   setInterval(() => { if ($("#v-pilot").classList.contains("on")) loadPilot(); }, 2000);
@@ -890,7 +893,7 @@
     setLink(o.covas);
     // A window left open across a COVAS:NEXT restart keeps the old page while the
     // new version answers on the same port. Reload once so the page matches it.
-    if (o.version && pageVersion && o.version !== pageVersion) { location.reload(); return; }
+    if (o.version && pageVersion && o.version !== pageVersion) { again(); return; }
     if (o.version && !pageVersion) pageVersion = o.version;
     $("#ver").textContent = "v" + o.version;
     renderCampaign(o);
@@ -2871,7 +2874,7 @@
   let mapInst = null;
   loaders.map = () => {
     if (mapInst) return;
-    mapInst = import(BASE + "/map/map.js").then((m) => m.mount($("#map-root"), { embedded: true, key: KEY }))
+    mapInst = load("/map/map.js").then((m) => m.mount($("#map-root"), { embedded: true, key: KEY }))
       .catch((err) => { mapInst = null; $("#map-root").textContent = "The map could not load: " + err.message; });
   };
   $("#map-root").addEventListener("edmap:action", (e) => {
@@ -3280,6 +3283,52 @@
     setClosed(closed, false, true);                                      // no slide on page load
   }
 
+  // Settings, Phone: the Territory iPhone app over the advisor's own encrypted link (ed_territory_link).
+  let lkEnd = 0, lkTimer = 0;
+  async function linkAct(body, okText) {
+    try { const r = await api("/api/link", body); note("#lk-note", r.note || okText || ""); await loadLink(); return r; }
+    catch (e) { note("#lk-note", e.message, true); return null; }
+  }
+  function drawCode(rows) {
+    const n = rows.length, ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
+    svg.setAttribute("viewBox", `-4 -4 ${n + 8} ${n + 8}`); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Pairing code");
+    svg.setAttribute("shape-rendering", "crispEdges");
+    p.setAttribute("d", rows.map((r, y) => [...r].map((v, x) => (v === "1" ? `M${x} ${y}h1v1h-1z` : "")).join("")).join(""));
+    svg.append(p); clear($("#lk-qr")).append(svg);
+  }
+  function hideCode() { lkEnd = 0; document.body.classList.remove("showing-code"); clear($("#lk-qr")); $("#lk-code").hidden = true; }
+  async function loadLink() {
+    clearTimeout(lkTimer);
+    let d;
+    try { d = await api("/api/link"); } catch (e) { note("#lk-line", e.message); $("#lk-show").hidden = true; return; }
+    const ok = d.phones.filter((p) => p.approved), wait = d.phones.filter((p) => !p.approved);
+    note("#lk-line", wait.length ? "A phone is waiting for you. Approve it only if this number is on your own phone." : !ok.length ? "No phone is paired."
+      : `${ok.length === 1 ? "1 phone is" : `${ok.length} phones are`} paired.${d.online ? "" : " Connecting to the pairing service."}`);
+    if (d.note) note("#lk-note", d.note);
+    const ul = clear($("#lk-phones"));
+    for (const p of [...wait, ...ok]) {
+      ul.append(el("li", {}, el("span", { class: "lk-num" }, p.code), el("span", { class: "p-meta" }, p.approved ? (p.online ? "connected now" : "paired") : "wants to pair",
+        p.made ? `, since ${new Date(p.made).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""),
+        el("span", { class: "p-ops" }, p.approved ? null : el("button", { class: "btn small", type: "button", onclick: () => { hideCode(); linkAct({ action: "approve", id: p.id }, "Approved. The phone opens the advisor by itself."); } }, "Approve"),
+          el("button", { class: "btn small ghost", type: "button", onclick: () => linkAct({ action: "remove", id: p.id }, "Removed.") }, p.approved ? "Remove" : "Refuse"))));
+    }
+    $("#lk-all").hidden = !d.phones.length;
+    if (wait.length || (lkEnd && Date.now() > lkEnd)) hideCode();
+    if (lkEnd) $("#lk-left").textContent = `It works once, for ${Math.max(1, Math.round((lkEnd - Date.now()) / 60000))} more minutes.`;
+    if ($("#v-phone").classList.contains("on")) lkTimer = setTimeout(loadLink, 2000);
+  }
+  $("#lk-show").addEventListener("click", async () => {
+    $("#lk-show").disabled = true; note("#lk-note", "Making a code.");
+    const r = await linkAct({ action: "code" });
+    if (r && r.qr) { drawCode(r.qr); lkEnd = Date.now() + r.seconds * 1000; $("#lk-code").hidden = false; document.body.classList.add("showing-code"); loadLink(); }
+    $("#lk-show").disabled = false;
+  });
+  let lkSure = 0;
+  $("#lk-all").addEventListener("click", () => {
+    if (Date.now() - lkSure > 5000) { lkSure = Date.now(); note("#lk-note", "Press again to remove every phone."); return; }
+    lkSure = 0; hideCode(); linkAct({ action: "removeall" }, "Every phone is removed.");
+  });
+
   // Settings, Phone: phone access (switched on and off on the PC; a code pairs each phone).
   async function loadPhone(check) {
     let d;
@@ -3580,7 +3629,7 @@
   }
 
   // Back to the EDRC remote: the remote shows this page in a frame over itself and closes it on this message.
-  if (EDRC) {
+  if (EDRC && !window.EDT_LINK) {
     const back = $("#edrc-back");
     back.hidden = false;
     back.addEventListener("click", () => {

@@ -739,8 +739,32 @@
 
     <section class="view" id="v-phone">
       <h1 class="vh">Phone</h1>
-      <div class="block" id="ph-block">
-        <h2>Phone <small>this dashboard on your iPhone, over your own Tailscale network</small></h2>
+      <div class="block" id="lk-block">
+        <h2>Territory app <small>the advisor on your iPhone, from anywhere</small></h2>
+        <p class="ct-line" id="lk-line" role="status"></p>
+        <ul class="su-rows lk-phones" id="lk-phones"></ul>
+        <div class="inline">
+          <button class="btn" type="button" id="lk-show">Show pairing code</button>
+          <button class="btn ghost" type="button" id="lk-all" hidden>Remove every phone</button>
+          <span class="note" id="lk-note" role="status"></span>
+        </div>
+        <div class="lk-code" id="lk-code" hidden>
+          <div class="lk-qr" id="lk-qr"></div>
+          <div>
+            <ol class="ph-steps">
+              <li>On the iPhone, open the Territory app and tap Scan pairing code.</li>
+              <li>Point it at this code.</li>
+              <li>The phone shows a number. When the same number shows here, press Approve.</li>
+            </ol>
+            <p class="note" id="lk-left"></p>
+          </div>
+        </div>
+        <p class="note">Everything between phone and PC is encrypted with a key that is only in this code. The pairing service in
+          between passes on what it cannot read. A paired phone can use the advisor as you do, plotting routes and pressing
+          controls included, so remove a phone you no longer have.</p>
+      </div>
+      <details class="block" id="ph-block">
+        <summary>Any phone browser, over your own Tailscale network</summary>
         <p class="ct-line" id="ph-line" role="status"></p>
         <div class="inline">
           <button class="btn" type="button" id="ph-toggle" hidden>Turn phone access on</button>
@@ -755,7 +779,7 @@
           <li>In Safari, tap Share, then Add to Home Screen. It then opens like an app and stays paired.</li>
           <li>Hold the mic button to talk to your ship; tick Speak here to hear replies on the phone.</li>
         </ol>
-      </div>
+      </details>
     </section>
 
     <section class="view" id="v-log">

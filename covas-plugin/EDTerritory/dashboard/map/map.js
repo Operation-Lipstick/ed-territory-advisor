@@ -486,7 +486,7 @@ function createMap(root, opts) {
   // for the same key (a rebuild, or a new focus faction) wins over an older one.
   function ensureWorker() {
     if (worker) return;
-    worker = new Worker(ROOT + '/map/surface-worker.js');
+    worker = new Worker(window.EDT_WORKER || ROOT + '/map/surface-worker.js');
     worker.onmessage = (ev) => {
       const m = ev.data;
       if (m.done) return;

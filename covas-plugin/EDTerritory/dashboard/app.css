@@ -732,6 +732,14 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
 .pair-box p { line-height: 1.45; }
 .pair-form { display: flex; gap: 8px; margin: 14px 0 6px; }
 .pair-form input { flex: 1; min-width: 0; font: 24px var(--mono); letter-spacing: 0.3em; text-align: center; }
+body.showing-code .scan { display: none; }   /* no scan lines across the code a camera has to read */
+.lk-code { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; margin: 16px 0; }
+.lk-code[hidden] { display: none; }
+.lk-qr svg { display: block; width: 260px; height: 260px; background: #fff; }
+.lk-phones li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 0; border-top: 1px solid var(--line-faint); }
+.lk-num { font: 22px var(--mono); color: var(--text-hi); letter-spacing: 0.08em; }
+.lk-phones .p-ops { margin-left: auto; }
+#ph-block summary { cursor: pointer; padding: 6px 0; }
 .ph-code { font: 18px var(--mono); color: var(--text-hi); }
 .ph-url { font-family: var(--mono); color: var(--blue); overflow-wrap: anywhere; user-select: all; }
 .ph-url:empty { display: none; }

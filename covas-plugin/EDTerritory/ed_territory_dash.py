@@ -54,7 +54,9 @@ import ed_territory_bodies as tbodies
 import ed_territory_pilot as tpilot
 import ed_territory_sense as tsense
 import ed_territory_pad as tpad
+import ed_territory_link as tlink
 import ed_territory_phone as tphone
+import ed_territory_qr as tqr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(HERE, "dashboard")
@@ -272,6 +274,7 @@ class Dashboard:
         self._sim_lock = threading.Lock()
         self.map_cache = tmap.SnapshotCache(self.data_dir)
         tactive.DATA_DIR = self.data_dir
+        self.link = tlink.Link(self.data_dir, lambda: (self.port, self.token), say=self._link_say)   # the iPhone app
         self.phone = tphone.Phone(self.data_dir)   # off until the player turns it on (Setup tab)
         self.seeder = tseed.Seeder(self.data_dir)
 
@@ -342,6 +345,7 @@ class Dashboard:
             s.on_journal.append(self.trips.on_journal)
             s.on_journal.append(self.routes.on_journal)
         self.routes.start()
+        self.link.start()                      # only when a phone was paired before
         return self
 
     def _trip_say(self, text: str, key: str = "trip") -> None:
@@ -364,6 +368,31 @@ class Dashboard:
         except ttrip.TripError as e:
             return {"error": str(e)}
 
+    def _link_say(self, text: str) -> None:
+        self.comms.add("phone", text)
+        if self.voice:
+            try:
+                self.voice.say("A phone wants to pair with the advisor.")
+            except Exception:  # noqa: BLE001
+                pass
+
+    def link_action(self, body: dict) -> dict:
+        """Settings, Phone, on this PC only: show a pairing code, approve a phone, remove one or all."""
+        a, pid = _clean(body.get("action"), 12), body.get("id")
+        try:
+            if a == "code":
+                c = self.link.code()
+                return {"ok": True, "qr": tqr.rows(c["text"]), "text": c["text"], "seconds": c["seconds"]}
+            if a in ("approve", "remove"):
+                return getattr(self.link, a)(pid)
+            if a == "removeall":
+                return self.link.remove_all()
+        except tlink.LinkError as e:
+            return {"error": "The pairing ended. Show a new code." if str(e) == "gone" else str(e)}
+        except OSError as e:
+            return {"error": str(e)[:200]}
+        return {"error": "bad request"}
+
     def routes_action(self, body: dict) -> dict:
         """The Trips page: plot a past route or a favourite again, star, name, or change what a route was for."""
         a, cmdr = _clean(body.get("action"), 20), _clean(body.get("cmdr"), 40) or None
@@ -385,6 +414,7 @@ class Dashboard:
         another process, the stand-alone app); the plans watcher always stops."""
         if getattr(self, "_stop", None):
             self._stop.set()
+        self.link.stop()
         if self.server:
             self.server.shutdown()
             self.server.server_close()
@@ -1213,6 +1243,8 @@ def _make_handler(dash: Dashboard):
             if path == "/api/voice":
                 return dash.voice.status() if dash.voice else {
                     "available": False, "text": "Voice runs in the Territory Advisor app (not inside COVAS:NEXT or EDMC)."}
+            if path == "/api/link":
+                return self._local() and dash.link.status() or {"error": "Pairing is done on the PC."}
             if path == "/api/phone":
                 return dict(dash.phone.status(dash.port, check=q.get("check") == "1"), here=self._local(),
                             talk=bool(dash.ears))
@@ -1374,6 +1406,8 @@ def _make_handler(dash: Dashboard):
                 if not re.fullmatch(r"-?\d{1,20}", str(body.get("id"))):
                     return {"error": "bad request"}
                 return tactive.hide_build(body["id"], bool(body.get("hide")), dash.data_dir)
+            if path == "/api/link":
+                return dash.link_action(body) if self._local() else {"error": "Pairing is done on the PC."}
             if path == "/api/phone":
                 action = _clean(body.get("action"), 10)
                 if action == "code":
