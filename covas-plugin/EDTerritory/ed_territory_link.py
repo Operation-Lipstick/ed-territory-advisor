@@ -47,15 +47,15 @@ MAX_WAITING = 40                   # requests one phone may have open
 # and its codes, updates, changing Setup, key binds and the virtual pad, recording, map downloads, and goals for the pilot,
 # which start a Claude session on this PC.
 MAY_GET = frozenset("/api/" + x for x in """
-    active bodies bodies/goto bodies/tour builds commands comms controls controls/binds game/danger game/state game/stations game/strip
+    active bodies bodies/goto bodies/tour builds commands comms controls controls/binds find game/danger game/state game/stations game/strip
     learnings listen live/alerts live/faction live/power live/region log map/bookmarks map/colors map/faction map/history map/power
     map/recs map/region map/region/system map/route map/saferoute map/seed map/snapshot map/system map/team market/best
     market/commodities market/commodity market/material market/station market/stations market/system missions overview pilot
-    pilot/live pilot/map pilot/settings plans playbook pp_learning report routes setup squadron system sysview trip uikeys voice
+    pilot/live pilot/map pilot/settings plans playbook pp_learning report routes setup squadron sysinfo system sysview trip uikeys voice
     """.split())
 MAY_POST = frozenset("/api/" + x for x in """
     active/plot builds campaign changes command controls/press goal listen log map/ask map/bookmarks map/color map/plot
-    map/saferoute market/carriers market/compare market/radius market/sell_at phone/talk pilot/mode pilot/order pilot/rule plans
+    map/saferoute market/carriers market/compare market/radius market/sell_at phone/talk pilot/mode pilot/order pilot/rule pilot/vision plans
     plot powerplay pp_learning routes simulate squadron target targets trip voice voice/say voice/stop
     """.split())
 PATH = re.compile(r"^/[A-Za-z0-9._~/-]{0,200}$")

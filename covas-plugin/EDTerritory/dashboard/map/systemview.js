@@ -433,7 +433,9 @@ export function openSystemView(root, opts) {
     map.belts.forEach((b) => { b.pick = { belt: b }; });
     title.textContent = d.name;
     msg.textContent = d.bodies.length ? '' : d.note; msg.hidden = !msg.textContent;
-    pick(null); fit();
+    fit();
+    const it = opts.pick && map.items.find((x) => (x.s || x.b).name === opts.pick);
+    if (it) { centre(it); pick(it); } else pick(null);
   }
   function close() { alive = false; window.removeEventListener('keydown', onKey, true); size.disconnect(); box.remove(); opts.close(); }
   load(false);

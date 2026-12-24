@@ -14,6 +14,7 @@ Standard library only, so it runs inside COVAS:NEXT.
 from __future__ import annotations
 
 import colorsys
+import gzip
 import json
 import math
 import os
@@ -332,17 +333,63 @@ class SnapshotCache:
             conn.close()
 
     def full(self) -> bytes:
+        """The whole map. A copy that is only getting old, or the one kept on disk from the last run, is handed over at
+        once and rebuilt behind it: building reads the whole database, up to minutes on a busy disk, and the page fetches
+        what changed since its copy anyway."""
+        ep = self._epoch_now()
+        if not self.body:
+            self._from_disk(ep)
+        body = self.body
+        if body and ep == self.epoch and time.time() - self.built <= self.ttl:
+            return body
+        if body and ep == self.epoch and time.time() - self.built < self.KEEP_S:
+            if self.lock.acquire(blocking=False):     # one rebuild at a time
+                def again() -> None:
+                    try:
+                        self._build()
+                    finally:
+                        self.lock.release()
+                threading.Thread(target=again, daemon=True, name="ed-territory-map").start()
+            return body
         with self.lock:
-            ep = self._epoch_now()
-            if not self.body or time.time() - self.built > self.ttl or ep != self.epoch:
-                snap = snapshot(self.data_dir)
-                self.body = json.dumps(snap, separators=(",", ":")).encode("utf-8")
-                self.epoch, self.built = snap["epoch"], time.time()
+            if not self.body or ep != self.epoch or time.time() - self.built > self.ttl:
+                self._build()
             return self.body
+
+    def _build(self) -> None:
+        snap = snapshot(self.data_dir)
+        self.body = json.dumps(snap, separators=(",", ":")).encode("utf-8")
+        self.epoch, self.built = snap["epoch"], time.time()
+        try:
+            path = self._path()
+            with gzip.open(path + ".tmp", "wb", compresslevel=5) as fh:
+                fh.write(json.dumps({"v": self.V, "epoch": self.epoch, "built": self.built}).encode() + b"\n" + self.body)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass                                      # only a quicker start is lost
+
+    KEEP_S = 2 * 86400.0
+    V = 1
+
+    def _path(self) -> str:
+        return os.path.join(os.path.dirname(live.db_path(self.data_dir)), "map_snapshot.gz")
+
+    def _from_disk(self, epoch: str) -> None:
+        try:
+            with gzip.open(self._path(), "rb") as fh:
+                head = json.loads(fh.readline(1000))
+                if head.get("v") == self.V and head.get("epoch") == epoch and 0 <= time.time() - float(head["built"]) < self.KEEP_S:
+                    self.body, self.epoch, self.built = fh.read(), epoch, float(head["built"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError):
+            pass
 
     def clear(self) -> None:
         with self.lock:
             self.body = b""
+            try:
+                os.remove(self._path())
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------- details ---

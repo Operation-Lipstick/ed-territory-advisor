@@ -52,7 +52,26 @@
 
   function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); return n; }
 
+  // The page asks some things every second or two. While an answer is on its way, asking again waits for that one, so a
+  // slow moment on the PC never fills the browser's few connections with the same question.
+  const flying = new Map();
   async function api(path, body) {
+    if (body !== undefined) {
+      try { return await askPc(path, body); } finally { flying.clear(); }     // what was asked before a change is out of date
+    }
+    if (!flying.has(path)) { const r = inTurn(path); flying.set(path, r); r.catch(() => {}).then(() => { if (flying.get(path) === r) flying.delete(path); }); }
+    return structuredClone(await flying.get(path));
+  }
+  // Questions the PC passes on to outside sites can take ten seconds. A browser has six connections to one place, so these
+  // get three at most and the map, the search and the ship's status always have the others.
+  const SLOW = /^\/api\/(active|builds|missions|market\/|system\?|live\/)/, line = [];
+  let slowNow = 0;
+  async function inTurn(path) {
+    if (!SLOW.test(path)) return askPc(path);
+    if (slowNow >= 3) await new Promise((go) => line.push(go)); else slowNow += 1;
+    try { return await askPc(path); } finally { const go = line.shift(); if (go) go(); else slowNow -= 1; }
+  }
+  async function askPc(path, body) {
     const opts = { headers: { "X-ED-Key": KEY } };
     if (body !== undefined) {
       opts.method = "POST";
@@ -141,6 +160,7 @@
   const loaders = {};
   // The side menu holds the groups; the bar at the top of the page holds the group's pages.
   const lastIn = {};
+  const ALONE = new Set($$(".grp").map((g) => g.dataset.grp).filter((g) => $$(`.tab[data-grp="${g}"]`).length === 1));
   const PAGE_KEY = "edt-page";   // the page to come back to, whenever this window loads again
   function show(tab) {
     const btn = $(`.tab[data-tab="${tab}"]`);
@@ -148,7 +168,9 @@
     if (grp) lastIn[grp] = tab;
     $$(".grp").forEach((b) => b.classList.toggle("on", b.dataset.grp === grp));
     $$(".fav").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
-    $$(".tab").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.hidden = b.dataset.grp !== grp; });
+    $$(".tab[data-tab]").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.hidden = b.dataset.grp !== grp; });
+    const solo = ALONE.has(grp);                  // a section with one page needs no page bar
+    $("#pages").hidden = solo; $(".main").classList.toggle("solo", solo && tab !== "market"); $(".main").scrollTop = 0;
     $$(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + tab));
     try { localStorage.setItem(PAGE_KEY, tab); } catch (e) { /* ignore */ }
     document.body.classList.toggle("map-on", tab === "map");
@@ -162,6 +184,9 @@
   // its large title scrolls away, and the ship status in a sheet from the state at the right of the nav bar.
   const IOS_ICONS = {
     advisor: '<path d="M6 21V4h11l-2.5 4L17 12H6"/>',
+    missions: '<path d="M5 4h14v16H5zM8.5 9h7M8.5 12.5h7M8.5 16h4"/>',
+    markets: '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>',
+    galaxy: '<circle cx="12" cy="12" r="2"/><ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(-28 12 12)"/>',
     game: '<path d="M12 3l7 17-7-4-7 4z"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
     comms: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
@@ -175,7 +200,7 @@
   }
   for (const g of $$(".tabs .grp")) {
     $("#ios-tabbar").append(el("button", { class: "ios-tab", type: "button", "data-grp": g.dataset.grp, onclick: () => g.click() },
-      iosIcon(g.dataset.grp), el("span", {}, g.textContent)));
+      iosIcon(g.dataset.grp), el("span", {}, g.dataset.short || g.textContent)));
   }
   $("#ios-tabbar").append(el("button", { class: "ios-tab", type: "button", "data-grp": "comms",
     onclick: () => setComms(!document.body.classList.contains("ios-comms")) }, iosIcon("comms"), el("span", {}, "Comms")));
@@ -186,7 +211,7 @@
   }
   function iosMark() {
     const comms = document.body.classList.contains("ios-comms");
-    const cur = $(".tab.on");
+    const cur = $(".tab[data-tab].on");
     const grp = cur ? cur.dataset.grp : "";
     $$(".ios-tab").forEach((b) => {
       const on = comms ? b.dataset.grp === "comms" : b.dataset.grp === grp;
@@ -199,7 +224,7 @@
   }
   // The small title in the nav bar shows once the page's large title has gone under the bars.
   function iosScroll() {
-    const vh = $(".view.on .vh"), bar = $(".subtabs");
+    const vh = $(".view.on .vh"), bar = $(".view.on .subtabs") || ($("#pages").hidden ? $(".top") : $("#pages"));
     const under = vh && bar ? vh.getBoundingClientRect().bottom < bar.getBoundingClientRect().bottom : !vh;
     document.body.classList.toggle("ios-small", under);
   }
@@ -242,7 +267,7 @@
   }
   $("#ios-status").addEventListener("click", () => ($("#ph-sheet").hidden ? openSheet() : closeSheet()));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#ph-sheet").hidden) closeSheet(); });
-  $$(".tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+  $$(".tab[data-tab]").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
   $$(".grp").forEach((g) => g.addEventListener("click", () => {
     const first = $(`.tab[data-grp="${g.dataset.grp}"]`);
     show(lastIn[g.dataset.grp] || (first && first.dataset.tab));
@@ -252,9 +277,9 @@
   // The player's own menu, kept in this browser: the side menu's order ("g:<group>" for a group,
   // "p:<page>" for a page starred into it) and each group's page order. Drag to reorder, or Alt+arrows.
   const MENU_KEY = "edt-menu";
-  const menuNav = $(".tabs"), menuBar = $(".subtabs");
+  const menuNav = $(".tabs"), menuBar = $("#pages");
   const GROUPS = $$(".grp").map((g) => g.dataset.grp);
-  const PAGES = $$(".tab").map((t) => t.dataset.tab);
+  const PAGES = $$(".tab[data-tab]").map((t) => t.dataset.tab);
   const tabOf = (p) => $(`.tab[data-tab="${p}"]`);
   let layout = { side: GROUPS.map((g) => "g:" + g), pages: {} };
   try {
@@ -262,7 +287,8 @@
     if (m && Array.isArray(m.side)) {
       const side = m.side.filter((id, i, a) => a.indexOf(id) === i &&
         ((id.startsWith("g:") && GROUPS.includes(id.slice(2))) || (id.startsWith("p:") && PAGES.includes(id.slice(2)))));
-      GROUPS.forEach((g) => { if (!side.includes("g:" + g)) side.push("g:" + g); });
+      // a section this saved menu has not seen goes after the one it follows by default
+      GROUPS.forEach((g, i) => { if (!side.includes("g:" + g)) side.splice(i ? side.indexOf("g:" + GROUPS[i - 1]) + 1 : 0, 0, "g:" + g); });
       layout = { side, pages: (m.pages && typeof m.pages === "object") ? m.pages : {} };
     }
   } catch (e) { /* ignore */ }
@@ -272,7 +298,7 @@
   }
 
   // Each page button in the top bar gets a star beside it, in one draggable wrapper.
-  $$(".tab").forEach((t) => {
+  $$(".tab[data-tab]").forEach((t) => {
     const w = el("span", { class: "tw", draggable: "true", "data-id": "p:" + t.dataset.tab });
     t.replaceWith(w);
     w.append(t, el("button", { class: "star", type: "button", "data-tab": t.dataset.tab, onclick: () => toggleFav(t.dataset.tab) }));
@@ -291,7 +317,7 @@
       node.dataset.id = id;
       menuNav.insertBefore(node, reset);
       for (const p of starred) {
-        if (tabOf(p).dataset.grp !== g) continue;
+        if (tabOf(p).dataset.grp !== g || ALONE.has(g)) continue;   // it is in the menu already
         const f = el("button", { class: "fav", type: "button", "data-tab": p, "data-grp": g, title: "Starred page", onclick: () => show(p) }, tabOf(p).textContent);
         f.draggable = true;
         f.dataset.id = "p:" + p;
@@ -310,7 +336,7 @@
       s.title = (on ? "Remove " : "Add ") + tabOf(s.dataset.tab).textContent + (on ? " from" : " to") + " the side menu";
       s.setAttribute("aria-label", s.title);
     });
-    const cur = $(".tab.on");
+    const cur = $(".tab[data-tab].on");
     $$(".fav").forEach((b) => b.classList.toggle("on", !!cur && b.dataset.tab === cur.dataset.tab));
   }
   function toggleFav(p) {
@@ -330,9 +356,9 @@
   function readOrder(box) {
     if (box === menuNav) { layout.side = $$(".tabs [data-id]").map((n) => n.dataset.id); saveMenu(); renderSide(); return; }   // starred pages follow their group
     else {
-      const cur = $(".tab.on");
+      const cur = $(".tab[data-tab].on");
       const g = cur && cur.dataset.grp;
-      if (g) layout.pages[g] = $$(".subtabs .tw").map((w) => w.firstChild).filter((t) => t.dataset.grp === g).map((t) => t.dataset.tab);
+      if (g) layout.pages[g] = $$("#pages .tw").map((w) => w.firstChild).filter((t) => t.dataset.grp === g).map((t) => t.dataset.tab);
     }
     saveMenu();
   }
@@ -456,7 +482,7 @@
   const tabHist = [];
   function uiAction(a) {
     if (a === "CycleNextPanel" || a === "CyclePreviousPanel") cycle($$(".tabs .grp"), a === "CycleNextPanel" ? 1 : -1);
-    else if (a === "CycleNextPage" || a === "CyclePreviousPage") cycle($$(".subtabs .tab").filter((t) => !t.hidden), a === "CycleNextPage" ? 1 : -1);
+    else if (a === "CycleNextPage" || a === "CyclePreviousPage") cycle($$("#pages .tab").filter((t) => !t.hidden), a === "CycleNextPage" ? 1 : -1);
     else if (a === "UI_Up") moveFocus("up");
     else if (a === "UI_Down") moveFocus("down");
     else if (a === "UI_Left") moveFocus("left");
@@ -728,9 +754,11 @@
   const fmtGB = (b) => `${(Number(b || 0) / 2 ** 30).toFixed(2)} GB`;
   function renderVideo(v, h, s) {
     const wins = v.windows || [];
+    $("#lv-vision-start").disabled = visionBusy || !!v.wanted;
+    $("#lv-vision-stop").disabled = visionBusy || !v.wanted;
     $("#lv-video-how").textContent = v.running
       ? `watching ${wins.length} game window${wins.length === 1 ? "" : "s"}: ${wins.map((w) => `${w.commander || "pid " + w.pid} ${w.fps} fps`).join(", ")}`
-      : `not running${v.error ? ": " + v.error : ""}`;
+      : v.wanted && !v.error ? "starting" : `${v.wanted ? "not running" : "stopped"}${v.error ? ": " + v.error : ""}`;
     const c = h && h.compass, dis = h && h.disengage;
     clear($("#lv-hud")).append(...(h ? [
       row("Capture", h.error ? h.error : `${h.fps} fps, ${h.client ? h.client.join("x") : "?"}, last frame ${h.age_s} s ago, ${h.buffer_s} s held in memory`),
@@ -738,14 +766,28 @@
         : compassWhy(h, s || {})),
       row("DISENGAGE", dis ? (dis.on ? "showing" : "not showing") : ""),
       row("Glare", h.glare !== undefined ? `${Math.round(h.glare * 100)}% of the view near white` : ""),
-    ] : [row("Window", v.running ? "No game window matched to this commander." : "The video is not running.")]));
+    ] : [row("Window", v.running ? "No game window matched to this commander." : v.wanted ? "Vision has no picture yet." : "Vision is stopped.")]));
     const t = v.training || {};
     const box = $("#lv-train");
     if (document.activeElement !== box) box.checked = !!t.on;
-    $("#lv-train-note").textContent = t.on
-      ? `Recording ${t.fps} frames a second per window. ${fmtGB(t.used)} of ${fmtGB(t.cap)} used; the oldest are deleted past that.`
-      : `The video is held in memory only. Frames are saved to disk when an alert starts, when the compass cannot be found in flight, and while this box is ticked.${t.used ? ` Training frames on disk: ${fmtGB(t.used)}.` : ""}`;
+    $("#lv-train-note").textContent = t.on && !v.running
+      ? "Training frames are recorded only while vision runs."
+      : t.on ? `Recording ${t.fps} frames a second per window. ${fmtGB(t.used)} of ${fmtGB(t.cap)} used; the oldest are deleted past that.`
+      : `While vision runs, the video is held in memory only. Frames are saved to disk when an alert starts, when the compass cannot be found in flight, and while this box is ticked.${t.used ? ` Training frames on disk: ${fmtGB(t.used)}.` : ""}`;
   }
+  let visionBusy = false;
+  async function setVision(on) {
+    visionBusy = true;
+    $("#lv-vision-start").disabled = $("#lv-vision-stop").disabled = true;
+    try {
+      const r = await api("/api/pilot/vision", { on });
+      if (r && r.error) throw new Error(r.error);
+      note("#lv-vision-note", "");
+    } catch (e) { note("#lv-vision-note", e.message, true); }
+    finally { visionBusy = false; loadLive(); }
+  }
+  $("#lv-vision-start").addEventListener("click", () => setVision(true));
+  $("#lv-vision-stop").addEventListener("click", () => setVision(false));
   $("#lv-train").addEventListener("change", async (ev) => {
     try { await api("/api/pilot/live/settings", { training: ev.target.checked }); }
     catch (e) { ev.target.checked = !ev.target.checked; note("#lv-train-note", e.message, true); }
@@ -1159,7 +1201,7 @@
       el("span", { class: "sys-name" }, r.system),
       el("span", { class: "sys-src" + (live ? " live" : "") },
         `Source: ${r.source || "?"}${r.timestamp ? ", " + r.timestamp : ""}`),
-      el("button", { class: "btn sys-mk", type: "button", title: `Open the Marketplace with every market in ${r.system}`,
+      el("button", { class: "btn sys-mk", type: "button", title: `Open Markets with every market in ${r.system}`,
         onclick: () => openSystemMarkets(r.system) }, "Markets in this system")));
 
     const kv = el("dl", { class: "kv" });
@@ -1760,7 +1802,7 @@
           r.threat && el("span", { class: `ms-threat lv-${r.threat.level}`, title: (r.threat.why || []).join("; ") || "Nothing known against you here" }, `${r.threat.level} threat`),
           el("span", { class: "p-ops" },
             el("button", { class: "btn small", type: "button", onclick: () => msRoute(r.system, { purpose: "campaign", what: r.work_for ? `Work for ${r.work_for}` : r.verb }) }, safeCfg().on ? "Safe route" : "Plot route"),
-            el("button", { class: "btn small ghost", type: "button", onclick: () => withMap((m) => m.showSystem(r.system)) }, "Show in Galaxy"),
+            el("button", { class: "btn small ghost", type: "button", onclick: () => withMap((m) => m.showSystem(r.system)) }, "Show on Galaxy Map"),
             el("button", { class: "btn small ghost", type: "button", onclick: () => { $("#sys-form").elements.name.value = r.system; show("system"); scanSystem(r.system); } }, "Brief"))),
         (r.why || []).map((w) => el("p", { class: "p-line" }, w)),
         r.threat && r.threat.why && r.threat.why.length && r.threat.threat >= 10 ? el("p", { class: `p-line ms-threat-why lv-${r.threat.level}` }, `Threat here: ${r.threat.why.join("; ")}.`) : null,

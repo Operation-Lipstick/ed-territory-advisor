@@ -48,6 +48,7 @@ import ed_territory_active as tactive
 import ed_territory_market as tmarket
 import ed_territory_route as troute
 import ed_territory_routes as troutes
+import ed_territory_sysinfo as tsysinfo
 import ed_territory_sysview as tsysview
 import ed_territory_trip as ttrip
 import ed_territory_bodies as tbodies
@@ -87,7 +88,7 @@ MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
 SCENARIO_KEEP = 40   # cached scenarios, so many different system names cannot grow memory without end
-VERSION = "2.12.0"
+VERSION = "2.13.0"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -1211,6 +1212,8 @@ def _make_handler(dash: Dashboard):
                 return dash.trips.status(_clean(q.get("cmdr"), 40) or None) if dash.trips else {"trip": None}
             if path == "/api/routes":
                 return dash.routes.status(_clean(q.get("cmdr"), 40) or None)
+            if path == "/api/sysinfo":
+                return tsysinfo.info(_clean(q.get("name"), 64), dash.data_dir, dash.routes)
             if path == "/api/sysview":
                 return tsysview.view(_clean(q.get("name"), 64), dash.data_dir, fresh=q.get("fresh") == "1")
             if path == "/api/map/route":
@@ -1286,6 +1289,8 @@ def _make_handler(dash: Dashboard):
             if path == "/api/market/station":
                 return tmarket.station(_num(q.get("id"), 1, 1e13, 0), _clean(q.get("system"), 64),
                                        _clean(q.get("station"), 80), dash.data_dir)
+            if path == "/api/find":
+                return tmarket.find(_clean(q.get("q"), 60), _clean(q.get("kind"), 10))
             if path == "/api/market/stations":
                 return tmarket.search_stations(_clean(q.get("q"), 60), dash.data_dir, places=q.get("places") == "1")
             if path == "/api/market/system":
@@ -1333,6 +1338,10 @@ def _make_handler(dash: Dashboard):
                 return tsense.set_training(bool(body.get("training")),
                                            _num(body.get("fps"), 0.2, 10, 2) if body.get("fps") is not None else None,
                                            _num(body.get("gb"), 0.5, 200, 5) if body.get("gb") is not None else None)
+            if path == "/api/pilot/vision":
+                if not isinstance(body.get("on"), bool):
+                    return {"error": "on must be true or false"}
+                return tsense.shared().set_vision(body["on"])
             if path.startswith("/api/pilot/") and path.split("/")[3] in ("mode", "rule", "order", "decision", "look", "goal"):
                 sens = tsense.shared()
                 pilot = sens.pilot
@@ -1358,7 +1367,9 @@ def _make_handler(dash: Dashboard):
                             return {"goal": sens.agent.stop(cmdr)}
                         if pilot.mode(cmdr) != "fly":   # a goal flies: starting one is the player switching to fly
                             pilot.set_mode(cmdr, "fly")
-                        return {"goal": sens.agent.start(cmdr, str(body.get("goal") or ""))}
+                        started = sens.agent.start(cmdr, str(body.get("goal") or ""))
+                        sens.set_vision(True)   # a goal sees the game through the video
+                        return {"goal": started}
                     args = body.get("args") if isinstance(body.get("args"), dict) else {}
                     args = {str(k)[:20]: (v[:600] if isinstance(v, str) else v)
                             for k, v in list(args.items())[:6] if isinstance(v, (int, float, str))}

@@ -518,6 +518,26 @@ def search_stations(q: str, data_dir: str | None = None, places: bool = False) -
             "places": search_places(q, data_dir) if places else []}
 
 
+def find(q: str, kind: str) -> dict:
+    """For the Galaxy Map's search as you type: stations (kind "markets", Ardent) or systems the map lacks (kind
+    "systems", Spansh) whose name starts with q, with their place. One quick question each; the page works out the
+    distances, since it knows where the ship is."""
+    q = (q or "").strip()
+    if len(q) < 3:
+        return {"rows": []}
+    try:
+        if kind == "markets":
+            rows = _get(f"{ARDENT}/search/station/name/{urllib.parse.quote(q)}", 3600)
+            return {"rows": [{"name": _clean(r.get("stationName"), 80), "system": _clean(r.get("systemName"), 64), "type": _type_name(r.get("stationType")),
+                              "pos": [r.get("systemX"), r.get("systemY"), r.get("systemZ")]} for r in rows if isinstance(rows, list)
+                             and r.get("marketId") and not _is_carrier(r.get("stationType"))][:60]}
+        res = _get(f"{SPANSH}/search?q={urllib.parse.quote(q)}", 3600)
+        recs = [r.get("record") or {} for r in (res.get("results") or []) if isinstance(r, dict) and r.get("type") == "system"]
+        return {"rows": [{"name": _clean(r.get("name"), 64), "pos": [r.get("x"), r.get("y"), r.get("z")]} for r in recs if r.get("name")][:30]}
+    except Exception:  # noqa: BLE001
+        return {"rows": []}
+
+
 # -------------------------------------------- systems, planets, sectors ---
 
 SECTOR_RE = re.compile(r"^(.+? sector) [a-z]{2}-[a-z] [a-h]", re.I)
