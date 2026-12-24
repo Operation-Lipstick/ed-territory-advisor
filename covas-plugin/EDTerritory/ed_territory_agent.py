@@ -3,7 +3,7 @@
 Step 4 of the live pilot (2026-12-12). The Pilot tab's Goal box calls start(); this runs
 
     claude -p <brief> --agent <name> --mcp-config <edpilot> --strict-mcp-config
-           --allowedTools mcp__edpilot Read --permission-mode dontAsk --output-format stream-json --verbose
+           --allowedTools mcp__edpilot Read(./**) --permission-mode dontAsk --output-format stream-json --verbose
 
 in the agent's folder. The session sees the game only through the edpilot tool server (ed_territory_pilot_mcp.py),
 which talks to this dashboard and is locked to the one commander, so it can never send to another game. Every line
@@ -94,7 +94,7 @@ class Runner:
             # Files the session may change, relative to its folder: its notes and its manual, nothing else.
             writable = [w for w in (s.get("pilot_agent_writable") or WRITABLE)
                         if isinstance(w, str) and w and ".." not in w and not os.path.isabs(w)]
-            allowed = ["mcp__edpilot", "Read"] + [f"{tool}(./{w})" for w in writable for tool in ("Edit", "Write")]
+            allowed = ["mcp__edpilot", "Read(./**)"] + [f"{tool}(./{w})" for w in writable for tool in ("Edit", "Write")]
             if writable:
                 brief += ("\n\nYou may edit only these files in this folder: " + ", ".join(writable) +
                           ". Add what this goal taught you before you end.")

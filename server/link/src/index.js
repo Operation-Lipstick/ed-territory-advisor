@@ -21,7 +21,7 @@ const MAX_WAITING = 12, MAX_WAITING_EACH = 3, HELLO_MS = 15000;   // connections
 const MAX_REQUEST = 4096, MAX_FRAME = 200_000;
 const NEW_LIMIT = 10, NEW_WINDOW = 10 * 60 * 1000;
 const IDLE_ROOM = 7 * 24 * 3600 * 1000;    // a room without an approved phone is dropped after this
-const HOUR = 3600 * 1000, MAX_HOUR = 1_000_000_000;               // bytes one room may pass in an hour
+const HOUR = 3600 * 1000, MAX_HOUR = 1_000_000_000, KEEP_EVERY = 500_000;               // bytes one room may pass in an hour
 const SAFE = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
   "Strict-Transport-Security": "max-age=31536000" };
 const HOME = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Territory Advisor pairing</title></head>
@@ -95,7 +95,12 @@ export class Limits extends DurableObject {
 }
 
 export class Room extends DurableObject {
-  constructor(ctx, env) { super(ctx, env); this.used = { at: 0, n: 0 }; }
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.used = { at: 0, n: 0 }; this.kept = 0;
+    // The hour's count is stored as it grows: this object leaves memory whenever its room is quiet for a moment.
+    ctx.blockConcurrencyWhile(async () => { this.used = (await ctx.storage.get("used")) || this.used; this.kept = this.used.n; });
+  }
 
   async init(pcHash) {
     await this.ctx.storage.deleteAll();
@@ -205,8 +210,10 @@ export class Room extends DurableObject {
   // The room's hourly allowance, so nobody can use it as a free tunnel.
   over(n) {
     const now = Date.now();
-    if (now - this.used.at > HOUR) this.used = { at: now, n: 0 };
-    return (this.used.n += n) > MAX_HOUR;
+    if (now - this.used.at > HOUR) { this.used = { at: now, n: 0 }; this.kept = -KEEP_EVERY; }
+    this.used.n += n;
+    if (this.used.n - this.kept >= KEEP_EVERY) { this.kept = this.used.n; this.ctx.storage.put("used", { ...this.used }); }
+    return this.used.n > MAX_HOUR;
   }
 
   async webSocketMessage(ws, raw) {

@@ -1024,7 +1024,7 @@ def _make_handler(dash: Dashboard):
         def _local(self) -> bool:
             """The request came from a browser on this PC, not through phone access."""
             host = (self.headers.get("Host") or "").lower()
-            return host in (f"127.0.0.1:{dash.port}", f"localhost:{dash.port}")
+            return host in (f"127.0.0.1:{dash.port}", f"localhost:{dash.port}") and not self.headers.get("X-ED-Phone")
 
         def _origin_ok(self) -> bool:
             origin = self.headers.get("Origin")

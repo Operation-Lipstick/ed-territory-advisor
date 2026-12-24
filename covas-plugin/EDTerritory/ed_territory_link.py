@@ -43,7 +43,21 @@ KEEP_KEYS = 8                      # keys of the newest QR codes no phone has us
 CHUNK = 128 * 1024
 MAX_BODY = 4_000_000               # a hold-to-talk recording, the dashboard's own limit
 MAX_WAITING = 40                   # requests one phone may have open
-REFUSED = {"/api/setup", "/api/update", "/api/phone", "/api/phone/claim", "/api/link"}
+# What a paired phone may ask, and nothing else: a new route is out until it is added here. Left out on purpose: pairing
+# and its codes, updates, changing Setup, key binds and the virtual pad, recording, map downloads, and goals for the pilot,
+# which start a Claude session on this PC.
+MAY_GET = frozenset("/api/" + x for x in """
+    active bodies bodies/goto bodies/tour builds commands comms controls controls/binds game/danger game/state game/stations game/strip
+    learnings listen live/alerts live/faction live/power live/region log map/bookmarks map/colors map/faction map/history map/power
+    map/recs map/region map/region/system map/route map/saferoute map/seed map/snapshot map/system map/team market/best
+    market/commodities market/commodity market/material market/station market/stations market/system missions overview pilot
+    pilot/live pilot/map pilot/settings plans playbook pp_learning report routes setup squadron system sysview trip uikeys voice
+    """.split())
+MAY_POST = frozenset("/api/" + x for x in """
+    active/plot builds campaign changes command controls/press goal listen log map/ask map/bookmarks map/color map/plot
+    map/saferoute market/carriers market/compare market/radius market/sell_at phone/talk pilot/mode pilot/order pilot/rule plans
+    plot powerplay pp_learning routes simulate squadron target targets trip voice voice/say voice/stop
+    """.split())
 PATH = re.compile(r"^/[A-Za-z0-9._~/-]{0,200}$")
 QUERY = re.compile(r"^[A-Za-z0-9._~%&=+*,:;'()!-]{0,2000}$")
 ID = re.compile(r"^[0-9a-f]{16}$")
@@ -383,6 +397,9 @@ class Visit:
 
     def run(self, rid: int, r: dict) -> None:
         try:
+            with self.lock:                        # it may have waited in line while the player removed this phone
+                if self.ended:
+                    return
             self.answer(rid, *self.link.ask(r["head"], bytes(r["body"][:r["n"]])))
         except OSError:
             pass                                   # the phone or the service went away
@@ -571,6 +588,7 @@ class Link:
         if v:
             with v.lock:                           # an answer on its way out goes first, none after
                 v.ended = True
+                v.open.clear()
 
     # ------------------------------------------------------------------ the connection ---
     def start(self) -> None:
@@ -692,14 +710,15 @@ class Link:
         if method not in ("GET", "POST") or not PATH.match(path) or not QUERY.match(query) or "//" in path \
                 or any(x in (".", "..") for x in path.split("/")):
             return 400, "application/json", b'{"error": "bad request"}'
-        if path.rstrip("/").lower() in REFUSED and (method == "POST" or path.rstrip("/").lower() == "/api/link"):
+        page = method == "GET" and not path.lower().startswith("/api")      # the dashboard's own files
+        if not page and path not in (MAY_GET if method == "GET" else MAY_POST):
             return 403, "application/json", b'{"error": "That setting stays on the PC."}'
         port, key = self.dash()
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
         try:
             ctype = str(head.get("c") or "application/json")
             c.request(method, path + ("?" + query if query else ""), body=body if method == "POST" else None,
-                      headers={"X-ED-Key": key, **({"Content-Type": ctype} if re.fullmatch(r"[\w.+/;= -]{1,80}", ctype) else {})})
+                      headers={"X-ED-Key": key, "X-ED-Phone": "1", **({"Content-Type": ctype} if re.fullmatch(r"[\w.+/;= -]{1,80}", ctype) else {})})
             r = c.getresponse()
             return r.status, r.getheader("Content-Type") or "application/octet-stream", r.read()
         except ConnectionError:
