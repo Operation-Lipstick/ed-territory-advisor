@@ -188,7 +188,7 @@ def _voice_row(dash) -> dict:
     if not have:
         return dict(row, state="warn", text="No voice engine works on this PC.")
     if not (st.get("settings") or {}).get("enabled"):
-        return dict(row, state="optional", text=f"Off. {' and '.join(have)} are ready; tick Speak on the Voice tab "
+        return dict(row, state="optional", text=f"Off. {' and '.join(have)} are ready; tick Speak under Settings, Voice "
                                                 "to hear the game and the advisor.")
     extra = "" if eng.get("edge") else " For the more natural Edge voices, " + _get("Microsoft Edge voices", "edge-tts")
     return dict(row, state="ok", text=f"On, using {st.get('engine')}.{extra}")
@@ -223,12 +223,12 @@ def _mic_row(dash) -> dict:
         return dict(row, state="warn", text="No microphone found.")
     s = st.get("settings") or {}
     if not s.get("enabled"):
-        return dict(row, state="optional", text=f"Off. {len(devs)} microphones found; tick Listen on the Voice tab "
+        return dict(row, state="optional", text=f"Off. {len(devs)} microphones found; tick Listen under Settings, Voice "
                                                 "and set a push-to-talk button.")
     how = "push-to-talk" if s.get("mode", "ptt") == "ptt" else "always listening"
     if how == "push-to-talk" and not s.get("ptt"):
         return dict(row, state="todo", text="On, but no push-to-talk button is set: press Set push-to-talk button "
-                                            "on the Voice tab.")
+                                            "under Settings, Voice.")
     if st.get("error"):
         return dict(row, state="warn", text=f"On ({how}), but: {st['error']}")
     return dict(row, state="ok", text=f"On ({how}), speech to text with {(st.get('model') or {}).get('name')}.")
@@ -383,7 +383,7 @@ def status(dash, app_mode: bool, settings: dict) -> dict:
         r["ms"] = round((time.perf_counter() - t0) * 1000)   # how long each check took, to keep the page quick
         rows.append(r)
     s = load(dash.data_dir)
-    return {"first_run": not s.get("done"), "app": app_mode, "rows": rows,
+    return {"first_run": not (s.get("done") or s.get("seen")), "app": app_mode, "rows": rows,
             "todo": sum(1 for r in rows if r.get("state") == "todo")}
 
 
@@ -438,6 +438,11 @@ def action(dash, app_mode: bool, body: dict, settings_get, settings_save) -> dic
         _binds_cache["t"] = 0.0
         _map_cache["t"] = 0.0
         claude_status(wait=True)
+        return {"ok": True}
+    if a == "seen":              # Setup opened by itself once: never again on its own
+        s = load(d)
+        s["seen"] = True
+        save(d, s)
         return {"ok": True}
     if a == "done":
         s = load(d)

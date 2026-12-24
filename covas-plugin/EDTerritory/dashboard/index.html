@@ -33,7 +33,7 @@
     <div><dt>Location</dt><dd id="ro-system">Unknown</dd></div>
     <div><dt>Station</dt><dd id="ro-station">In space</dd></div>
     <div><dt>Last tick</dt><dd id="ro-tick">Checking</dd></div>
-    <div><dt>Galaxy feed</dt><dd id="ro-feed">Off</dd></div>
+    <div><dt>Live feed</dt><dd id="ro-feed">Off</dd></div>
     <div><dt>Ship link</dt><dd id="ro-link">Offline</dd></div>
   </dl>
 </header>
@@ -57,30 +57,31 @@
 
 <div class="frame">
   <nav class="tabs" aria-label="Sections">
-    <button class="grp on" type="button" data-grp="territory">Territory</button>
-    <button class="grp" type="button" data-grp="nav">Navigation</button>
-    <button class="grp" type="button" data-grp="ship">Ship</button>
-    <button class="grp" type="button" data-grp="app">App</button>
+    <button class="grp on" type="button" data-grp="advisor">Advisor</button>
+    <button class="grp" type="button" data-grp="game">Game</button>
+    <button class="grp" type="button" data-grp="settings">Settings</button>
     <div class="tabs-foot" id="ver"></div>
   </nav>
 
   <main class="main">
     <div class="subtabs" aria-label="Pages">
-      <button class="tab on" type="button" data-grp="territory" data-tab="campaign">Campaign</button>
-      <button class="tab" type="button" data-grp="territory" data-tab="missions">Missions</button>
-      <button class="tab" type="button" data-grp="territory" data-tab="market">Market</button>
-      <button class="tab" type="button" data-grp="territory" data-tab="pp">Powerplay</button>
-      <button class="tab" type="button" data-grp="territory" data-tab="squadron">Squadron</button>
-      <button class="tab" type="button" data-grp="territory" data-tab="sim">Simulator</button>
-      <button class="tab" type="button" data-grp="nav" data-tab="system" hidden>System</button>
-      <button class="tab" type="button" data-grp="nav" data-tab="map" hidden>Map</button>
-      <button class="tab" type="button" data-grp="nav" data-tab="trip" hidden>Trips</button>
-      <button class="tab" type="button" data-grp="nav" data-tab="feed" hidden>Galaxy feed</button>
-      <button class="tab" type="button" data-grp="ship" data-tab="controls" hidden>Controls</button>
-      <button class="tab" type="button" data-grp="ship" data-tab="pilot" hidden>Pilot (beta)</button>
-      <button class="tab" type="button" data-grp="ship" data-tab="voice" hidden>Voice</button>
-      <button class="tab" type="button" data-grp="app" data-tab="log" hidden>Work log</button>
-      <button class="tab" type="button" data-grp="app" data-tab="setup" hidden>Setup</button>
+      <button class="tab on" type="button" data-grp="advisor" data-tab="campaign">Campaign</button>
+      <button class="tab" type="button" data-grp="advisor" data-tab="pp">Powerplay</button>
+      <button class="tab" type="button" data-grp="advisor" data-tab="sim">Simulator</button>
+      <button class="tab" type="button" data-grp="game" data-tab="missions" hidden>Missions</button>
+      <button class="tab" type="button" data-grp="game" data-tab="market" hidden>Marketplace</button>
+      <button class="tab" type="button" data-grp="game" data-tab="map" hidden>Galaxy</button>
+      <button class="tab" type="button" data-grp="game" data-tab="trip" hidden>Trips</button>
+      <button class="tab" type="button" data-grp="game" data-tab="controls" hidden>Ship</button>
+      <button class="tab" type="button" data-grp="game" data-tab="pilot" hidden>Pilot</button>
+      <button class="tab" type="button" data-grp="game" data-tab="system" hidden>Brief</button>
+      <button class="tab" type="button" data-grp="game" data-tab="feed" hidden>Live feed</button>
+      <button class="tab" type="button" data-grp="game" data-tab="log" hidden>Work log</button>
+      <button class="tab" type="button" data-grp="settings" data-tab="setup" hidden>Setup</button>
+      <button class="tab" type="button" data-grp="settings" data-tab="hotkeys" hidden>Hotkeys</button>
+      <button class="tab" type="button" data-grp="settings" data-tab="voice" hidden>Voice</button>
+      <button class="tab" type="button" data-grp="settings" data-tab="squadron" hidden>Squadron</button>
+      <button class="tab" type="button" data-grp="settings" data-tab="phone" hidden>Phone</button>
     </div>
 
     <!-- CAMPAIGN -->
@@ -153,7 +154,7 @@
 
     <!-- MISSIONS -->
     <section class="view" id="v-controls">
-      <h1 class="vh">Controls</h1>
+      <h1 class="vh">Ship</h1>
       <p class="note">Each button presses your own key bind in the game. A press brings the game to the front first, and a
         lit button means Status.json shows it switched on. Buttons the game would refuse right now are greyed out, with the
         reason when you point at them. There is no fire button, on purpose.</p>
@@ -172,12 +173,6 @@
         <span class="note" id="ct-target-note" role="status"></span>
       </form>
       <div id="ct-boards"></div>
-      <div class="block">
-        <h2>Binds check</h2>
-        <p class="note" id="ct-presets"></p>
-        <table class="grid"><thead><tr><th>Board</th><th>Control</th><th>Problem</th></tr></thead><tbody id="ct-missing"></tbody></table>
-        <p class="note" id="ct-clashes"></p>
-      </div>
     </section>
 
     <section class="view" id="v-voice">
@@ -333,11 +328,6 @@
         <p id="pl-station" class="pl-line"></p>
       </div>
       <div class="block">
-        <h2>Settings</h2>
-        <label class="check"><input type="checkbox" id="pl-pad"> Turn the ship with the virtual pad when it is installed</label>
-        <p class="note" id="pl-pad-note"></p>
-      </div>
-      <div class="block">
         <h2>Autopilot <small>edgoto and edtour log, today</small></h2>
         <table class="grid"><tbody id="pl-log"></tbody></table>
       </div>
@@ -351,7 +341,7 @@
         <label class="check"><input type="checkbox" id="ms-safe"> Safe routes</label>
         <span class="note" id="ms-note"></span>
       </div>
-      <p class="ms-warn" id="ms-warn" hidden>Safe routes try to avoid enemy factions and powers. They can take more jumps, and safety is not guaranteed: it is space after all. Sometimes there is no way round. Settings are in the map's menu.</p>
+      <p class="ms-warn" id="ms-warn" hidden>Safe routes try to avoid enemy factions and powers. They can take more jumps, and safety is not guaranteed: it is space after all. Sometimes there is no way round. Settings are in the Galaxy page, under Routes.</p>
       <div class="block">
         <h2>Builds <small>colony ships and construction sites: each commodity needed, delivered and left</small></h2>
         <div class="inline">
@@ -384,7 +374,7 @@
 
     <!-- MARKET -->
     <section class="view" id="v-market">
-      <h1 class="vh">Market</h1>
+      <h1 class="vh">Marketplace</h1>
       <div class="ac-cats mk-subtabs" role="tablist" aria-label="Market views">
         <button class="btn small ghost ac-cat" type="button" role="tab" data-mk="location" aria-selected="true">Location</button>
         <button class="btn small ghost ac-cat" type="button" role="tab" data-mk="compare" aria-selected="false">Compare two markets</button>
@@ -468,7 +458,7 @@
 
     <!-- SYSTEM -->
     <section class="view" id="v-system">
-      <h1 class="vh">System</h1>
+      <h1 class="vh">System brief</h1>
       <form id="sys-form" class="inline" autocomplete="off">
         <input name="name" placeholder="System name (empty: where you are)" maxlength="60" class="wide">
         <button class="btn" type="submit">Scan</button>
@@ -483,6 +473,35 @@
     <!-- TRIPS (stand-alone plan Step 3) -->
     <section class="view" id="v-trip">
       <h1 class="vh">Trips</h1>
+      <div class="ac-cats tr-views" role="tablist" aria-label="Trips">
+        <button class="btn small ghost ac-cat" type="button" role="tab" data-tr="history" aria-selected="true">History</button>
+        <button class="btn small ghost ac-cat" type="button" role="tab" data-tr="favs" aria-selected="false">Favourites <span class="ac-n" id="tr-nfav"></span></button>
+        <button class="btn small ghost ac-cat" type="button" role="tab" data-tr="plan" aria-selected="false">Plan a trip</button>
+      </div>
+      <p class="tr-now" id="tr-now" hidden></p>
+      <p class="note" id="tr-note" role="status"></p>
+
+      <div id="tr-history" role="tabpanel">
+        <div class="inline">
+          <label for="tr-cmdr">Commander</label>
+          <select id="tr-cmdr"></select>
+          <input id="tr-find" placeholder="Find a system, station or mission" maxlength="60" class="wide">
+        </div>
+        <div class="ac-cats" id="tr-cats" role="group" aria-label="What the trip was for"></div>
+        <ol class="plans ms-rows tr-rows" id="tr-rows"></ol>
+        <button class="btn ghost" type="button" id="tr-more" hidden>Show older trips</button>
+      </div>
+
+      <div id="tr-favs" role="tabpanel" hidden>
+        <form class="inline" id="tr-add" autocomplete="off">
+          <label for="tr-add-name">Add a system</label>
+          <input id="tr-add-name" name="system" maxlength="64" placeholder="system name" spellcheck="false">
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <ol class="plans ms-rows tr-rows" id="tr-favrows"></ol>
+      </div>
+
+      <div id="tr-plan" role="tabpanel" hidden>
       <p class="note">A route of many stops from Spansh, or the safe route planner, followed stop by stop. With Follow on,
         the next stop is plotted in the game a few seconds after you arrive at one. Stops with work to do (bodies to scan,
         stations to trade at) wait for Plot next. Every stop and the game's own jumps are checked for threat.</p>
@@ -527,7 +546,8 @@
           <button class="btn" type="button" id="tp-next">Plot next</button>
           <button class="btn ghost" type="button" id="tp-skip">Skip a stop</button>
           <button class="btn ghost" type="button" id="tp-back">Back a stop</button>
-          <button class="btn ghost" type="button" id="tp-map">Show on map</button>
+          <button class="btn ghost" type="button" id="tp-map">Show in Galaxy</button>
+          <button class="btn ghost" type="button" id="tp-fav">Add to favourites</button>
           <button class="btn ghost" type="button" id="tp-clear">Clear</button>
         </div>
         <table class="grid tp-stops"><thead><tr><th class="num">#</th><th>System</th><th class="num">Jumps</th><th>Threat</th><th>What</th></tr></thead>
@@ -535,11 +555,12 @@
         <h3>Log</h3>
         <ul class="tp-log" id="tp-log"></ul>
       </div>
+      </div>
     </section>
 
     <!-- FEED -->
     <section class="view" id="v-feed">
-      <h1 class="vh">Galaxy feed</h1>
+      <h1 class="vh">Live feed</h1>
       <p class="warn">Live data comes from other players' uploaders through EDDN. It cannot be verified, so use it for awareness, not as proof.</p>
       <div class="block">
         <h2>Status</h2>
@@ -697,6 +718,27 @@
         <span class="note" id="su-note"></span>
       </div>
 
+    </section>
+
+    <section class="view" id="v-hotkeys">
+      <h1 class="vh">Hotkeys</h1>
+      <p class="note">The app presses your own key binds, read from the game. Change a bind in the game's Controls options and
+        it is picked up here. The push-to-talk button is on the Voice page.</p>
+      <div class="block">
+        <h2>Binds check</h2>
+        <p class="note" id="ct-presets"></p>
+        <table class="grid"><thead><tr><th>Board</th><th>Control</th><th>Problem</th></tr></thead><tbody id="ct-missing"></tbody></table>
+        <p class="note" id="ct-clashes"></p>
+      </div>
+      <div class="block">
+        <h2>Virtual pad</h2>
+        <label class="check"><input type="checkbox" id="pl-pad"> Turn the ship with the virtual pad when it is installed</label>
+        <p class="note" id="pl-pad-note"></p>
+      </div>
+    </section>
+
+    <section class="view" id="v-phone">
+      <h1 class="vh">Phone</h1>
       <div class="block" id="ph-block">
         <h2>Phone <small>this dashboard on your iPhone, over your own Tailscale network</small></h2>
         <p class="ct-line" id="ph-line" role="status"></p>

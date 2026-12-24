@@ -1,10 +1,14 @@
 """Update check and download for the dashboard's update bar.
 
-Checks the version on GitHub at most every few hours (one small public file,
-nothing about the player is sent), downloads the newest copy only when the
-player clicks Download, unpacks it into its own folder, and hands Claude a
+Checks the newest release on GitHub at most every few hours (one public address,
+nothing about the player is sent), downloads it only when the player clicks
+Download, unpacks it into its own folder, and hands Claude a
 fixed prompt to install it with the repo's installer, which asks before it
 closes or restarts anything.
+
+Only verified releases count: GitHub has locked the release, so its files cannot
+change after publishing, and the download must match the SHA-256 GitHub recorded
+for it. Anything else is refused before it is unpacked.
 
 The stand-alone app installs its own updates: Install now runs the new copy's
 tools/install.py in a separate process, which closes the app, copies the new
@@ -13,6 +17,7 @@ version when it sees one and installs it while Elite Dangerous is not running.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -25,9 +30,8 @@ import urllib.request
 import zipfile
 
 REPO = "Operation-Lipstick/ed-territory-advisor"
-MANIFEST_URL = f"https://raw.githubusercontent.com/{REPO}/main/covas-plugin/EDTerritory/manifest.json"
-CHANGES_URL = f"https://raw.githubusercontent.com/{REPO}/main/CHANGES.md"
-ZIP_URL = f"https://github.com/{REPO}/archive/refs/heads/main.zip"
+RELEASE_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+ASSET = "ED-Territory-Advisor.zip"     # the file in each release
 PAGE_URL = f"https://github.com/{REPO}"
 CHECK_EVERY_S = 6 * 3600
 MAX_ZIP = 150 * 1024 * 1024
@@ -71,12 +75,28 @@ def _fetch(url: str, limit: int) -> bytes:
         return r.read(limit)
 
 
-def _headline(changes: str, version: str) -> str:
-    """The title of the newest changelog entry, if it is for that version."""
-    m = re.search(r"^## (\d[\d.]*):\s*(.+)$", changes, re.M)
-    if m and m.group(1) == version:
-        return re.sub(r"[^\w .,'()+-]", "", m.group(2))[:80]
-    return ""
+def _release(raw: bytes) -> dict:
+    """GitHub's newest release as {version, title, url, sha256}. ValueError when it cannot be trusted: a release must
+    be locked (GitHub's immutable releases: its tag and files can never be changed after publishing) and carry our
+    zip with the SHA-256 GitHub recorded for it."""
+    r = json.loads(raw.decode("utf-8"))
+    m = re.fullmatch(r"v(\d{1,3}(?:\.\d{1,3}){1,3})", str(r.get("tag_name") or ""))
+    if not m or r.get("draft") or r.get("prerelease"):
+        raise ValueError("GitHub's newest release is not a finished version")
+    if r.get("immutable") is not True:
+        raise ValueError("GitHub's newest release is not locked, so it is not trusted")
+    a = next((x for x in r.get("assets") or [] if x.get("name") == ASSET), None) or {}
+    digest = re.fullmatch(r"sha256:([0-9a-f]{64})", str(a.get("digest") or ""))
+    url = str(a.get("browser_download_url") or "")
+    testing = bool(os.environ.get("ED_TERRITORY_RELEASE_URL")) and url.startswith("file:")
+    if not digest or not (testing or url == f"{PAGE_URL}/releases/download/v{m.group(1)}/{ASSET}"):
+        raise ValueError("GitHub's newest release has no file that can be checked")
+    title = re.sub(r"[^\w .,'()+-]", "", str(r.get("name") or "").split(":", 1)[-1]).strip()[:80]
+    return {"version": m.group(1), "title": "" if m.group(1) in title else title, "url": url, "sha256": digest.group(1)}
+
+
+def _newest() -> dict:
+    return _release(_fetch(_url("ED_TERRITORY_RELEASE_URL", RELEASE_URL), 1_000_000))
 
 
 def check(data_dir: str, installed: str, force: bool = False, network: bool = True) -> dict:
@@ -86,16 +106,11 @@ def check(data_dir: str, installed: str, force: bool = False, network: bool = Tr
     if network and (force or time.time() - float(c.get("checked") or 0) > CHECK_EVERY_S):
         c["checked"] = time.time()
         try:
-            m = json.loads(_fetch(_url("ED_TERRITORY_UPDATE_URL", MANIFEST_URL), 200_000).decode("utf-8"))
-            latest = str(m.get("version") or "")
-            if VERSION_RE.match(latest):
-                c["latest"], c["error"] = latest, ""
-                try:
-                    c["title"] = _headline(_fetch(_url("ED_TERRITORY_CHANGES_URL", CHANGES_URL), 8000)
-                                           .decode("utf-8", "replace"), latest)
-                except (OSError, ValueError):
-                    c["title"] = ""
-        except (OSError, ValueError) as e:
+            r = _newest()
+            c.update(latest=r["version"], title=r["title"], error="")
+        except ValueError as e:      # a release that cannot be trusted is never offered
+            c.update(latest=None, title="", error=str(e))
+        except OSError as e:
             c["error"] = f"could not reach GitHub ({e.__class__.__name__})"
         try:
             with open(_cache_path(data_dir), "w", encoding="utf-8") as fh:
@@ -150,9 +165,10 @@ def updates_dir(data_dir: str) -> str:
 def _download(data_dir: str, installed: str = "", app: bool = False) -> None:
     tmp_zip = os.path.join(data_dir, "update_download.zip")
     try:
-        _job.update(state="downloading", note="Downloading the newest version from GitHub.")
-        req = urllib.request.Request(_url("ED_TERRITORY_ZIP_URL", ZIP_URL), headers={"User-Agent": UA})
-        size = 0
+        _job.update(state="downloading", note="Downloading the newest release from GitHub.")
+        rel = _newest()
+        req = urllib.request.Request(rel["url"], headers={"User-Agent": UA})
+        size, sha = 0, hashlib.sha256()
         with urllib.request.urlopen(req, timeout=60) as r, open(tmp_zip, "wb") as out:
             while True:
                 chunk = r.read(1 << 16)
@@ -161,7 +177,10 @@ def _download(data_dir: str, installed: str = "", app: bool = False) -> None:
                 size += len(chunk)
                 if size > MAX_ZIP:
                     raise ValueError("the download is larger than expected")
+                sha.update(chunk)
                 out.write(chunk)
+        if sha.hexdigest() != rel["sha256"]:
+            raise ValueError("the file does not match the one GitHub published, so it was thrown away")
         _job.update(state="unpacking", note="Unpacking.")
         stage = os.path.join(data_dir, "update_stage")
         shutil.rmtree(stage, ignore_errors=True)
@@ -175,8 +194,10 @@ def _download(data_dir: str, installed: str = "", app: bool = False) -> None:
             ver = str(json.load(fh).get("version") or "")
         if not VERSION_RE.match(ver) or not os.path.isfile(os.path.join(src, "tools", "install.py")):
             raise ValueError("the download is not a copy of the advisor")
+        if ver != rel["version"]:
+            raise ValueError("the file is not the version the release says it is")
         if installed and _vt(ver) <= _vt(installed):
-            raise ValueError(f"GitHub's copy is version {ver}, not newer than yours ({installed}). Try again later")
+            raise ValueError(f"GitHub's release is version {ver}, not newer than yours ({installed}). Try again later")
         if app:   # one copy kept: older downloads go
             root = updates_dir(data_dir)
             shutil.rmtree(root, ignore_errors=True)
@@ -189,7 +210,7 @@ def _download(data_dir: str, installed: str = "", app: bool = False) -> None:
         shutil.move(src, dest)
         shutil.rmtree(stage, ignore_errors=True)
         _job.update(state="ready", version=ver, folder=dest,
-                    note=f"Version {ver} is downloaded." if app else
+                    note=f"Version {ver} is downloaded and matches GitHub's release." if app else
                     f"Version {ver} is downloaded to {dest}. Ask Claude to install it.")
     except Exception as e:  # report every failure in the bar
         _job.update(state="failed", note=f"Download failed: {e}")

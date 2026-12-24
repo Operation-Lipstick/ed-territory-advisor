@@ -136,9 +136,9 @@ body.has-strip.has-update .frame { height: calc(100% - 134px); }
 .grp:hover { background: var(--glass); border-left-color: var(--line-dim); }
 .grp.on { background: var(--line); color: var(--ink); border-left-color: var(--line); }
 .grp:focus-visible, .tab:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
-.subtabs { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-bottom: 16px; border-bottom: 1px solid var(--line-faint); }
+.subtabs { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-bottom: 16px; border-bottom: 1px solid var(--line-faint); }
 .tab {
-  padding: 8px 0 7px; text-transform: uppercase; letter-spacing: 0.14em; font-size: 12px;
+  padding: 8px 0 7px; text-transform: uppercase; letter-spacing: 0.1em; font-size: 12px;
   border-bottom: 2px solid transparent; margin-bottom: -1px;
 }
 .tab[hidden], .tw:has(> .tab[hidden]) { display: none; }
@@ -697,6 +697,14 @@ h2 select { font-size: 13px; letter-spacing: 0.06em; text-transform: none; paddi
 }
 
 /* Trips (Step 3) */
+.tr-views { margin-bottom: 12px; }
+.tr-now { margin: 0 0 12px; padding-left: 10px; border-left: 2px solid var(--line); color: var(--text-hi); }
+.tr-rows .tr-day { padding: 18px 0 4px; border: 0; }
+.tr-rows .tr-day h2 { margin: 0; }
+.tr-for { font: inherit; font-size: 13px; color: var(--text-hi); background: transparent; border: 0; border-bottom: 1px solid var(--line-dim); padding: 1px 2px; margin-right: 10px; }
+.tr-for option { background: #111; }
+.tr-facts { color: var(--text-dim); }
+.tr-star { display: inline-block; font-size: 18px; line-height: 1; min-width: 32px; min-height: 28px; opacity: 1; }
 .tp-form { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; }
 .tp-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted, #9aa); }
 .tp-form label:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 6px; }

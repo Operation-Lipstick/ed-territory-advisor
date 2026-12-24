@@ -36,6 +36,7 @@ import urllib.request
 from typing import Any, Callable
 
 import ed_territory_core as core
+from ed_territory_routes import TRIP_PURPOSE
 
 SPANSH = "https://spansh.co.uk/api"
 NAME = re.compile(r"^[A-Za-z0-9 '\-.+()/]{1,64}$")
@@ -251,7 +252,8 @@ class Trips:
     def __init__(self, data_dir: str, plot: Callable[[str, str], dict], say: Callable[[str], None],
                  sensor: Callable[[], Any] | None = None, threat: Callable[[list[str]], dict] | None = None,
                  spansh_fn: Callable = spansh, timer: Callable = threading.Timer,
-                 warn: Callable[[str], None] | None = None):
+                 warn: Callable[[str], None] | None = None, changed: Callable[[str, dict], None] | None = None):
+        self.changed = changed or (lambda key, trip: None)      # the trip history
         self.warn = warn or say
         self.last_pos: dict[str, list] = {}
         self.data_dir = data_dir
@@ -384,6 +386,17 @@ class Trips:
                                "follow": False, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                                "summary": summary, "log": []}
             self._save()
+        self.changed(key, self.trips[key])
+
+    def restore(self, cmdr: str | None, old: dict) -> dict:
+        """Start a trip from the history or the favourites again, from its first stop. It replaces the current trip."""
+        pick, here = self._here(cmdr)
+        if old.get("kind") not in KINDS or not old.get("stops"):
+            return {"error": "That trip has no stops to follow."}
+        self._start(pick or "", old["kind"], old.get("form") or {}, [dict(s) for s in old["stops"]], here)
+        with self.lock:
+            self.jobs.pop(pick or "", None)
+        return {"ok": True, "trip": True, "text": f"{old.get('label') or 'Trip'} is ready: press Plot next or switch Follow on."}
 
     # ----------------------------------------------------------------- moving ---
     def _note(self, key: str, text: str) -> None:
@@ -446,6 +459,7 @@ class Trips:
             auto = KINDS[t["kind"]]["auto"]
             nxt = t["stops"][k + 1] if k + 1 < n else None
             self._save()
+        self.changed(cmdr, t)
         if not nxt:
             with self.lock:
                 t["follow"] = False
@@ -498,7 +512,7 @@ class Trips:
         if why:
             self._note(key, f"Not plotting {stop['name']}: {why}. Press Plot next when it is safe.")
             return {"ok": False, "text": why}
-        r = self.plot_fn(stop["name"], key or None) or {}
+        r = self.plot_fn(stop["name"], key or None, {"purpose": TRIP_PURPOSE.get(t["kind"]), "what": t["label"]}) or {}
         text = r.get("text") or (f"Plotted {stop['name']}." if r.get("ok") else f"Could not plot {stop['name']}.")
         if r.get("ok"):
             text += self._leg_warning(key, stop["name"])
@@ -542,6 +556,7 @@ class Trips:
             if a in ("skip", "back"):
                 t["next"] = max(0, min(len(t["stops"]), t["next"] + (1 if a == "skip" else -1)))
                 self._save()
+                self.changed(key, t)
                 nxt = t["stops"][t["next"]]["name"] if t["next"] < len(t["stops"]) else None
                 return {"ok": True, "text": f"Next stop: {nxt}." if nxt else "The trip is finished."}
         return {"ok": False, "text": "Unknown trip action."}

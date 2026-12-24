@@ -1,10 +1,11 @@
-// Territory map: the page on its own (map.html) and the dashboard's Map section.
+// The galaxy map: the page on its own (map.html) and the dashboard's Galaxy section.
 // Talks only to the local advisor server. Every name from the game, the feed,
 // a dump or teammates is shown with textContent, never as HTML.
 //
 // Elite coordinates (x, y, z) become world (x, y, -z), so the galactic centre (+z) is up on screen.
 import * as THREE from './vendor/three.module.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
+import { openSystemView } from './systemview.js';
 // The dashboard's root path: "" on the PC, the .../ta prefix inside the EDRC phone remote.
 const ROOT = new URL('../', import.meta.url).pathname.replace(/\/$/, '');
 
@@ -32,6 +33,7 @@ const NO_POWER_RGB = [0.78, 0.74, 0.68];
 const UNKNOWN_RGB = [0.30, 0.30, 0.30];
 const NO_OWNER_RGB = [0.42, 0.42, 0.42];
 const FAR_PICK = 600;              // ly: beyond this a click over a shell picks the shell, not a star
+const RANGES = [0, 10, 25, 50, 75, 100, 150, 250, 500, 1000];   // view distances, ly around the centre of view; 0 shows everything
 const SHELL = 15;                  // ly radius of a system's territory, for "inside its shells"
 const LEVEL = { galaxy: 0, power: 1, faction: 1, sector: 1, system: 2, region: 2 };   // Back steps out one level at a time
 const PP_CODES = [...Array(12).keys(), -1, -2];   // every power, then no power and not known yet
@@ -50,68 +52,84 @@ const TEMPLATE = `
 <div class="m-labels" aria-hidden="true"></div>
 <div class="m-tip" hidden></div>
 <div class="m-level">SECTOR</div>
-<aside class="m-menu" aria-label="Map controls">
-  <div class="m-mhead"><span class="m-mtitle">Map options</span><button type="button" class="m-fold" aria-expanded="true" title="Fold the menu away">Hide</button></div>
-  <div class="m-mbody">
-  <input class="m-search" type="search" placeholder="Find a system or faction, or paste a map link" autocomplete="off" spellcheck="false" maxlength="2000">
-  <button type="button" class="m-gh" data-g="view" aria-expanded="false">View</button>
-  <div class="m-gb" data-g="view" hidden>
-  <div class="m-row"><span class="m-lbl">View</span><span class="m-seg"><button type="button" data-view="3d" class="on">3D</button><button type="button" data-view="flat">Flat</button></span></div>
-  <div class="m-row"><span class="m-lbl">Camera</span><span class="m-seg"><button type="button" data-cam="free" class="on" title="Move freely around the map">Free</button><button type="button" data-cam="me" title="Keep the camera on your ship as you jump (m)">On me</button></span></div>
-  <div class="m-row"><span class="m-lbl">Color</span><span class="m-seg"><button type="button" data-color="power">Power</button><button type="button" data-color="faction">Faction</button></span></div>
-  <div class="m-row"><span class="m-lbl">Opacity</span><span class="m-seg"><button type="button" data-op="inf" class="on">Influence</button><button type="button" data-op="lead">Lead</button></span></div>
-  <div class="m-row"><span class="m-lbl">Height</span><select class="m-height" aria-label="Height filter">
-    <option value="0">All heights</option><option value="25">25 ly up and down</option><option value="50">50 ly up and down</option>
-    <option value="100">100 ly up and down</option><option value="250">250 ly up and down</option></select></div>
-  <div class="m-row"><span class="m-lbl">Quality</span><select class="m-quality" aria-label="Map quality">
-    <option value="auto">Auto</option><option value="0">Full</option><option value="1">Balanced</option>
-    <option value="2">Light</option><option value="3">Lite</option></select><span class="m-qnow"></span></div>
-  </div>
-  <button type="button" class="m-gh" data-g="nav" aria-expanded="false">Navigation</button>
-  <div class="m-gb" data-g="nav" hidden>
-  <div class="m-row m-route" hidden><span class="m-lbl">Route</span><span class="m-route-text"></span><button type="button" class="m-link m-route-show">Show</button></div>
-  <div class="m-row m-safe-row"><label class="m-safe-lbl"><input type="checkbox" class="m-safe-on"> Safe routes</label><button type="button" class="m-sub m-safe-sub" aria-expanded="false">settings</button></div>
-  <p class="m-safe-warn" hidden></p>
-  <div class="m-safe-set" hidden>
-    <div class="m-row"><span class="m-lbl">Avoid</span><select class="m-safe-pw m-height" aria-label="Powers to avoid">
-      <option value="rivals">Every power but ours</option><option value="enemy">The enemy power only</option><option value="none">No powers</option></select></div>
-    <label class="m-safe-chk"><input type="checkbox" class="m-safe-fac" checked> Campaign enemy factions</label>
-    <div class="m-row"><span class="m-lbl">Jump</span><input type="number" class="m-safe-jump" min="5" max="120" step="0.1" placeholder="ship" aria-label="Jump range in light years"><span class="m-safe-ship"></span></div>
-    <p class="m-safe-avoid"></p>
-    <div class="m-safe-stand"></div>
-  </div>
-  <div class="m-safe-route" hidden>
-    <div class="m-row"><span class="m-lbl">Safe</span><span class="m-safe-text"></span><button type="button" class="m-link m-safe-show">Show</button><button type="button" class="m-link m-safe-clear">Clear</button><button type="button" class="m-link m-safe-trip" title="Make this route a trip: with Follow on, each leg is plotted after you arrive">Follow as a trip</button></div>
-    <p class="m-safe-sum"></p>
-    <div class="m-row"><button type="button" class="m-safe-next">Plot next leg</button><span class="m-safe-legname"></span></div>
-    <ol class="m-safe-legs"></ol>
-  </div>
-  <div class="m-row m-trip" hidden><span class="m-lbl">Trip</span><span class="m-trip-text"></span><button type="button" class="m-link m-trip-show">Show</button></div>
-  </div>
-  <button type="button" class="m-gh" data-g="layers" aria-expanded="false">Layers</button>
-  <div class="m-gb" data-g="layers" hidden>
-  <div class="m-row m-hist"><span class="m-lbl">History</span><input type="range" class="m-hist-range" min="-90" max="0" step="0.25" value="0" aria-label="Time slider, days back"><span class="m-hist-text">now</span></div>
-  <div class="m-row m-focus" hidden><span class="m-lbl">Focus</span><span class="m-focus-name"></span><button type="button" class="m-link m-focus-clear">Clear</button></div>
-  <ul class="m-checks">
-    <li><label><input type="checkbox" data-ov="targets" checked> Campaign targets</label></li>
-    <li><label><input type="checkbox" data-ov="recs" checked> Recommended for your goals</label></li>
-    <li><label><input type="checkbox" data-ov="conflicts" checked> Wars and elections</label></li>
-    <li><label><input type="checkbox" data-ov="states"> Boom and trouble states</label></li>
-    <li><label><input type="checkbox" data-ov="pp"> Powerplay state</label></li>
-    <li><label><input type="checkbox" data-ov="changes" checked> Control changes, last 24 h</label></li>
-    <li><label><input type="checkbox" data-ov="you" checked> Your position</label></li>
-    <li><label><input type="checkbox" data-ov="team" checked> Teammates</label></li>
-    <li><label><input type="checkbox" data-ov="route" checked> Plotted route</label></li>
-    <li><label><input type="checkbox" data-ov="grid" checked> 100 ly grid</label></li>
-    <li class="m-sys"><label><input type="checkbox" data-ov="systems" checked> Systems</label><button type="button" class="m-sub" aria-expanded="false" title="Systems by power">by power</button></li>
-  </ul>
-  <div class="m-powers" hidden>
+<nav class="m-top" aria-label="Galaxy options">
+  <input class="m-search" type="search" placeholder="Find a system or faction" title="Type a system or faction name, or paste a map link" autocomplete="off" spellcheck="false" maxlength="2000">
+  <label class="m-distl" title="Show only what is within this many light years of the centre of view, in every direction (d)">Distance <select class="m-dist m-pick" aria-label="View distance">
+    ${RANGES.map((r) => `<option value="${r}">${r ? `${r} ly` : 'Everything'}</option>`).join('')}</select></label>
+  <button type="button" class="m-tb" data-p="view" aria-expanded="false">View</button>
+  <button type="button" class="m-tb" data-p="layers" aria-expanded="false">Layers</button>
+  <button type="button" class="m-tb" data-p="powers" aria-expanded="false">Powers</button>
+  <button type="button" class="m-tb" data-p="routes" aria-expanded="false">Routes</button>
+  <button type="button" class="m-tb" data-p="recs" aria-expanded="false">Recommended <span class="m-rccount"></span></button>
+  <button type="button" class="m-tb" data-p="region" aria-expanded="false">Region plan <span class="m-rgcount"></span></button>
+  <button type="button" class="m-tb" data-p="bms" aria-expanded="false">Bookmarks <span class="m-bmcount"></span></button>
+  <button type="button" class="m-tb" data-p="data" aria-expanded="false">Map data</button>
+</nav>
+<aside class="m-menu" aria-label="Options" hidden>
+  <section class="m-sec" data-p="view" hidden>
+    <div class="m-row"><span class="m-lbl">View</span><span class="m-seg"><button type="button" data-view="3d" class="on">3D</button><button type="button" data-view="flat">Flat</button></span></div>
+    <div class="m-row"><span class="m-lbl">Camera</span><span class="m-seg"><button type="button" data-cam="free" class="on" title="Move freely around the map">Free</button><button type="button" data-cam="me" title="Keep the camera on your ship as you jump (m)">On me</button></span></div>
+    <div class="m-row"><span class="m-lbl">Color</span><span class="m-seg"><button type="button" data-color="power">Power</button><button type="button" data-color="faction">Faction</button></span></div>
+    <div class="m-row"><span class="m-lbl">Opacity</span><span class="m-seg"><button type="button" data-op="inf" class="on">Influence</button><button type="button" data-op="lead">Lead</button></span></div>
+    <div class="m-row"><span class="m-lbl">Quality</span><select class="m-quality" aria-label="Map quality">
+      <option value="auto">Auto</option><option value="0">Full</option><option value="1">Balanced</option>
+      <option value="2">Light</option><option value="3">Lite</option></select><span class="m-qnow"></span></div>
+    <div class="m-row"><button type="button" class="m-link" data-act="galaxy">Show the whole galaxy</button></div>
+  </section>
+  <section class="m-sec" data-p="layers" hidden>
+    <div class="m-row m-focus" hidden><span class="m-lbl">Focus</span><span class="m-focus-name"></span><button type="button" class="m-link m-focus-clear">Clear</button></div>
+    <h3 class="m-h">Your campaign</h3>
+    <ul class="m-checks">
+      <li><label><input type="checkbox" data-ov="targets" checked> Campaign targets</label></li>
+      <li><label><input type="checkbox" data-ov="recs" checked> Recommended for your goals</label></li>
+      <li><label><input type="checkbox" data-ov="team" checked> Teammates</label></li>
+    </ul>
+    <h3 class="m-h">Systems</h3>
+    <ul class="m-checks">
+      <li><label><input type="checkbox" data-ov="systems" checked> Systems</label></li>
+      <li><label><input type="checkbox" data-ov="conflicts" checked> Wars and elections</label></li>
+      <li><label><input type="checkbox" data-ov="states"> Boom and trouble states</label></li>
+      <li><label><input type="checkbox" data-ov="pp"> Powerplay state</label></li>
+      <li><label><input type="checkbox" data-ov="changes" checked> Control changes, last 24 h</label></li>
+    </ul>
+    <h3 class="m-h">Finding your way</h3>
+    <ul class="m-checks">
+      <li><label><input type="checkbox" data-ov="you" checked> Your position</label></li>
+      <li><label><input type="checkbox" data-ov="route" checked> Plotted route</label></li>
+      <li><label><input type="checkbox" data-ov="grid" checked> 100 ly grid</label></li>
+    </ul>
+    <h3 class="m-h">Back in time</h3>
+    <div class="m-row m-hist"><input type="range" class="m-hist-range" min="-90" max="0" step="0.25" value="0" aria-label="Time slider, days back"><span class="m-hist-text">now</span></div>
+  </section>
+  <section class="m-sec m-powers" data-p="powers" hidden>
+    <p class="m-hint">Tick the powers to show. A power's name shows only its territory.</p>
     <div class="m-powers-links"><button type="button" class="m-link" data-pw="all">All</button><button type="button" class="m-link" data-pw="none">None</button></div>
     <ul class="m-powers-rows"></ul>
-  </div>
-  </div>
-  <button type="button" class="m-gh m-rgtoggle" aria-expanded="false">Region plan <span class="m-rgcount"></span></button>
-  <div class="m-rg" hidden>
+  </section>
+  <section class="m-sec" data-p="routes" hidden>
+    <p class="m-hint m-noroute">No route is plotted. Select a system and press Plot route.</p>
+    <div class="m-row m-route" hidden><span class="m-lbl">Route</span><span class="m-route-text"></span><button type="button" class="m-link m-route-show">Show</button></div>
+    <div class="m-row m-trip" hidden><span class="m-lbl">Trip</span><span class="m-trip-text"></span><button type="button" class="m-link m-trip-show">Show</button></div>
+    <div class="m-row m-safe-row"><label class="m-safe-lbl"><input type="checkbox" class="m-safe-on"> Safe routes</label><button type="button" class="m-sub m-safe-sub" aria-expanded="false">settings</button></div>
+    <p class="m-safe-warn" hidden></p>
+    <div class="m-safe-set" hidden>
+      <div class="m-row"><span class="m-lbl">Avoid</span><select class="m-safe-pw m-pick" aria-label="Powers to avoid">
+        <option value="rivals">Every power but ours</option><option value="enemy">The enemy power only</option><option value="none">No powers</option></select></div>
+      <label class="m-safe-chk"><input type="checkbox" class="m-safe-fac" checked> Campaign enemy factions</label>
+      <div class="m-row"><span class="m-lbl">Jump</span><input type="number" class="m-safe-jump" min="5" max="120" step="0.1" placeholder="ship" aria-label="Jump range in light years"><span class="m-safe-ship"></span></div>
+      <p class="m-safe-avoid"></p>
+      <div class="m-safe-stand"></div>
+    </div>
+    <div class="m-safe-route" hidden>
+      <div class="m-row"><span class="m-lbl">Safe</span><span class="m-safe-text"></span><button type="button" class="m-link m-safe-show">Show</button><button type="button" class="m-link m-safe-clear">Clear</button><button type="button" class="m-link m-safe-trip" title="Make this route a trip: with Follow on, each leg is plotted after you arrive">Follow as a trip</button></div>
+      <p class="m-safe-sum"></p>
+      <div class="m-row"><button type="button" class="m-safe-next">Plot next leg</button><span class="m-safe-legname"></span></div>
+      <ol class="m-safe-legs"></ol>
+    </div>
+  </section>
+  <section class="m-sec m-recs" data-p="recs" hidden><p class="m-rcbasis"></p><ul class="m-rcrows"></ul>
+    <div class="m-rcsec" hidden><div class="m-squadhead">Busiest sectors</div><ul class="m-rcsrows"></ul></div></section>
+  <section class="m-sec m-rg" data-p="region" hidden>
     <p class="m-rg-intro">Uncolonised systems around a centre, ranked for taking the area. Distances are yours to set.</p>
     <label class="m-safe-chk"><input type="checkbox" class="m-rg-on"> Show on the map</label>
     <label class="m-safe-chk"><input type="checkbox" class="m-rg-only"> Only the region (hide the territory layer)</label>
@@ -124,15 +142,10 @@ const TEMPLATE = `
     <ol class="m-rg-rows"></ol>
     <p class="m-rg-key">Colours as in the game's System Colonisation map: <span class="k-open">Unclaimed, in reach</span> <span class="k-far">Unclaimed, out of reach</span> <span class="k-permit">Can't be colonised</span> <span class="k-ours">Ours</span> <span class="k-col">Inhabited</span> <span class="k-rival">Rival (inhabited)</span> <span class="k-claimed">Being built</span> <span class="k-pick">Pick</span></p>
     <p class="m-rg-basis"></p>
-  </div>
-  <button type="button" class="m-gh m-rctoggle" aria-expanded="false">Recommended <span class="m-rccount"></span></button>
-  <div class="m-recs" hidden><p class="m-rcbasis"></p><ul class="m-rcrows"></ul>
-    <div class="m-rcsec" hidden><div class="m-squadhead">Busiest sectors</div><ul class="m-rcsrows"></ul></div></div>
-  <button type="button" class="m-gh m-bmtoggle" aria-expanded="false">Bookmarks <span class="m-bmcount"></span></button>
-  <div class="m-bms" hidden><ul class="m-bmrows"></ul><p class="m-bmempty">No bookmarks yet. Select something and press Bookmark.</p>
-    <div class="m-squadbm" hidden><div class="m-squadhead">Shared by squadron</div><ul class="m-sqrows"></ul><p class="m-sqempty">Nothing shared yet.</p></div></div>
-  <div class="m-row m-data"><button type="button" class="m-link" data-act="galaxy">Galaxy</button><button type="button" class="m-link" data-act="seed">Map data</button><span class="m-seedline"></span></div>
-  </div>
+  </section>
+  <section class="m-sec m-bms" data-p="bms" hidden><ul class="m-bmrows"></ul><p class="m-bmempty">No bookmarks yet. Select something and press Bookmark.</p>
+    <div class="m-squadbm" hidden><div class="m-squadhead">Shared by squadron</div><ul class="m-sqrows"></ul><p class="m-sqempty">Nothing shared yet.</p></div></section>
+  <section class="m-sec m-data" data-p="data" hidden><p class="m-seedline"></p><button type="button" class="m-link" data-act="seed">Download or refresh the map data</button></section>
 </aside>
 <aside class="m-panel" hidden aria-live="polite">
   <div class="m-panel-top"><button type="button" class="m-back">Back to previous view</button><button type="button" class="m-close">Close</button></div>
@@ -149,7 +162,7 @@ const TEMPLATE = `
     <div class="m-legend-foot"></div>
   </div>
 </section>
-<footer class="m-status"><span class="m-bar"><button type="button" data-sheet="menu" aria-expanded="false">Filters</button><button type="button" data-sheet="legend" aria-expanded="false">Legend</button><button type="button" data-sheet="info" aria-expanded="false">Info</button></span><span class="m-status-text">Loading map data</span><span class="m-live"></span><span class="m-credit"></span><span class="m-fps" hidden></span><button type="button" class="m-fpsbtn" aria-pressed="false" title="Show the frame rate">fps</button></footer>
+<footer class="m-status"><span class="m-bar"><button type="button" data-sheet="legend" aria-expanded="false">Legend</button><button type="button" data-sheet="info" aria-expanded="false">Info</button></span><span class="m-status-text">Loading map data</span><span class="m-live"></span><span class="m-credit"></span><span class="m-fps" hidden></span><button type="button" class="m-fpsbtn" aria-pressed="false" title="Show the frame rate">fps</button></footer>
 <div class="m-seed" hidden role="dialog" aria-label="Fill the map">
   <h2>Fill the map</h2>
   <p>The map fills from the live feed, your journals and your squadron as you play. A one-time download gives it the whole populated galaxy now. Nothing downloads until you pick it and press Start.</p>
@@ -235,7 +248,7 @@ function createMap(root, opts) {
   // ---------------------------------------------------------------- state ---
   const st = {
     view: '3d', flat: 0, color: recall('edmap-color') === 'faction' ? 'faction' : 'power', op: 'inf',
-    sel: null, hover: -1, saved: null, stack: [], terr: -1, focus: null, height: 0, hy: 0,
+    sel: null, hover: -1, saved: null, stack: [], terr: -1, focus: null, dist: 0, c: new THREE.Vector3(),   // dist: view distance, c: its centre (scene axes, never flattened)
     ov: { targets: true, recs: true, conflicts: true, states: false, pp: false, changes: true, you: true, team: true, route: true, grid: true, systems: true },
     hidden: new Set((() => { try { return JSON.parse(recall('edmap-hidden-powers') || '[]'); } catch (e) { return []; } })()
       .filter((v) => PP_CODES.includes(v))),
@@ -259,6 +272,7 @@ function createMap(root, opts) {
   // and controller columns while the time slider shows the past.
   let pulseAt = new Float32Array(0), pulseEnd = 0, facIdx = new Map(), hist = null, liveCols = null, histTimer = 0, lastLive = '';
   const clock = () => performance.now() / 1000;
+  let sysv = null;                 // the open system view
   let snap = null, N = 0, dirty = true, flight = null, alive = true;
   let facRGB = [], powRGB = [], ageDays = new Float32Array(0), targetIdx = [], tset = new Set();
   let nameIdx = new Map();
@@ -349,10 +363,10 @@ function createMap(root, opts) {
       gl_Position = projectionMatrix * viewMatrix * w;
     }`;
   const surfFrag = /* glsl */`
-    uniform vec3 uColor; uniform float uDim; uniform float uFlat; uniform float uHeight; uniform float uHy; uniform float uFx;
+    uniform vec3 uColor; uniform float uDim; uniform float uFlat; uniform float uRange; uniform vec3 uCentre; uniform float uFx;
     varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vA; varying float vAge;
     void main() {
-      if (uHeight > 0.0 && abs(vP.y - uHy) > uHeight) discard;      // height filter
+      if (uRange > 0.0 && distance(vP, uCentre) > uRange) discard;      // view distance
       vec3 n = normalize(vN); vec3 v = normalize(vV);
       float f = 1.0 - abs(dot(n, v));
       float rim = f * f * (3.0 - 2.0 * f);           // smooth fade by view angle, no hard silhouette line
@@ -391,7 +405,7 @@ function createMap(root, opts) {
   function surfaceMaterial(rgb) {
     return new THREE.ShaderMaterial({
       vertexShader: surfVert, fragmentShader: surfFrag,
-      uniforms: { uColor: { value: new THREE.Vector3(...rgb) }, uFlat: { value: 0 }, uMode: { value: 0 }, uDim: { value: 1 }, uHeight: { value: 0 }, uHy: { value: 0 }, uFx: { value: 1 } },
+      uniforms: { uColor: { value: new THREE.Vector3(...rgb) }, uFlat: { value: 0 }, uMode: { value: 0 }, uDim: { value: 1 }, uRange: { value: 0 }, uCentre: { value: st.c }, uFx: { value: 1 } },
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
     });
   }
@@ -544,12 +558,12 @@ function createMap(root, opts) {
   // ---------------------------------------------------------------- stars ---
   const starMat = new THREE.ShaderMaterial({
     uniforms: { uFlat: { value: 0 }, uScale: { value: 1 }, uConf: { value: 1 }, uStates: { value: 0 }, uTgt: { value: 1 }, uFar: { value: 0 }, uNear: { value: 1 },
-      uPP: { value: 0 }, uChg: { value: 1 }, uNow: { value: 0 }, uTime: { value: 0 }, uHeight: { value: 0 }, uHy: { value: 0 }, uClock: { value: 0 } },
+      uPP: { value: 0 }, uChg: { value: 1 }, uNow: { value: 0 }, uTime: { value: 0 }, uRange: { value: 0 }, uCentre: { value: st.c }, uClock: { value: 0 } },
     vertexShader: /* glsl */`
       attribute vec3 aCol; attribute float aSrc; attribute float aFl; attribute float aTgt; attribute float aOn;
       attribute float aPs; attribute float aCc; attribute float aPu;
       uniform float uFlat; uniform float uScale; uniform float uTgt; uniform float uFar;
-      uniform float uChg; uniform float uNow; uniform float uTime; uniform float uHeight; uniform float uHy; uniform float uClock;
+      uniform float uChg; uniform float uNow; uniform float uTime; uniform float uRange; uniform vec3 uCentre; uniform float uClock;
       varying vec3 vCol; varying float vSrc; varying float vFl; varying float vTgt; varying float vPs; varying float vChg;
       void main() {
         vec3 p = position; p.y *= (1.0 - uFlat);
@@ -560,7 +574,7 @@ function createMap(root, opts) {
         vChg = (uChg > 0.5 && aCc + uNow < 24.0) ? 1.0 : 0.0;           // control changed in the last day: pulse
         if (aPu > 0.0 && uClock - aPu < 8.0) vChg = 1.0;                  // changed by a live update just now
         if (vChg > 0.5) gl_PointSize = max(gl_PointSize, 7.0) * (1.25 + 0.5 * sin(uTime * 4.0));
-        if (aOn < 0.5 || (uHeight > 0.0 && abs(position.y - uHy) > uHeight)) gl_PointSize = 0.0;
+        if (aOn < 0.5 || (uRange > 0.0 && distance(position, uCentre) > uRange)) { gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }   // off screen: some GPUs still draw a zero-size point
         vCol = aCol; vSrc = aSrc; vFl = aFl; vTgt = aTgt * uTgt; vPs = aPs;
       }`,
     fragmentShader: /* glsl */`
@@ -665,6 +679,18 @@ function createMap(root, opts) {
   const tripDots = new THREE.Points(tripGeo, tripDotMat);
   for (const o of [tripLine, tripDots]) { o.visible = false; o.frustumCulled = false; o.renderOrder = 3.2; scene.add(o); }
   let trip = { stops: [], next: 0, key: '' };
+  // The edge of the view distance: three faint circles, one level and two upright.
+  const ball = (() => {
+    const a = [], n = 96, at = (k) => [Math.cos(k / n * Math.PI * 2), Math.sin(k / n * Math.PI * 2)];
+    for (let k = 0; k < n; k++) {
+      const [c, s0] = at(k), [c1, s1] = at(k + 1);
+      a.push(c, 0, s0, c1, 0, s1, c, s0, 0, c1, s1, 0, 0, c, s0, 0, c1, s1);
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(a, 3));
+    const o = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xff7a12, transparent: true, opacity: 0.28, depthWrite: false }));
+    o.visible = false; o.renderOrder = 2; scene.add(o);
+    return o;
+  })();
   const dropGeo = new THREE.BufferGeometry();
   const drops = new THREE.LineSegments(dropGeo, new THREE.LineBasicMaterial({ color: 0xff7a12, transparent: true, opacity: 0.55 }));
   drops.renderOrder = 2;
@@ -744,8 +770,8 @@ function createMap(root, opts) {
 
   // ---------------------------------------------------------- visibility ---
   // One mask says which systems are shown: the Systems toggle, the Systems-by-power
-  // filter, a selected power's territory and focus mode all narrow it. The height filter
-  // runs in the shaders and in heightOk.
+  // filter, a selected power's territory and focus mode all narrow it. The view
+  // distance runs in the shaders and in inRange.
   function computeVis() {
     if (!snap) return;
     const S = snap.sys;
@@ -757,8 +783,8 @@ function createMap(root, opts) {
     visRev += 1;
     dirty = true;
   }
-  const heightOk = (i) => st.height <= 0 || Math.abs(snap.sys.y[i] - st.hy) <= st.height;
-  const shown = (i) => vis[i] === 1 && heightOk(i);
+  const inRange = (i) => st.dist <= 0 || Math.hypot(snap.sys.x[i] - st.c.x, snap.sys.y[i] - st.c.y, -snap.sys.z[i] - st.c.z) <= st.dist;
+  const shown = (i) => vis[i] === 1 && inRange(i);
 
   // A power's territory: the systems it controls and every system inside its shells.
   function territory(p) {
@@ -944,6 +970,7 @@ function createMap(root, opts) {
     routeLine.visible = routeDots.visible = st.ov.route && n > 1;
     const row = q('.m-route');
     row.hidden = n < 2;
+    q('.m-noroute').hidden = n >= 2;
     if (n >= 2) {
       const left = route.at >= 0 ? n - 1 - route.at : n - 1, dest = route.hops[n - 1].name;
       q('.m-route-text').textContent = left > 0 ? `${left} ${left === 1 ? 'jump' : 'jumps'} to ${dest}` : `arrived at ${dest}`;
@@ -1201,7 +1228,7 @@ function createMap(root, opts) {
       + `squadron ${fmt(by[3])}, your journal ${fmt(by[4])}.${building ? ' Building territory...' : ''}`;
     credit.textContent = snap.seed && snap.seed.credit ? snap.seed.credit : '';
     const line = q('.m-seedline');
-    line.textContent = snap.seed ? `seeded from ${snap.seed.source === 'spansh' ? 'Spansh' : 'EDSM'}` : 'no seed, live data only';
+    line.textContent = snap.seed ? `The map was filled from ${snap.seed.source === 'spansh' ? 'Spansh' : 'EDSM'}; the live feed keeps it current.` : 'Nothing downloaded: the map holds live data only.';
   }
 
   // ------------------------------------------------------------- camera ---
@@ -1334,6 +1361,7 @@ function createMap(root, opts) {
     }
     setSel(sel);
     panel.hidden = false; root.classList.add('panel-open'); setSheet('');
+    if (SMALL.matches) openPanel('');
     unlockControls();
     flyTo(center, dist, finishView);
     renderPanel(sel);
@@ -1522,7 +1550,7 @@ function createMap(root, opts) {
     }
     const r = (v) => [v.x, v.y, v.z].map((n) => Math.round(n * 100) / 100);
     return { v: 1, sel: s, cam: { pos: r(camera.position), tgt: r(controls.target) }, view: st.view, color: st.color, op: st.op,
-      hidden: [...st.hidden], height: st.height, ov: { ...st.ov } };
+      hidden: [...st.hidden], dist: st.dist, ov: { ...st.ov } };
   }
 
   function applyView(v) {
@@ -1538,7 +1566,7 @@ function createMap(root, opts) {
       routeLine.visible = routeDots.visible = st.ov.route && route.hops.length > 1;
     }
     if (Array.isArray(v.hidden)) { st.hidden = new Set(v.hidden.filter((h) => PP_CODES.includes(h))); filterChanged(); }
-    if ([0, 25, 50, 100, 250].includes(v.height)) setHeight(v.height);
+    if (RANGES.includes(v.dist)) setDist(v.dist, true);
     const s = v.sel;
     let ok = true;
     if (s && s.kind === 'system') { const i = nameIdx.get(String(s.name || '').toLowerCase()); if (i !== undefined) selectSystem(i); else ok = false; }
@@ -1595,7 +1623,7 @@ function createMap(root, opts) {
     acts.append(button('Bookmark', () => addBookmark(sel)));
     if (squad.linked) acts.append(button('Share to squadron', async () => {
       const r = await bookmarkAction({ action: 'add', name: sel.name, view: currentView() });
-      if (r) { setBms(true); await squadAction({ action: 'share', id: r.bookmark.id }); }
+      if (r) { openPanel('bms'); await squadAction({ action: 'share', id: r.bookmark.id }); }
     }));
     acts.append(button('Copy share text', () => copy(shareText(sel), 'Share text')));
     acts.append(button('Copy map link', () => copy(mapLink(), 'Map link (paste it into the map search to open it)')));
@@ -1646,7 +1674,7 @@ function createMap(root, opts) {
   async function addBookmark(sel) {
     const r = await bookmarkAction({ action: 'add', name: sel.name, view: currentView() });
     if (!r) return;
-    setBms(true);
+    openPanel('bms');
     note(`Bookmarked as "${r.bookmark.name}". Rename it in the Bookmarks list.`);
   }
 
@@ -1784,11 +1812,6 @@ function createMap(root, opts) {
       wrap.append(h, why, ul);
     }
     return wrap;
-  }
-  function setRecsOpen(open) {
-    q('.m-recs').hidden = !open;
-    const t = q('.m-rctoggle'); t.setAttribute('aria-expanded', String(open)); t.classList.toggle('open', open);
-    store('edmap-recs-open', open ? '1' : '0');
   }
 
   // ------------------------------------------------------------- region plan ---
@@ -1941,6 +1964,7 @@ function createMap(root, opts) {
     if (s.pop) kv('Population', fmt(s.pop));
     if (s.ctl) kv('Controlling faction', s.ctl);
     acts.append(button('Plot route', () => plot(s.n), true));
+    acts.append(button('System view', () => openSystem(s.n)));
     acts.append(button('Copy name', async () => { try { await navigator.clipboard.writeText(s.n); note(`${s.n} copied.`); } catch (e) { note(s.n); } }));
     const i = nameIdx.get(s.n.toLowerCase());
     if (i !== undefined) acts.append(button('Factions and Powerplay', () => selectSystem(i)));
@@ -1999,16 +2023,14 @@ function createMap(root, opts) {
     }
     return best;
   }
-  function setRgOpen(open) {
-    q('.m-rg').hidden = !open;
-    const t = q('.m-rgtoggle'); t.setAttribute('aria-expanded', String(open)); t.classList.toggle('open', open);
-    store('edmap-rg-open', open ? '1' : '0');
-  }
-
-  function setBms(open) {
-    q('.m-bms').hidden = !open;
-    const t = q('.m-bmtoggle'); t.setAttribute('aria-expanded', String(open)); t.classList.toggle('open', open);
-    store('edmap-bms-open', open ? '1' : '0');
+  // The options bar: each button opens its panel under the bar, one at a time.
+  function openPanel(name) {
+    q('.m-menu').hidden = !name;
+    q('.m-menu').dataset.p = name;
+    qa('.m-sec').forEach((x) => { x.hidden = x.dataset.p !== name; });
+    qa('.m-tb').forEach((b) => { const on = b.dataset.p === name; b.classList.toggle('on', on); b.setAttribute('aria-expanded', String(on)); });
+    if (name) { setSheet(''); q('.m-menu').scrollTop = 0; }
+    if (name === 'bms') loadBookmarks(true);
   }
 
   function row(label, value) {
@@ -2026,7 +2048,21 @@ function createMap(root, opts) {
     return b;
   }
 
-  const note = (t) => { q('.m-note').textContent = t || ''; };
+  const note = (t) => { if (sysv) sysv.say(t || ''); q('.m-note').textContent = t || ''; };
+
+  // The system view covers the map until it is closed; the map stops drawing meanwhile.
+  function openSystem(name) {
+    if (sysv) sysv.close();
+    openPanel('');
+    sysv = openSystemView(root, { name, api, plot, star: addFavourite,
+      action: embedded ? (action, detail) => root.dispatchEvent(new CustomEvent('edmap:action', { bubbles: true, detail: { action, system: name, ...detail } })) : null,
+      close: () => { sysv = null; dirty = true; } });
+    return sysv;
+  }
+  // A favourite system in the Trips page, to plot again with one press.
+  async function addFavourite(name) {
+    try { note((await api('/api/routes', { action: 'fav', system: name })).text); } catch (e) { note(e.message); }
+  }
 
   // A panel can be redrawn while an earlier draw still waits on the server (the COVAS
   // status changing, say); only the newest draw may fill it, or its buttons show twice.
@@ -2100,7 +2136,7 @@ function createMap(root, opts) {
         if (S.fl[i] & 1) conf += 1;
         if (S.pp[i] >= 0) per.set(S.pp[i], (per.get(S.pp[i]) || 0) + 1);
       }
-      body.append(row('Systems', `${fmt(idx.length)}${st.height > 0 ? `, within ${st.height} ly up and down` : ', every height'}`));
+      body.append(row('Systems', `${fmt(idx.length)}${st.dist > 0 ? ` within ${st.dist} ly of the centre of view` : ''}`));
       body.append(row('Population', fmt(pop)));
       body.append(row('Wars and elections', fmt(conf)));
       const inRecs = st.ov.recs ? idx.filter((i) => recIdx.has(i)).map((i) => recIdx.get(i)) : [];
@@ -2168,6 +2204,8 @@ function createMap(root, opts) {
       () => (safeCfg.on ? safeRoute(d.name) : plot(d.name)), true);
     acts.append(pb);
     if (safeCfg.on) acts.append(button('Plot direct', () => plot(d.name)));
+    acts.append(button('System view', () => openSystem(d.name)));
+    acts.append(button('Add to favourites', () => addFavourite(d.name)));
     acts.append(button(d.is_target ? 'Already a target' : 'Add to targets', () => addTarget(d.name)));
     if (embedded) {
       acts.append(button('Brief', () => root.dispatchEvent(new CustomEvent('edmap:action', { bubbles: true, detail: { action: 'brief', system: d.name } }))));
@@ -2393,8 +2431,8 @@ function createMap(root, opts) {
     const recShown = [];
     // Campaign targets keep their own TARGET label; the other recommendations get one each.
     const tgtOn = st.ov.targets ? new Set(targetIdx) : null;
-    if (st.ov.recs) for (const i of recIdx.keys()) { if (recShown.length >= REC_LABELS) break; if (!tgtOn || !tgtOn.has(i)) recShown.push(i); }
-    if (st.ov.targets) for (const i of targetIdx) show.push([i, 't']);
+    if (st.ov.recs) for (const i of recIdx.keys()) { if (recShown.length >= REC_LABELS) break; if (inRange(i) && (!tgtOn || !tgtOn.has(i))) recShown.push(i); }
+    if (st.ov.targets) for (const i of targetIdx) if (inRange(i)) show.push([i, 't']);
     if (st.sel && st.sel.kind === 'system') show.push([st.sel.i, 'sel']);
     if (st.ov.you && here >= 0) show.push([here, 'me', `YOU  ${S.n[here]}`]);
     if (st.ov.route && route.hops.length > 1) {
@@ -2403,7 +2441,7 @@ function createMap(root, opts) {
       if (next) show.push([-1, 'rt', `NEXT  ${next.name}`, next]);
       show.push([-1, 'rt', `ROUTE END  ${end.name}`, end]);
     }
-    if (st.ov.team) for (const m of team) show.push([m.i, 'tm', `${m.who}  ${S.n[m.i]}`]);
+    if (st.ov.team) for (const m of team) if (inRange(m.i)) show.push([m.i, 'tm', `${m.who}  ${S.n[m.i]}`]);
     if (st.hover >= 0) show.push([st.hover, 'hv']);
     // Recommendation names come after the fixed labels and step aside when they would overlap one.
     for (const i of recShown) show.push([i, 'rc', `${recIdx.get(i).verb}  ${S.n[i]}`]);
@@ -2417,7 +2455,7 @@ function createMap(root, opts) {
       // size) and, mid-flight, at most five times a second. Close to Sol a seed can hold over
       // 100,000 systems in range, so only populated ones are sorted and the list stops at NEAR_MAX.
       const step = Math.max(4, dist * 0.25), now = performance.now();
-      const key = `${Math.round(controls.target.x / step)}:${Math.round(controls.target.z / step)}:${Math.round(Math.log2(dist) * 4)}:${st.flat}:${visRev}:${st.height}:${Math.round(st.hy)}`;
+      const key = `${Math.round(controls.target.x / step)}:${Math.round(controls.target.z / step)}:${Math.round(Math.log2(dist) * 4)}:${st.flat}:${visRev}:${st.dist}:${st.dist ? [st.c.x, st.c.y, st.c.z].map((v) => Math.round(v / Math.max(1, st.dist * 0.04))).join(':') : ''}`;
       if (key !== nearCache.key && (!flight || now - nearCache.at > 200 || !nearCache.key)) {
         const r = dist * 1.2 + step, r2 = r * r, tx = controls.target.x, tz = controls.target.z, list = [], empty = [];
         const x0 = Math.floor((tx - r) / CELL), x1 = Math.floor((tx + r) / CELL);
@@ -2480,12 +2518,12 @@ function createMap(root, opts) {
     }
     for (let k = n; k < labelPool.length; k++) if (!labelPool[k].hidden) labelPool[k].hidden = true;
     const ids = new Set();
-    if (st.ov.targets) targetIdx.forEach((i) => ids.add(i));
+    if (st.ov.targets) targetIdx.forEach((i) => { if (inRange(i)) ids.add(i); });
     recShown.forEach((i) => ids.add(i));
     if (st.sel && st.sel.kind === 'system') ids.add(st.sel.i);
     if (st.hover >= 0) ids.add(st.hover);
     if (st.ov.you && here >= 0) ids.add(here);
-    if (st.ov.team) team.forEach((m) => ids.add(m.i));
+    if (st.ov.team) team.forEach((m) => { if (inRange(m.i)) ids.add(m.i); });
     const arr = [], ring = Math.max(1.2, dist * 0.012);
     for (const i of ids) {
       const x = S.x[i], z = -S.z[i], y = S.y[i] * (1 - st.flat);
@@ -2619,30 +2657,36 @@ function createMap(root, opts) {
       dirty = true;
     });
   });
-  const sub = q('.m-sub');
-  const setSub = (open) => { q('.m-powers').hidden = !open; sub.setAttribute('aria-expanded', String(open)); sub.classList.toggle('open', open); };
-  // Open unless closed before (the legend no longer lists powers); on a small screen, closed until opened.
-  setSub((recall('edmap-powers-open') || (SMALL.matches ? '0' : '1')) !== '0');
-  sub.addEventListener('click', () => { const open = q('.m-powers').hidden; setSub(open); store('edmap-powers-open', open ? '1' : '0'); });
   qa('[data-pw]').forEach((b) => b.addEventListener('click', () => {
     st.hidden = b.dataset.pw === 'all' ? new Set() : new Set(PP_CODES);
     filterChanged();
   }));
-  q('.m-height').addEventListener('change', (ev) => setHeight(Number(ev.target.value) || 0));
-  function setHeight(h) {
-    st.height = h;
-    q('.m-height').value = String(h);
-    st.hy = centreY();
+  q('.m-dist').addEventListener('change', (ev) => setDist(Number(ev.target.value) || 0));
+  // View distance: only what lies within this many light years of the centre of view shows, in every direction.
+  // Picking one also brings the camera in until the sphere fills the view.
+  function setDist(d, still) {
+    st.dist = RANGES.includes(d) ? d : 0;
+    q('.m-dist').value = String(st.dist);
+    store('edmap-dist', String(st.dist));
     nearCache.key = '';
+    if (snap) st.c.copy(rangeCentre());
     dirty = true;
+    if (still || !snap) return;
+    if (st.dist) {
+      const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect);
+      const fit = Math.max(MIN_DIST, st.dist * 1.12 / Math.sin(Math.atan(half)));
+      if (camera.position.distanceTo(controls.target) > fit) { unlockControls(); flyTo(controls.target.clone(), fit, finishView); }
+    }
     if (st.sel && st.sel.kind === 'sector') renderPanel(st.sel);
   }
-  // The height filter's centre: the selected system, else the view centre in 3D (kept
-  // while flat, where every height is squashed onto the plane).
-  function centreY() {
-    if (st.sel && st.sel.kind === 'system') return snap.sys.y[st.sel.i];
-    if (st.flat < 0.5) return controls.target.y / Math.max(1 - st.flat, 0.05);
-    return st.hy;
+  // The centre of that sphere: the selected system, the ship while the camera is on it, else the point the camera
+  // turns around. The flat view has no height of its own, so it keeps the last one.
+  function rangeCentre() {
+    if (st.sel && st.sel.kind === 'system') { const S = snap.sys, i = st.sel.i; return new THREE.Vector3(S.x[i], S.y[i], -S.z[i]); }
+    if (st.sel && st.sel.kind === 'region') return new THREE.Vector3(st.sel.rs.x, st.sel.rs.y, -st.sel.rs.z);
+    if (cam === 'me' && herePos) return new THREE.Vector3(herePos[0], herePos[1], -herePos[2]);
+    const t = controls.target;
+    return new THREE.Vector3(t.x, st.flat < 0.5 ? t.y / (1 - st.flat) : st.c.y, t.z);
   }
   q('.m-focus-clear').addEventListener('click', () => setFocus(null));
   q('.m-route-show').addEventListener('click', showRoute);
@@ -2674,32 +2718,13 @@ function createMap(root, opts) {
     if (!safe) return;
     try {
       const r = await api('/api/trip', { action: 'plan', kind: 'safe', params: { to: safe.system, powers: safeCfg.powers, factions: safeCfg.factions, range: safeCfg.jump || '' } });
-      note(`${(r.job && r.job.note) || 'Trip made.'} Switch Follow on in the Trips tab to plot each leg as you arrive.`);
+      note(`${(r.job && r.job.note) || 'Trip made.'} Switch Follow on in the Trips page to plot each leg as you arrive.`);
       loadTrip();
     } catch (e) { note(e.message); }
   });
   if (safeCfg.on) setSafeOn(true);
-  setRecsOpen(recall('edmap-recs-open') === '1');
-  q('.m-rctoggle').addEventListener('click', () => setRecsOpen(q('.m-recs').hidden));
-  // Menu sections, like the game's galaxy map panel: each folds open or shut and is remembered.
-  const GROUP_DEFAULT = { view: true, nav: false, layers: true };
-  qa('.m-gh[data-g]').forEach((h) => {
-    const g = h.dataset.g, body = q(`.m-gb[data-g="${g}"]`);
-    const set = (open) => { body.hidden = !open; h.setAttribute('aria-expanded', String(open)); h.classList.toggle('open', open); store(`edmap-g-${g}`, open ? '1' : '0'); };
-    const saved = recall(`edmap-g-${g}`);
-    set(saved === null ? !!GROUP_DEFAULT[g] : saved === '1');
-    h.addEventListener('click', () => set(body.hidden));
-  });
-  const setFold = (folded) => {
-    q('.m-menu').classList.toggle('folded', folded);
-    const f = q('.m-fold'); f.textContent = folded ? 'Show' : 'Hide'; f.setAttribute('aria-expanded', String(!folded));
-    store('edmap-menu-folded', folded ? '1' : '0');
-  };
-  setFold(recall('edmap-menu-folded') === '1');
-  q('.m-fold').addEventListener('click', () => setFold(!q('.m-menu').classList.contains('folded')));
+  qa('.m-tb').forEach((b) => b.addEventListener('click', () => openPanel(b.classList.contains('on') ? '' : b.dataset.p)));
   restoreRegionParams();
-  setRgOpen(recall('edmap-rg-open') === '1');
-  q('.m-rgtoggle').addEventListener('click', () => setRgOpen(q('.m-rg').hidden));
   q('.m-rg-on').addEventListener('change', (e) => setRegionOn(e.target.checked));
   q('.m-rg-go').addEventListener('click', () => planRegion(false));
   q('.m-rg-refresh').addEventListener('click', () => planRegion(true));
@@ -2714,15 +2739,13 @@ function createMap(root, opts) {
   for (const sel of ['.m-rg-radius', '.m-rg-claim', '.m-rg-ls']) q(sel).addEventListener('change', () => { if (region.plan) planRegion(false); else saveRegionParams(); });
   q('.m-rg-center').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); planRegion(false); } });
   if (region.on) planRegion(false);
-  q('.m-bmtoggle').addEventListener('click', () => { const open = q('.m-bms').hidden; setBms(open); if (open) loadBookmarks(true); });
-  if (recall('edmap-bms-open') === '1') setBms(true);
   q('.m-hist-range').addEventListener('input', (ev) => setHistory(Number(ev.target.value) || 0));
   q('[data-act="galaxy"]').addEventListener('click', selectGalaxy);
   q('.m-back').addEventListener('click', back);
   q('.m-close').addEventListener('click', closePanel);
-  // Small screens: the filters, the legend and the data line each open over the map from the bar, one at a time.
-  qa('[data-sheet]').forEach((b) => b.addEventListener('click', () => setSheet(root.dataset.sheet === b.dataset.sheet ? '' : b.dataset.sheet)));
-  q('.m-menu').addEventListener('click', (ev) => { if (ev.target.closest('.m-route-show, .m-safe-show, .m-trip-show, .m-rg-fly')) setSheet(''); });
+  // Small screens: the legend and the data line each open over the map from the bar at the bottom, one at a time.
+  qa('[data-sheet]').forEach((b) => b.addEventListener('click', () => { const name = root.dataset.sheet === b.dataset.sheet ? '' : b.dataset.sheet; openPanel(''); setSheet(name); }));
+  q('.m-menu').addEventListener('click', (ev) => { if (SMALL.matches && ev.target.closest('.m-route-show, .m-safe-show, .m-trip-show, .m-rg-fly, [data-act]')) openPanel(''); });
   q('.m-search').addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter' || !snap) return;
     const raw = ev.target.value.trim();
@@ -2741,7 +2764,7 @@ function createMap(root, opts) {
     setTimeout(() => ev.target.setCustomValidity(''), 1500);
   });
   const onKey = (ev) => {
-    if (!root.offsetParent && !opts.standalone) return;
+    if ((!root.offsetParent && !opts.standalone) || sysv) return;
     if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
     flight = null;   // any key takes over from a flight
     if (ev.key === 'Escape' && !q('.m-panel').hidden) back();
@@ -2752,7 +2775,7 @@ function createMap(root, opts) {
     else if (ev.key === 'r') showRoute();
     else if (ev.key === 'm') setCam(cam === 'me' ? 'free' : 'me');
     else if (ev.key === 'b' && st.sel) addBookmark(st.sel);
-    else if (ev.key === 'h') { const steps = [0, 25, 50, 100, 250]; setHeight(steps[(steps.indexOf(st.height) + 1) % steps.length]); }
+    else if (ev.key === 'd') setDist(RANGES[(RANGES.indexOf(st.dist) + 1) % RANGES.length]);
     else if (ev.key === 'x' && st.focus) setFocus(null);
   };
   window.addEventListener('keydown', onKey);
@@ -2872,7 +2895,7 @@ function createMap(root, opts) {
   function frame(now) {
     if (!alive) return;
     requestAnimationFrame(frame);
-    if (!snap || !root.offsetParent && !opts.standalone) return;   // the Map section is hidden
+    if (!snap || sysv || !root.offsetParent && !opts.standalone) return;   // hidden, or under the system view
     if (now < nextDraw - 2) return;
     nextDraw = Math.max(nextDraw + FRAME_MS, now - FRAME_MS);
     stepFlight(now);
@@ -2888,10 +2911,11 @@ function createMap(root, opts) {
     // Close in, the camera sits inside the bubble and looks through every region to the
     // horizon, so the surfaces step back to let the stars and names read.
     const near = THREE.MathUtils.smoothstep(dist, 60, 320);
-    if (st.height > 0) st.hy = centreY();
+    if (st.dist > 0) st.c.copy(rangeCentre());
+    ball.visible = st.dist > 0;
+    if (ball.visible) { ball.position.set(st.c.x, st.c.y * (1 - st.flat), st.c.z); ball.scale.set(st.dist, st.dist * Math.max(1 - st.flat, 0.001), st.dist); }
     for (const s of surfaces.values()) {
-      s.mat.uniforms.uHeight.value = st.height;
-      s.mat.uniforms.uHy.value = st.hy;
+      s.mat.uniforms.uRange.value = st.dist;
       s.mat.uniforms.uDim.value = 0.35 + 0.65 * near;
       s.mat.uniforms.uFlat.value = st.flat;
       s.mat.uniforms.uMode.value = st.op === 'lead' ? 1 : 0;
@@ -2905,8 +2929,7 @@ function createMap(root, opts) {
     starMat.uniforms.uChg.value = st.ov.changes ? 1 : 0;
     starMat.uniforms.uNow.value = (performance.now() - loadT) / 3600000;
     if (Q().fx) starMat.uniforms.uTime.value = now / 1000;   // pulses hold still on the light levels
-    starMat.uniforms.uHeight.value = st.height;
-    starMat.uniforms.uHy.value = st.hy;
+    starMat.uniforms.uRange.value = st.dist;
     starMat.uniforms.uClock.value = clock();
     if (Q().fx && pulseEnd > clock()) dirty = true;   // live update pulses
     if (Q().fx && st.ov.changes && recent) dirty = true;   // keep the pulses moving (still capped at FPS_CAP)
@@ -3020,6 +3043,7 @@ function createMap(root, opts) {
     wake() { resize(); dirty = true; },
     // The dashboard's mission board: show a system, or route to it (safe when the toggle is on).
     showSystem(name) { const i = nameIdx.get(String(name).toLowerCase()); if (i === undefined) return false; selectSystem(i); return true; },
+    openSystem,
     routeTo(name) { if (safeCfg.on) safeRoute(String(name)); else plot(String(name)); },
     safeOn: () => safeCfg.on,
     ready: () => !!snap,
@@ -3046,7 +3070,7 @@ function createMap(root, opts) {
       buildStats: () => buildStats,
       fps: () => ({ cap: FPS_CAP, fps: fps.value, drawMs: +fps.drawMs.toFixed(2), labelMs: +(fps.labelMs || 0).toFixed(2), chunkMs: +(fps.chunkMs || 0).toFixed(2), tris: lastTris, calls: renderer.info.render.calls, nearMs: +(fps.nearMs || 0).toFixed(2), nearN: fps.nearN || 0 }),
       redraw: () => { dirty = true; },
-      selectPower, selectGalaxy, selectSector, setFocus, setHeight, computeVis, selectSystem,
+      selectPower, selectGalaxy, selectSector, setFocus, setDist, computeVis, selectSystem,
       setHidden: (codes) => { st.hidden = new Set(codes); filterChanged(); },
       shownCount: () => { let n = 0; for (let i = 0; i < N; i++) if (shown(i)) n++; return n; },
       surfacesOn: () => [...surfaces.keys()].filter(surfaceOn),
@@ -3081,6 +3105,7 @@ function createMap(root, opts) {
   loadSnapshot()
     .then(() => {
       startView();
+      setDist(Number(recall('edmap-dist')) || 0);
       loadBookmarks();
       if (cam === 'me') loadRoute().then(() => setCam(herePos ? 'me' : 'free', true));
       if (linkView) { const v = decodeView(linkView); linkView = null; if (v) setTimeout(() => applyView(v), 300); }

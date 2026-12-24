@@ -47,6 +47,8 @@ import ed_territory_missions as tmissions
 import ed_territory_active as tactive
 import ed_territory_market as tmarket
 import ed_territory_route as troute
+import ed_territory_routes as troutes
+import ed_territory_sysview as tsysview
 import ed_territory_trip as ttrip
 import ed_territory_bodies as tbodies
 import ed_territory_pilot as tpilot
@@ -73,6 +75,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/map/page.css": ("map/page.css", "text/css; charset=utf-8"),
           "/map/surface-worker.js": ("map/surface-worker.js", "text/javascript; charset=utf-8"),
           "/map/sysmap.js": ("map/sysmap.js", "text/javascript; charset=utf-8"),
+          "/map/systemview.js": ("map/systemview.js", "text/javascript; charset=utf-8"),
           "/map/vendor/three.module.js": ("map/vendor/three.module.js", "text/javascript; charset=utf-8"),
           "/map/vendor/three.core.js": ("map/vendor/three.core.js", "text/javascript; charset=utf-8"),
           "/map/vendor/OrbitControls.js": ("map/vendor/OrbitControls.js", "text/javascript; charset=utf-8"),
@@ -82,7 +85,7 @@ MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
 SCENARIO_KEEP = 40   # cached scenarios, so many different system names cannot grow memory without end
-VERSION = "2.11.3"
+VERSION = "2.12.0"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -260,6 +263,7 @@ class Dashboard:
         self.ears = None      # microphone listener (stand-alone app only)
         self.ai = None        # ed_territory_ai.Advisor when the stand-alone app hosts (Step 5)
         self.app_mode = False
+        self.routes = troutes.RouteLog(self.data_dir)   # trip history and favourites; filled from start()
         self.trips = None     # ed_territory_trip.Trips, made in start() # True when the stand-alone app hosts this dashboard
   # ed_territory_voice.Voice when the stand-alone app hosts (Step 5)
         self.server: ThreadingHTTPServer | None = None
@@ -330,12 +334,14 @@ class Dashboard:
         except Exception:   # the dashboard must start even if the sensor cannot
             pass
         # Trips (Spansh and safe routes) followed stop by stop from the journal.
-        self.trips = ttrip.Trips(self.data_dir, plot=lambda name, cmdr: self._plot(name, cmdr, "player", fallback=False),
+        self.trips = ttrip.Trips(self.data_dir, plot=lambda name, cmdr, why: self._plot(name, cmdr, "player", False, why),
                                  say=self._trip_say, sensor=tsense.running,
-                                 warn=lambda t: self._trip_say(t, "obscured"))
+                                 warn=lambda t: self._trip_say(t, "obscured"), changed=self.routes.trip_changed)
         s = tsense.running()
         if s:
             s.on_journal.append(self.trips.on_journal)
+            s.on_journal.append(self.routes.on_journal)
+        self.routes.start()
         return self
 
     def _trip_say(self, text: str, key: str = "trip") -> None:
@@ -358,6 +364,22 @@ class Dashboard:
         except ttrip.TripError as e:
             return {"error": str(e)}
 
+    def routes_action(self, body: dict) -> dict:
+        """The Trips page: plot a past route or a favourite again, star, name, or change what a route was for."""
+        a, cmdr = _clean(body.get("action"), 20), _clean(body.get("cmdr"), 40) or None
+        if a == "plot":
+            name = self.routes.status(cmdr)["commander"]
+            r = self.routes.get(name, body.get("id"))
+            if not r:
+                return {"error": "No such route."}
+            if r.get("stops"):
+                return self.trips.restore(name, r) if self.trips else {"error": "Trips start with the dashboard."}
+            return self._plot(r["system"], name or None, why={"purpose": r.get("purpose"), "what": r.get("what") or r.get("name")})
+        if a == "fav" and not body.get("id"):   # a typed or map system: its own spelling and place, when known
+            system = tmap.check_plot_name(body.get("system"), self.data_dir) or _clean(body.get("system"), 64)
+            body = dict(body, system=system, pos=tactive.system_pos(system, self.data_dir))
+        return self.routes.action(cmdr, a, body)
+
     def stop(self, sensor: bool = False) -> None:
         """Stop serving. sensor=True also stops the live sensor this dashboard started (handing the game to
         another process, the stand-alone app); the plans watcher always stops."""
@@ -370,6 +392,8 @@ class Dashboard:
         s = tsense.running()
         if s and self.trips and self.trips.on_journal in s.on_journal:
             s.on_journal.remove(self.trips.on_journal)
+        if s and self.routes.on_journal in s.on_journal:
+            s.on_journal.remove(self.routes.on_journal)
         if sensor:
             tsense.stop_shared()
 
@@ -685,18 +709,21 @@ class Dashboard:
         name = tmap.check_plot_name(body.get("system"), self.data_dir)
         if not name:
             return {"ok": False, "error": "Refused: not a known system name."}
-        return self._plot(name)
+        return self._plot(name, why=body.get("why"))
 
-    def _plot(self, name: str, cmdr: str | None = None, by: str = "player", fallback: bool = True) -> dict:
+    def _plot(self, name: str, cmdr: str | None = None, by: str = "player", fallback: bool = True,
+              why: dict | None = None) -> dict:
         """Plot in the game by our own key presses (ed_territory_plot) when a game window is matched to the
         commander: the plotter opens the galaxy map and types the name into its search. COVAS:NEXT is never asked.
         Without a game window (fallback): the name is copied for the galaxy map search, and the plot waits and
-        types itself in once the game is running and the commander is in the ship. No fallback: the error."""
-        why = "No game window found: start the game first."
+        types itself in once the game is running and the commander is in the ship. No fallback: the error.
+        why: {purpose, what}, kept in the trip history."""
+        goal, why = why if isinstance(why, dict) else {}, "No game window found: start the game first."
         try:
             sens = tsense.shared()
             pick = sens._pick(cmdr)
             if pick and sens.window_of(pick):
+                self.routes.expect(pick, name, goal.get("purpose"), goal.get("what"))
                 r = sens.plotter(lambda n: tactive.system_pos(n, self.data_dir)).plot(pick, name, by)
                 return {**r, "mode": "game", "system": r.get("system") or name}
             if pick and (sens.cmdrs.get(pick) and sens.cmdrs[pick].shut):
@@ -705,16 +732,16 @@ class Dashboard:
             why = f"The plotter failed: {e}"
         if not fallback:
             return {"ok": False, "mode": "game", "system": name, "text": why}
-        self._wait_plot(name, cmdr)
+        self._wait_plot(name, cmdr, goal)
         return {"ok": True, "mode": "copy", "system": name, "waiting": True,
                 "note": f"{why} The route to {name} will be typed into the galaxy map search and plotted when you are "
                         f"back in your ship (for the next {WAIT_PLOT_S // 3600} hours)."}
 
-    def _wait_plot(self, name: str, cmdr: str | None) -> None:
+    def _wait_plot(self, name: str, cmdr: str | None, goal: dict | None = None) -> None:
         """Keep the last plot clicked without a game; one watcher thread plots it when the game is ready."""
         with self._waiting_lock:
             start = self._waiting_plot is None
-            self._waiting_plot = {"system": name, "cmdr": cmdr, "t": time.time()}
+            self._waiting_plot = {"system": name, "cmdr": cmdr, "t": time.time(), "why": goal}
         if start:
             threading.Thread(target=self._waiting_loop, daemon=True, name="ed-territory-plot-wait").start()
 
@@ -748,7 +775,7 @@ class Dashboard:
                 if self._waiting_plot is not w:
                     continue          # a newer click replaced it: wait for that one instead
                 self._waiting_plot = None
-            r = self._plot(w["system"], w["cmdr"], "player", fallback=False)
+            r = self._plot(w["system"], w["cmdr"], "player", fallback=False, why=w["why"])
             self.comms.add("trip", r.get("text") or f"Plotted to {w['system']}.")
             return
 
@@ -759,7 +786,7 @@ class Dashboard:
         name = tactive.known_name(body.get("system"), self.data_dir) or tmap.check_plot_name(body.get("system"), self.data_dir)
         if not name:
             return {"ok": False, "error": "Refused: not a system from your active missions."}
-        return self._plot(name)
+        return self._plot(name, why=body.get("why"))
 
     def map_ask(self, body: dict) -> dict:
         """Ask the advisor about the sector around a system: one chat message
@@ -1152,6 +1179,10 @@ def _make_handler(dash: Dashboard):
                 return tregion.plan({k: q.get(k) for k in ("center", "radius", "claim", "ls", "refresh")}, dash.data_dir)
             if path == "/api/trip":
                 return dash.trips.status(_clean(q.get("cmdr"), 40) or None) if dash.trips else {"trip": None}
+            if path == "/api/routes":
+                return dash.routes.status(_clean(q.get("cmdr"), 40) or None)
+            if path == "/api/sysview":
+                return tsysview.view(_clean(q.get("name"), 64), dash.data_dir, fresh=q.get("fresh") == "1")
             if path == "/api/map/route":
                 return dict(tmap.current_route(), covas=bool(dash.send_to_covas))
             if path == "/api/missions":
@@ -1408,6 +1439,8 @@ def _make_handler(dash: Dashboard):
                 return dash.map_color(body)
             if path == "/api/trip":
                 return dash.trip_action(body)
+            if path == "/api/routes":
+                return dash.routes_action(body)
             if path == "/api/map/saferoute":
                 return troute.plan(body.get("system"), dash.data_dir, body.get("powers"),
                                    body.get("factions") is not False, body.get("jump"))

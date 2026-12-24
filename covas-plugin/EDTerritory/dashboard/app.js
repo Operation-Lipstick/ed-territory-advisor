@@ -66,7 +66,7 @@
     return j;
   }
 
-  // Pairing a phone: the PC's Setup tab shows a 6-digit code for 5 minutes; the phone trades it for the key.
+  // Pairing a phone: the PC's Phone page shows a 6-digit code for 5 minutes; the phone trades it for the key.
   function showPair(why) {
     if ($("#pair")) return;
     const input = el("input", { inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", pattern: "[0-9]*",
@@ -88,7 +88,7 @@
     document.body.append(el("div", { class: "pair", id: "pair", role: "dialog", "aria-label": "Pair this phone" },
       el("div", { class: "pair-box" },
         el("h1", {}, "Pair this phone"),
-        el("p", {}, "On the PC, open Territory Command, go to App, then Setup, and press Pair a phone. Type the 6-digit code here."),
+        el("p", {}, "On the PC, open Territory Command, go to Settings, then Phone, and press Pair a phone. Type the 6-digit code here."),
         form, msg)));
     input.focus();
   }
@@ -138,6 +138,7 @@
   const loaders = {};
   // The side menu holds the groups; the bar at the top of the page holds the group's pages.
   const lastIn = {};
+  const PAGE_KEY = "edt-page";   // the page to come back to, whenever this window loads again
   function show(tab) {
     const btn = $(`.tab[data-tab="${tab}"]`);
     const grp = btn ? btn.dataset.grp : "";
@@ -146,7 +147,7 @@
     $$(".fav").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
     $$(".tab").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.hidden = b.dataset.grp !== grp; });
     $$(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + tab));
-    try { localStorage.setItem("edt-tab", tab); } catch (e) { /* ignore */ }
+    try { localStorage.setItem(PAGE_KEY, tab); } catch (e) { /* ignore */ }
     document.body.classList.toggle("map-on", tab === "map");
     document.body.classList.remove("ios-comms");
     iosMark();
@@ -157,10 +158,9 @@
   // On a narrow screen: a tab bar along the bottom for the sections and Comms, the page's name in the nav bar once
   // its large title scrolls away, and the ship status in a sheet from the state at the right of the nav bar.
   const IOS_ICONS = {
-    territory: '<path d="M6 21V4h11l-2.5 4L17 12H6"/>',
-    nav: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2.2 4.8-4.8 2.2 2.2-4.8z"/>',
-    ship: '<path d="M12 3l7 17-7-4-7 4z"/>',
-    app: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+    advisor: '<path d="M6 21V4h11l-2.5 4L17 12H6"/>',
+    game: '<path d="M12 3l7 17-7-4-7 4z"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
     comms: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
   };
   function iosIcon(k) {
@@ -525,7 +525,7 @@
   try { if (localStorage.getItem(MENU_KEY)) $("#menu-reset").hidden = false; } catch (e) { /* ignore */ }
 
   // ------------------------------------------------------------- setup ---
-  // Stand-alone plan Step 4: one row per part of the app, from /api/setup. Opens by itself on the app's first run.
+  // Stand-alone plan Step 4: one row per part of the app, from /api/setup. Opens by itself once, on the app's first run.
   const SU_WORD = { ok: "Ready", todo: "Needed", warn: "Check", optional: "Optional" };
   let suTimer = 0;
   async function setupAct(body, okText) {
@@ -575,9 +575,10 @@
     $("#su-done").hidden = !d.first_run;
     if (d.rows.some((r) => r.checking) && $("#v-setup").classList.contains("on")) suTimer = setTimeout(loadSetup, 2000);
   }
-  loaders.setup = () => { loadSetup(); loadPhone(true); };
+  loaders.setup = loadSetup;
+  loaders.phone = () => loadPhone(true);
   $("#su-recheck").addEventListener("click", () => setupAct({ action: "recheck" }, "Checked again."));
-  $("#su-done").addEventListener("click", () => setupAct({ action: "done" }, "Setup finished. This page stays under Setup."));
+  $("#su-done").addEventListener("click", () => setupAct({ action: "done" }, "Setup finished. This page stays under Settings."));
 
   // ------------------------------------------------------------- pilot ---
   // Ship state and its place at four scales: galaxy (plotted route), system (top-down
@@ -639,7 +640,7 @@
       const facKind = (f) => [f.type || (f.surface ? "Settlement" : "Station"),
         f.how === "on" ? "on the surface" : f.how === "orbits" ? "in orbit" : f.how === "near" ? "in space, nearest this body" : f.surface ? "on the surface" : "in space",
         f.pad ? `pad ${f.pad}` : ""].filter(Boolean).join(", ");
-      // A station's name opens its market page (Market tab); with no market id known, the system's markets.
+      // A station's name opens its market page (Marketplace); with no market id known, the system's markets.
       const facName = (f) => el("td", { class: "pl-fac-name" }, el("button", { class: "mk-link", type: "button",
         title: f.market_id ? "Show this station's market" : "Show the markets in this system",
         onclick: () => {
@@ -853,7 +854,6 @@
   loaders.pilot = () => {
     loadLive();
     loadPilot();
-    loadPadSettings();
     if (sysMap) return;
     sysMap = import(BASE + "/map/sysmap.js").then((m) => m.mount($("#pl-map"), { key: KEY }))
       .catch((err) => { sysMap = null; $("#pl-map").textContent = "The system map could not load: " + err.message; });
@@ -913,9 +913,9 @@
     const t = clear($("#upd-text"));
     bar.classList.toggle("err", job.state === "failed");
     if (job.state === "ready" && self) {
-      t.append("Version ", el("b", {}, job.version), " is downloaded. Install now closes the app and starts it again in about 10 s; the game keeps running.");
+      t.append("Version ", el("b", {}, job.version), " is downloaded and matches GitHub's release. Install now closes the app and starts it again in about 10 s; the game keeps running.");
     } else if (job.state === "ready") {
-      t.append("Version ", el("b", {}, job.version), " is downloaded. Install with Claude, which closes and restarts COVAS:NEXT only after you say yes.");
+      t.append("Version ", el("b", {}, job.version), " is downloaded and matches GitHub's release. Install with Claude, which closes and restarts COVAS:NEXT only after you say yes.");
     } else if (busy || job.state === "failed") {
       t.append(job.note || "Downloading.");
     } else {
@@ -1156,7 +1156,7 @@
       el("span", { class: "sys-name" }, r.system),
       el("span", { class: "sys-src" + (live ? " live" : "") },
         `Source: ${r.source || "?"}${r.timestamp ? ", " + r.timestamp : ""}`),
-      el("button", { class: "btn sys-mk", type: "button", title: `Open the Market tab with every market in ${r.system}`,
+      el("button", { class: "btn sys-mk", type: "button", title: `Open the Marketplace with every market in ${r.system}`,
         onclick: () => openSystemMarkets(r.system) }, "Markets in this system")));
 
     const kv = el("dl", { class: "kv" });
@@ -1712,11 +1712,11 @@
     try { await navigator.clipboard.writeText(d.system); return `${why}${d.waiting ? "It is also copied, if you would rather paste it yourself." : d.system + " was copied: paste it into the galaxy map search."}`; }
     catch (e) { return `${why}Type ${d.system} into the galaxy map search.`; }
   }
-  async function msRoute(system) {
+  async function msRoute(system, why) {
     if (safeCfg().on) { withMap((m) => { m.routeTo(system); return true; }); return; }
     try {
       note("#ms-note", `Plotting ${system} in the galaxy map...`);
-      const d = await api("/api/map/plot", { system });
+      const d = await api("/api/map/plot", { system, why });
       if (d.mode === "game") { note("#ms-note", d.text, !d.ok); return; }
       note("#ms-note", await copied(d));
     } catch (e) { note("#ms-note", e.message, true); }
@@ -1756,8 +1756,8 @@
           el("span", { class: "p-meta" }, dist),
           r.threat && el("span", { class: `ms-threat lv-${r.threat.level}`, title: (r.threat.why || []).join("; ") || "Nothing known against you here" }, `${r.threat.level} threat`),
           el("span", { class: "p-ops" },
-            el("button", { class: "btn small", type: "button", onclick: () => msRoute(r.system) }, safeCfg().on ? "Safe route" : "Plot route"),
-            el("button", { class: "btn small ghost", type: "button", onclick: () => withMap((m) => m.showSystem(r.system)) }, "Show on map"),
+            el("button", { class: "btn small", type: "button", onclick: () => msRoute(r.system, { purpose: "campaign", what: r.work_for ? `Work for ${r.work_for}` : r.verb }) }, safeCfg().on ? "Safe route" : "Plot route"),
+            el("button", { class: "btn small ghost", type: "button", onclick: () => withMap((m) => m.showSystem(r.system)) }, "Show in Galaxy"),
             el("button", { class: "btn small ghost", type: "button", onclick: () => { $("#sys-form").elements.name.value = r.system; show("system"); scanSystem(r.system); } }, "Brief"))),
         (r.why || []).map((w) => el("p", { class: "p-line" }, w)),
         r.threat && r.threat.why && r.threat.why.length && r.threat.threat >= 10 ? el("p", { class: `p-line ms-threat-why lv-${r.threat.level}` }, `Threat here: ${r.threat.why.join("; ")}.`) : null,
@@ -1775,12 +1775,12 @@
 
   // Active missions: what each needs, progress, time left, and for goods to find the nearest
   // markets ranked by the whole trip. Legs plot one at a time (the game takes one destination).
-  async function activePlot(system) {
+  async function activePlot(system, why) {
     if (safeCfg().on) { withMap((m) => { m.routeTo(system); return true; }); return; }
     const say = (t, bad) => { note("#ac-note", t, bad); toast(t, bad); };
     try {
       say(`Plotting ${system} in the galaxy map...`);
-      const d = await api("/api/active/plot", { system });
+      const d = await api("/api/active/plot", { system, why });
       if (d.mode === "game") { say(d.text, !d.ok); return; }
       say(await copied(d));
     } catch (e) { say(e.message, true); }
@@ -1926,7 +1926,7 @@
             `${i ? " then " : ""}${lg.why} at ${lg.station ? lg.station + ", " : ""}${lg.to} `,
             lg.enemy ? el("span", { class: "ac-enemy-tag", title: lg.enemy }, "Enemy") : null,
             lg.here ? el("span", { class: "p-meta" }, "(here)") :
-              lg.plottable ? el("button", { class: "btn small", type: "button", onclick: () => activePlot(lg.to) }, safeCfg().on ? "Safe route" : "Plot") : null))));
+              lg.plottable ? el("button", { class: "btn small", type: "button", onclick: () => activePlot(lg.to, { purpose: "mission", what: m.title }) }, safeCfg().on ? "Safe route" : "Plot") : null))));
       }
       const src = m.sources;
       if (src) {
@@ -1947,7 +1947,7 @@
               el("td", {}, `${fmt(r.price)} cr`), el("td", {}, String(r.runs)),
               el("td", { class: r.age_days > 14 ? "ac-old" : "" }, r.updated),
               el("td", {}, r.threat ? el("span", { class: `ms-threat lv-${r.threat.level}`, title: (r.threat.why || []).join("; ") || "Nothing known against you here" }, r.threat.level) : ""),
-              el("td", {}, el("button", { class: "btn small ghost", type: "button", onclick: () => activePlot(r.system) }, "Plot"))));
+              el("td", {}, el("button", { class: "btn small ghost", type: "button", onclick: () => activePlot(r.system, { purpose: "mission", what: `Goods for ${m.title}` }) }, "Plot"))));
             if (r.enemy) body.append(el("tr", { class: "ac-notes ac-enemy-why" }, el("td", { colspan: "11" }, `Enemy ground, avoid: ${r.enemy}.`)));
             const rest = (r.notes || []).filter((t) => !/campaign target/.test(t) || !r.enemy);
             if (rest.length) body.append(el("tr", { class: "ac-notes" }, el("td", { colspan: "11" }, rest.join(" "))));
@@ -2673,7 +2673,7 @@
   // ------------------------------------------------------------- trips ---
   // Stand-alone plan Step 3: Spansh routes and safe routes, followed stop by stop (ed_territory_trip).
   const TP_WORD = { low: "low", moderate: "moderate", high: "high", extreme: "extreme" };
-  let tpTimer = 0, tpDefaults = false;
+  let tpTimer = 0, tpDefaults = false, tpNow = null;
   function tpFields() {
     const f = $("#tp-form"), kind = f.elements.kind.value;
     f.querySelectorAll("label[data-k]").forEach((l) => { l.hidden = !l.dataset.k.split(" ").includes(kind); });
@@ -2701,8 +2701,11 @@
     f.querySelector("button[type=submit]").disabled = !!(j && j.state === "running");
     clearTimeout(tpTimer);
     if (j && j.state === "running") tpTimer = setTimeout(loadTrip, 2000);
-    const t = r.trip;
+    const t = tpNow = r.trip;
     $("#tp-trip").hidden = !t;
+    const now = clear($("#tr-now")), going = t && t.stops[t.next];
+    now.hidden = !going;
+    if (going) now.append(`${t.label}: next stop ${going.name}, ${t.next + 1} of ${t.stops.length}. `, el("button", { class: "btn small ghost", type: "button", onclick: () => trView("plan") }, "Open the trip"));
     if (!t) return;
     $("#tp-title").textContent = t.label;
     $("#tp-summary").textContent = t.summary;
@@ -2749,9 +2752,119 @@
     show("map");
     if (mapInst) mapInst.then((m) => m && m.showTrip && setTimeout(() => m.showTrip(), 400));
   });
+  $("#tp-fav").addEventListener("click", async () => {
+    await loadRoutes();
+    const r = tpNow && TR.data && TR.data.routes.find((x) => x.trip === tpNow.created);
+    if (r) routeAct({ action: "fav", id: r.id }); else toast("This trip was made before the history was kept. Plan it again to star it.", true);
+  });
   tpFields();
-  loaders.trip = loadTrip;
-  setInterval(() => { if ($("#v-trip").classList.contains("on")) loadTrip(); }, 5000);
+  loaders.trip = () => { loadTrip(); loadRoutes(); };
+  setInterval(() => { if ($("#v-trip").classList.contains("on")) loaders.trip(); }, 5000);
+
+  // Trip history and favourites (ed_territory_routes): every route plotted, what it was for, and one press to go again.
+  const TR = { data: null, view: "history", cat: "all", cmdr: "", shown: 40, sig: "" };
+  const TR_STATUS = { plotted: "plotted, not started", flying: "on the way", arrived: "arrived", stopped: "stopped on the way", unflown: "not flown" };
+  function trView(v) {
+    TR.view = v;
+    $$(".tr-views [data-tr]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tr === v)));
+    for (const k of ["history", "favs", "plan"]) $("#tr-" + k).hidden = k !== v;
+  }
+  $$(".tr-views [data-tr]").forEach((b) => b.addEventListener("click", () => trView(b.dataset.tr)));
+  async function loadRoutes(force) {
+    let d;
+    try { d = await api("/api/routes" + (TR.cmdr ? "?cmdr=" + encodeURIComponent(TR.cmdr) : "")); } catch (e) { note("#tr-note", e.message, true); return; }
+    TR.data = d;
+    const sig = JSON.stringify(d);
+    // Redrawn only when something changed, and never under a box being used.
+    const busy = document.activeElement && document.activeElement.closest("#tr-rows select, #tr-favrows input");
+    if (!force && (sig === TR.sig || busy)) return;
+    TR.sig = sig;
+    renderRoutes();
+  }
+  async function routeAct(body) {
+    try {
+      const r = await api("/api/routes", { cmdr: TR.data ? TR.data.commander : "", ...body });
+      note("#tr-note", ""); toast(r.text || "Done.", r.ok === false);
+      await loadRoutes(true);
+      return r;
+    } catch (e) { toast(e.message, true); return null; }
+  }
+  async function routePlot(r, system) {
+    if (safeCfg().on && !r.n_stops) { withMap((m) => { m.routeTo(system); return true; }); return; }
+    const say = (t, bad) => { note("#tr-note", t, bad); toast(t, bad); };
+    try {
+      say(r.n_stops ? "Getting the trip ready..." : `Plotting ${system} in the galaxy map...`);
+      const d = await api("/api/routes", { action: "plot", id: r.id, cmdr: TR.data.commander });
+      if (d.trip) { say(d.text); trView("plan"); loadTrip(); return; }
+      if (d.mode === "game") { say(d.text, !d.ok); return; }
+      say(await copied(d));
+    } catch (e) { say(e.message, true); }
+  }
+  const lyText = (v) => (v === null || v === undefined ? "" : v < 0.05 ? "you are here" : `${v.toLocaleString()} ly away`);
+  function routeButtons(r, system, star) {
+    return el("span", { class: "p-ops" },
+      el("button", { class: "btn small", type: "button", onclick: () => routePlot(r, system) }, r.n_stops ? "Start trip" : safeCfg().on ? "Safe route" : "Plot route"),
+      el("button", { class: "btn small ghost", type: "button", onclick: () => withMap((m) => m && m.ready() && (m.openSystem(system), true)) }, "System view"),
+      star);
+  }
+  function renderRoutes() {
+    const d = TR.data;
+    $("#tr-nfav").textContent = d.favs.length || "";
+    const sel = clear($("#tr-cmdr"));
+    d.commanders.forEach((n) => sel.append(el("option", { value: n, selected: n === d.commander }, n)));
+    const q = $("#tr-find").value.trim().toLowerCase();
+    const found = d.routes.filter((r) => !q || [r.to, r.from, r.station, r.what, r.label].some((x) => x && x.toLowerCase().includes(q)));
+    const cats = clear($("#tr-cats"));
+    for (const [k, label] of [["all", "All"], ...Object.entries(d.purposes)]) {
+      const n = k === "all" ? found.length : found.filter((r) => r.purpose === k).length;
+      if (n || k === "all" || k === TR.cat) cats.append(el("button", { class: "btn small ghost ac-cat", type: "button", "aria-pressed": String(TR.cat === k), "aria-selected": String(TR.cat === k),
+        onclick: () => { TR.cat = k; TR.shown = 40; renderRoutes(); } }, label, el("span", { class: "ac-n" }, String(n))));
+    }
+    const list = TR.cat === "all" ? found : found.filter((r) => r.purpose === TR.cat);
+    const ol = clear($("#tr-rows"));
+    if (!list.length) ol.append(el("li", { class: "empty" }, !d.ready ? "Reading your journals." : d.routes.length ? "No trips match." : "No plotted routes in your journals yet."));
+    let day = "";
+    for (const r of list.slice(0, TR.shown)) {
+      const t = new Date(r.t * 1000), today = t.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+      if (today !== day) { day = today; ol.append(el("li", { class: "tr-day" }, el("h2", {}, today))); }
+      const pick = el("select", { class: "tr-for", "aria-label": `What the trip to ${r.to} was for`, onchange: (e) => { e.target.blur(); routeAct({ action: "purpose", id: r.id, purpose: e.target.value }); } },
+        Object.entries(d.purposes).map(([k, label]) => el("option", { value: k, selected: k === r.purpose }, label)));
+      const facts = [t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + (r.from ? `, from ${r.from}` : ""),
+        r.n_stops || r.trip ? `${r.done} of ${r.n_stops || "?"} stops` : r.jumps ? (r.done < r.jumps && r.status !== "arrived" ? `${r.done} of ${r.jumps} jumps` : r.jumps === 1 ? "1 jump" : `${r.done || r.jumps} jumps`) : "",
+        r.flown ? `${r.flown.toLocaleString()} ly flown` : r.ly ? `${r.ly.toLocaleString()} ly` : "", TR_STATUS[r.status]].filter(Boolean).join(", ");
+      const star = el("button", { class: "star tr-star" + (r.fav ? " on" : ""), type: "button", "aria-pressed": String(!!r.fav), title: r.fav ? "Take off the favourites" : "Add to favourites",
+        "aria-label": `${r.fav ? "Remove" : "Add"} ${r.to} ${r.fav ? "from" : "to"} favourites`, onclick: () => routeAct({ action: r.fav ? "unfav" : "fav", id: r.id }) }, r.fav ? "★" : "☆");
+      ol.append(el("li", {},
+        el("div", { class: "p-head" }, el("span", { class: "p-name" }, r.trip ? `${r.label} to ${r.to}` : r.station ? stationName(r.station) : r.to),
+          el("span", { class: "p-meta" }, [r.station && !r.trip ? r.to : "", lyText(r.dist)].filter(Boolean).join(", ")), routeButtons(r, r.to, star)),
+        el("p", { class: "p-line" }, pick, r.what && r.what !== r.label ? el("span", { class: "tr-what" }, r.what) : null),
+        el("p", { class: "p-line tr-facts" }, facts)));
+    }
+    $("#tr-more").hidden = list.length <= TR.shown;
+    const fv = clear($("#tr-favrows"));
+    if (!d.favs.length) fv.append(el("li", { class: "empty" }, "No favourites yet. Press the star on a trip, or add a system here."));
+    for (const f of d.favs) {
+      const name = el("span", { class: "p-name" }, f.name);
+      const rename = () => {
+        const inp = el("input", { value: f.name, maxlength: "80", "aria-label": "Name", onkeydown: (e) => { if (e.key === "Enter") inp.blur(); else if (e.key === "Escape") { inp.value = f.name; inp.blur(); } },
+          onblur: () => { const v = inp.value.trim(); if (v && v !== f.name) routeAct({ action: "rename", id: f.id, name: v }); else loadRoutes(true); } });
+        name.replaceWith(inp); inp.focus(); inp.select();
+      };
+      fv.append(el("li", {},
+        el("div", { class: "p-head" }, name,
+          el("span", { class: "p-meta" }, [f.name !== f.system ? f.system : "", d.purposes[f.purpose], f.n_stops ? `${f.n_stops} stops` : "", lyText(f.dist)].filter(Boolean).join(", ")),
+          routeButtons(f, f.system, [el("button", { class: "btn small ghost", type: "button", onclick: rename }, "Rename"),
+            el("button", { class: "btn small ghost", type: "button", onclick: () => routeAct({ action: "unfav", id: f.id }) }, "Remove")]))));
+    }
+  }
+  $("#tr-find").addEventListener("input", () => { TR.shown = 40; if (TR.data) renderRoutes(); });
+  $("#tr-cmdr").addEventListener("change", (e) => { TR.cmdr = e.target.value; TR.shown = 40; loadRoutes(true); });
+  $("#tr-more").addEventListener("click", () => { TR.shown += 80; renderRoutes(); });
+  $("#tr-add").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const inp = e.target.elements.system;
+    if (inp.value.trim() && await routeAct({ action: "fav", system: inp.value.trim() })) inp.value = "";
+  });
 
   // --------------------------------------------------------------- map ---
   // The map is an ES module loaded on first open; it reads the same key.
@@ -2764,7 +2877,8 @@
   $("#map-root").addEventListener("edmap:action", (e) => {
     const { action, system } = e.detail || {};
     if (!system) return;
-    if (action === "brief") { $("#sys-form").elements.name.value = system; show("system"); scanSystem(system); }
+    if (action === "market") { show("market"); openStation(e.detail.market_id, system, e.detail.station); }
+    else if (action === "brief") { $("#sys-form").elements.name.value = system; show("system"); scanSystem(system); }
     else if (action === "simulate") { $("#sim-form").elements.system.value = system; show("sim"); runSim(); }
   });
 
@@ -3166,7 +3280,7 @@
     setClosed(closed, false, true);                                      // no slide on page load
   }
 
-  // Setup: phone access (switched on and off on the PC; a code pairs each phone).
+  // Settings, Phone: phone access (switched on and off on the PC; a code pairs each phone).
   async function loadPhone(check) {
     let d;
     try { d = await api("/api/phone" + (check ? "?check=1" : "")); } catch (e) { note("#ph-line", e.message, true); return; }
@@ -3288,7 +3402,8 @@
     } catch (e) { note("#ct-target-note", e.message, true); }
     btn.disabled = false;
   });
-  loaders.controls = () => { ctLast = ""; loadControls(); loadBindsCheck(); };
+  loaders.controls = () => { ctLast = ""; loadControls(); };
+  loaders.hotkeys = () => { loadBindsCheck(); loadPadSettings(); };
   setInterval(() => { if ($("#v-controls").classList.contains("on")) loadControls(); }, 1000);
 
   // --------------------------------------------------------------- voice ---
@@ -3483,12 +3598,17 @@
       ["direct", "dilution", "dilution_then_direct", "election_only", "combat_only", "starve_negative", "quiet_minimum"]
         .forEach((s) => sel.append(el("option", { value: s }, title(s))));
     } catch (e) { /* ignore */ }
-    let firstRun = false;
-    try {   // the app's first run opens Setup at once, before the slower overview
-      const su = await api("/api/setup");
-      firstRun = !!(su.app && su.first_run);
-      if (firstRun) show("setup");
-    } catch (e) { /* older host: no setup */ }
+    let tab = "", before = "";
+    try { tab = localStorage.getItem(PAGE_KEY) || ""; before = localStorage.getItem("edt-tab") || ""; } catch (e) { /* ignore */ }
+    const used = !!(tab || before);                  // this window has been open before
+    tab = tab || (before === "setup" ? "" : before);   // older versions kept forcing Setup, so that one was not chosen
+    show($(`.tab[data-tab="${tab}"]`) ? tab : "campaign");
+    if (!used && !PHONE && !EDRC) {
+      try {
+        const su = await api("/api/setup");
+        if (su.app && su.first_run) { show("setup"); api("/api/setup", { action: "seen" }).catch(() => {}); }
+      } catch (e) { /* older host: no setup */ }
+    }
     await loadOverview();
     pollComms();
     setInterval(loadOverview, 6000);
@@ -3496,10 +3616,7 @@
     loadStrip();
     setInterval(loadStrip, 1000);
     setInterval(() => { if ($("#v-campaign").classList.contains("on")) loadPlans(); }, 30000);
-    let tab = "campaign";
-    try { tab = localStorage.getItem("edt-tab") || "campaign"; } catch (e) { /* ignore */ }
     loadUiKeys();
     window.addEventListener("focus", loadUiKeys);
-    show(firstRun ? "setup" : ($("#v-" + tab) ? tab : "campaign"));
   })();
 })();
