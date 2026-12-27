@@ -2,6 +2,10 @@
 
 What changed in each version and why. Newest first.
 
+## 2.13.1: stations in your missions open their market
+
+- **Stations in your missions are links.** Hand in, Taken at, Route, Where to buy and the stations of recommended missions open the station's panel over the page: who runs it, type, pad, distance from the star, economy, services, and everything it buys and sells. A mission names only the station, so its market is looked up by name. A station without prices still shows the rest, and the message no longer says nobody has uploaded it when a price service is down.
+
 ## 2.13.0: phone pairing without EDRC, map search, more about every system
 
 - **Missions, Markets and Galaxy Map are in the side menu.** Marketplace is now Markets and Galaxy is Galaxy Map. A section with one page has no page bar, and the bar looks the same on every page: edge to edge under the header, and it stays there while you scroll. Markets' three views are in it.
