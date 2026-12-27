@@ -850,6 +850,7 @@ def sources(m: dict, here: dict | None, data_dir: str | None = None, sh: dict | 
             score += min(20.0, age_d / 14)
             notes.append(f"Market reading is {int(age_d)} days old.")
         rows.append({
+            "market_id": r.get("marketId"),
             "system": sys_name, "station": _clean(r.get("stationName"), 80), "type": _clean(st, 30),
             "body": _clean(r.get("bodyName"), 80) or None,
             "pad": pad_name(pad), "pad_n": pad, "ls": round(float(r.get("distanceToArrival") or 0)),
@@ -882,7 +883,7 @@ def sources(m: dict, here: dict | None, data_dir: str | None = None, sh: dict | 
 def _legs(m: dict, best: dict | None, here_name: str | None) -> list[dict]:
     legs = []
     if best:
-        legs.append({"to": best["system"], "station": best["station"], "enemy": best.get("enemy"),
+        legs.append({"to": best["system"], "station": best["station"], "market_id": best.get("market_id"), "enemy": best.get("enemy"),
                      "why": f"Buy {min(m['need'], best['stock']):,} {m['commodity']}"
                             + (f" ({best['runs']} runs with your hold)" if best.get("runs", 1) > 1 else "")})
     if m.get("dest_system"):

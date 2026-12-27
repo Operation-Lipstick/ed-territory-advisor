@@ -84,7 +84,7 @@
       throw new Error("This window has no access key. Open the dashboard from COVAS:NEXT or the command line again.");
     }
     const j = await r.json();
-    if (j && j.error) throw new Error(j.error);
+    if (j && j.error) throw Object.assign(new Error(j.error), { answer: j });   // what else the PC knew
     return j;
   }
 
@@ -1811,7 +1811,8 @@
           : r.verb === "ACQUIRE" || r.verb === "UNDERMINE" ? "Powerplay work: any faction." : "No faction to back is known here yet."),
         take.length ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Take "), take.join(", ")) : null,
         r.skip && r.skip.length ? el("p", { class: "p-line ms-skip" }, el("b", { class: "ms-k" }, "Skip "), r.skip.join(", ")) : null,
-        r.stations && r.stations.length ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Stations "), `${r.stations.join(", ")} (where you docked before)`) : null,
+        r.stations && r.stations.length ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Stations "),
+          r.stations.flatMap((s, i) => [i ? ", " : null, stationLink({ station: s, system: r.system })]), " (where you docked before)") : null,
         (r.states || []).map((t) => el("p", { class: "p-line ms-state" }, t)),
         r.quota && r.quota.length ? [el("p", { class: "p-line" }, "Today, for the whole squadron:"), el("ul", { class: "p-today" }, r.quota.map((t) => el("li", {}, t)))] : null);
       ol.append(li);
@@ -1938,6 +1939,11 @@
     catButtons($("#ac-cats"), (acData && acData.missions) || [], acCat, (m, k) => m.category === k,
       (k) => { acCat = k; renderCats(); renderActive(); });
   }
+  // Where a mission was taken, its station a link to the station's panel.
+  function fromPlace(m) {
+    const st = m.from_station, at = m.from_place || "";
+    return st && m.from_system && at.startsWith(st) ? [stationLink({ station: st, system: m.from_system }), at.slice(st.length)] : at;
+  }
   function renderActive() {
     const op = clear($("#ms-open"));
     const all = (acData && acData.missions) || [];
@@ -1959,16 +1965,16 @@
         m.kills ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Kills "), String(m.kills)) : null,
         m.passengers ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Passengers "), String(m.passengers)) : null,
         m.dest_system ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Hand in "),
-          `${m.dest_station ? m.dest_station + ", " : ""}${m.dest_system}`
+          m.dest_station ? [stationLink({ station: m.dest_station, system: m.dest_system }), ", "] : null, m.dest_system
           + (m.dest_dist === null || m.dest_dist === undefined ? "" : m.dest_dist < 0.05 ? " (you are here)" : ` (${m.dest_dist} ly)`))
           : m.from_place ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Hand in "),
-            `${m.from_place} (where you took it)`) : null,
+            fromPlace(m), " (where you took it)") : null,
         m.dest_system && m.from_place && !(m.from_station && m.from_station === m.dest_station)
-          ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Taken at "), m.from_place) : null);
+          ? el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Taken at "), fromPlace(m)) : null);
       if (m.legs && m.legs.length) {
         li.append(el("p", { class: "p-line" }, el("b", { class: "ms-k" }, "Route "),
           m.legs.map((lg, i) => el("span", { class: "ac-leg" },
-            `${i ? " then " : ""}${lg.why} at ${lg.station ? lg.station + ", " : ""}${lg.to} `,
+            `${i ? " then " : ""}${lg.why} at `, lg.station ? [stationLink({ market_id: lg.market_id, station: lg.station, system: lg.to }), ", "] : null, `${lg.to} `,
             lg.enemy ? el("span", { class: "ac-enemy-tag", title: lg.enemy }, "Enemy") : null,
             lg.here ? el("span", { class: "p-meta" }, "(here)") :
               lg.plottable ? el("button", { class: "btn small", type: "button", onclick: () => activePlot(lg.to, { purpose: "mission", what: m.title }) }, safeCfg().on ? "Safe route" : "Plot") : null))));
@@ -1984,7 +1990,7 @@
           const body = el("tbody");
           for (const r of src.rows) {
             body.append(el("tr", { class: r.enemy ? "ac-enemy" : "" },
-              el("td", {}, r.enemy ? el("span", { class: "ac-enemy-tag", title: r.enemy }, "Enemy") : null, `${r.station} (Pad: ${r.pad})`, r.body ? el("div", { class: "ac-body" }, `on ${r.body}`) : null), el("td", {}, r.system),
+              el("td", {}, r.enemy ? el("span", { class: "ac-enemy-tag", title: r.enemy }, "Enemy") : null, stationLink(r), ` (Pad: ${r.pad})`, r.body ? el("div", { class: "ac-body" }, `on ${r.body}`) : null), el("td", {}, r.system),
               el("td", {}, r.dist_here !== null ? `${r.dist_here} ly` : "?"),
               el("td", {}, r.dist_dest !== null ? `${r.dist_dest} ly` : "?"),
               el("td", {}, `${fmt(r.ls)} ls`),
@@ -2061,7 +2067,7 @@
       onclick: (e) => { e.stopPropagation(); activePlot(system); } }, safeCfg().on ? "Safe route" : "Plot route");
   }
   function stationLink(r) {
-    return el("button", { class: "mk-link", type: "button", title: "Show this station's rates",
+    return el("button", { class: "mk-link", type: "button", title: "Show this station's market and what is known about it",
       onclick: () => openStation(r.market_id, r.system, r.station) }, r.station);
   }
 
@@ -2496,18 +2502,26 @@
   }
 
   // ---------------------------------------------------------- station panel ---
+  // Opens over any page. Without a market id (missions name only the station) the advisor looks it up by name.
+  let stationSeq = 0;
   async function openStation(id, system, station) {
-    const d = $("#mk-station");
+    const d = $("#mk-station"), my = ++stationSeq;
     d.hidden = false;
     clear(d).append(el("p", { class: "note" }, `Loading ${station}...`));
     let j;
     try {
-      j = await api(`/api/market/station?id=${encodeURIComponent(id)}&system=${encodeURIComponent(system || "")}&station=${encodeURIComponent(station || "")}`);
-    } catch (e) { clear(d).append(el("p", { class: "note err" }, e.message)); return; }
-    clear(d);
+      j = await api(`/api/market/station?id=${encodeURIComponent(id || "")}&system=${encodeURIComponent(system || "")}&station=${encodeURIComponent(station || "")}`);
+    } catch (e) { j = { ...(e.answer || {}), error: e.message }; }     // no prices: the rest of what is known still shows
+    if (my !== stationSeq) return;                // another station was chosen meanwhile
+    clear(d).scrollTop = 0;
+    const facts = [
+      [j.type, j.body ? `on ${j.body}` : null, padText(j), j.ls !== null && j.ls !== undefined ? `${fmtNum(Math.round(j.ls))} ls from the star` : null].filter(Boolean).join(", "),
+      j.economy ? `Economy: ${[j.economy, j.economy2 && j.economy2 !== j.economy ? j.economy2 : null].filter(Boolean).join(" and ")}` : "",
+      j.services && j.services.length ? `Services: ${j.services.join(", ")}` : ""].filter(Boolean).map((t) => el("p", { class: "mk-sub" }, t));
     const closeBtn = el("button", { class: "btn ghost small", type: "button", onclick: () => { d.hidden = true; } }, "Close");
     if (j.error) {
       d.append(el("div", { class: "mk-dhead" }, el("div", {}, el("h2", {}, station || "Station"), el("p", { class: "mk-sub" }, system || "")), closeBtn),
+        ...(j.align && j.align.faction ? [alignCell(j.align)] : []), ...facts, ...(padWarn(j.pad_n) ? [padWarn(j.pad_n)] : []),
         el("p", { class: "note err" }, j.error));
       return;
     }
@@ -2529,18 +2543,20 @@
     };
     filter.addEventListener("input", draw);
     const side = { market_id: j.market_id, station: j.station, system: j.system, pad_n: j.pad_n };
+    const toMarkets = () => { if (!$("#v-market").classList.contains("on")) show("market"); };
+    const compareAs = async (s) => { d.hidden = true; if (!MK.cmpReady) await loadMarket(false); if (MK.cmpReady) setSide(s, side); toMarkets(); };
     // DOM append() prints null as the word "null", so leave the line out instead.
     d.append(
       el("div", { class: "mk-dhead" }, el("div", {}, el("h2", {}, j.station), el("p", { class: "mk-sub" }, j.system)), plotBtn(j.system), closeBtn),
       alignCell(a),
-      ...(j.pad_n || j.type ? [el("p", { class: "mk-sub" }, [j.type, j.body ? `on ${j.body}` : null, padText(j)].filter(Boolean).join(", "))] : []),
+      ...facts,
       ...(padWarn(j.pad_n) ? [padWarn(j.pad_n)] : []),
       ...(a.stance_text ? [el("p", { class: "mk-sub" }, a.stance_text)] : []),
       el("p", { class: "plans-status" }, `Prices from ${j.source}, ${j.updated} UTC` + (j.age_days !== null ? ` (${ageText(j.age_days)})` : "") + "."),
       el("div", { class: "inline" },
-        el("button", { class: "btn small", type: "button", onclick: () => { d.hidden = true; setLocation(side); } }, "View as location"),
-        el("button", { class: "btn ghost small", type: "button", onclick: () => { d.hidden = true; setSide("a", side); } }, "Compare as A"),
-        el("button", { class: "btn ghost small", type: "button", onclick: () => { d.hidden = true; setSide("b", side); } }, "Compare as B")),
+        el("button", { class: "btn small", type: "button", onclick: async () => { d.hidden = true; await setLocation(side); toMarkets(); } }, "View as location"),
+        el("button", { class: "btn ghost small", type: "button", onclick: () => compareAs("a") }, "Compare as A"),
+        el("button", { class: "btn ghost small", type: "button", onclick: () => compareAs("b") }, "Compare as B")),
       filter, body);
     draw();
   }

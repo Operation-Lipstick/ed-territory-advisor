@@ -432,6 +432,13 @@ def radius(data_dir: str | None = None) -> int:
 
 # --------------------------------------------------------- station facts ---
 
+# What a station offers, as Ardent names it and as the game does.
+SERVICES = (("missions", "Missions"), ("refuel", "Refuel"), ("repair", "Repair"), ("restock", "Restock"), ("shipyard", "Shipyard"),
+            ("outfitting", "Outfitting"), ("universalCartographics", "Universal Cartographics"), ("blackMarket", "Black market"),
+            ("materialTrader", "Material trader"), ("technologyBroker", "Technology broker"), ("interstellarFactors", "Interstellar Factors"),
+            ("searchAndRescue", "Search and Rescue"), ("tuning", "Tuning"), ("crewLounge", "Crew lounge"))
+
+
 def station_info(system: str, station: str | None = None) -> dict:
     """Controlling faction, allegiance and government of a station (Ardent, cached 6 h)."""
     if not system:
@@ -447,6 +454,9 @@ def station_info(system: str, station: str | None = None) -> dict:
                 "allegiance": _clean(r.get("allegiance"), 30) or "Independent",
                 "government": _clean(r.get("government"), 30) or None,
                 "economy": _clean(r.get("primaryEconomy"), 30) or None,
+                "economy2": _clean(r.get("secondaryEconomy"), 30) or None,
+                "market_id": r.get("marketId"), "ls": r.get("distanceToArrival"),
+                "services": [name for k, name in SERVICES if r.get(k)],
                 "body": _clean(r.get("bodyName"), 80) or None,
                 "pad_n": _pad_n(r.get("maxLandingPadSize")), "type": _type_name(r.get("stationType")),
                 "surface": _is_surface(r)}
@@ -844,14 +854,33 @@ def _spansh_market(mid: int, data_dir: str | None) -> tuple[list[dict], str | No
     return items, rec.get("market_updated_at"), meta
 
 
+def _station_facts(system: str, station_name: str, data_dir: str | None) -> dict:
+    """What the station panel says besides prices: who runs it, its type, pads, economy and services."""
+    if not system:
+        return {}
+    info = station_info(system, station_name)
+    return {"station": station_name, "system": system, "align": _alignments([(system, station_name)], data_dir).get((system, station_name), {}),
+            "pad_n": info.get("pad_n"), "pad": _pad_text(info["pad_n"]) if info.get("pad_n") else None,
+            "type": info.get("type"), "body": info.get("body"), "surface": info.get("surface"), "ls": info.get("ls"),
+            "economy": info.get("economy"), "economy2": info.get("economy2"), "services": info.get("services") or []}
+
+
 def station(market_id: Any, system: str = "", station_name: str = "", data_dir: str | None = None) -> dict:
     """Everything one station buys and sells: your own saved copy first, else the
-    newer of Ardent and Spansh."""
+    newer of Ardent and Spansh. Without a market id (a mission names only the
+    station and its system) the id is looked up by name."""
     try:
-        mid = int(market_id)
+        mid = int(market_id or 0)
     except (TypeError, ValueError):
         return {"error": "Unknown station."}
-    snap = snapshot(data_dir).get(str(mid))
+    snaps = snapshot(data_dir)
+    if mid <= 0:
+        if not system or not station_name:
+            return {"error": "Unknown station."}
+        same = [k for k, v in snaps.items() if str(v.get("station") or "").lower() == station_name.lower()
+                and str(v.get("system") or "").lower() == system.lower()]
+        mid = int(same[0]) if same else int(station_info(system, station_name).get("market_id") or 0)
+    snap = snaps.get(str(mid))
     if snap:
         items, source, when = snap["items"], "your last visit", snap.get("timestamp")
         system, station_name = snap["system"], snap["station"]
@@ -859,8 +888,8 @@ def station(market_id: Any, system: str = "", station_name: str = "", data_dir: 
             it.update({k: v for k, v in display(it["key"], data_dir).items() if not it.get(k) or it[k] == "Other"})
             it["category"] = _cat(it["category"])
     else:
-        ar = _ardent_market(mid, data_dir)
-        sp = _spansh_market(mid, data_dir)
+        ar = _ardent_market(mid, data_dir) if mid > 0 else None
+        sp = _spansh_market(mid, data_dir) if mid > 0 else None
         if ar and (not sp or str(ar[1] or "") >= str(sp[1] or "")):
             items, when = ar
             source = "players' uploads (EDDN via Ardent Insight)"
@@ -870,20 +899,19 @@ def station(market_id: Any, system: str = "", station_name: str = "", data_dir: 
             system = system or meta["system"]
             station_name = station_name or meta["station"]
         else:
-            return {"error": "No market data for this station: nobody with an upload tool has opened its market yet."}
+            return {"error": "No prices found for this station: nobody has uploaded its market yet, or the price services are down right now. Dock there and open its market once to keep your own copy.",
+                    **_station_facts(system, station_name, data_dir)}
     sells = sorted([i for i in items if i["stock"] > 0 and i["buy"] > 0], key=lambda i: (i["category"], i["name"]))
     buys = sorted([i for i in items if i["demand"] > 0 and i["sell"] > 0 and not (i["stock"] > 0 and i["buy"] > 0)],
                   key=lambda i: (i["category"], i["name"]))
     goods = mission_goods()
     _mark(sells, goods)
     _mark(buys, goods)
-    al = _alignments([(system, station_name)], data_dir).get((system, station_name), {}) if system else {}
-    info = station_info(system, station_name) if system else {}
-    return {"market_id": mid, "station": station_name, "system": system, "source": source,
-            "pad_n": info.get("pad_n"), "pad": _pad_text(info["pad_n"]) if info.get("pad_n") else None,
-            "type": info.get("type"), "body": info.get("body"), "surface": info.get("surface"),
+    return {"pad_n": None, "pad": None, "type": None, "body": None, "surface": None, "align": {},
+            **_station_facts(system, station_name, data_dir),
+            "market_id": mid, "station": station_name, "system": system, "source": source,
             "updated": str(when or "")[:16].replace("T", " "), "age_days": _age_days(when),
-            "align": al, "sells": sells, "buys": buys, "items": items,
+            "sells": sells, "buys": buys, "items": items,
             "empty": len(items) - len(sells) - len(buys)}
 
 
