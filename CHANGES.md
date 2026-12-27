@@ -2,6 +2,10 @@
 
 What changed in each version and why. Newest first.
 
+## 2.13.2: a route planned right after the start no longer disappears
+
+- **A route planned right after the start no longer disappears.** For a few seconds after starting, the app is still reading the journals and does not know the commander. A trip planned then was made, but kept under no name, or under the wrong one with two commanders on the same PC, so the Trips page never showed it. It now waits for the journals and then goes to the right commander. A newer trip of theirs is never replaced. The page checks again by itself until the journals are read.
+
 ## 2.13.1: stations in your missions open their market
 
 - **Stations in your missions are links.** Hand in, Taken at, Route, Where to buy and the stations of recommended missions open the station's panel over the page: who runs it, type, pad, distance from the star, economy, services, and everything it buys and sells. A mission names only the station, so its market is looked up by name. A station without prices still shows the rest, and the message no longer says nobody has uploaded it when a price service is down.
