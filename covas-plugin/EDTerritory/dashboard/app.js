@@ -2752,7 +2752,7 @@
     let r;
     try { r = await api("/api/trip"); } catch (e) { note("#tp-job", e.message, true); return; }
     const f = $("#tp-form");
-    if (!tpDefaults && r.defaults) {
+    if (!tpDefaults && r.defaults && !r.loading) {
       tpDefaults = true;
       if (!f.elements.from.value) f.elements.from.value = r.defaults.from || "";
       if (!f.elements.range.value && r.defaults.range) f.elements.range.value = r.defaults.range;
@@ -2761,7 +2761,7 @@
     note("#tp-job", j ? j.note : "", j && j.state === "error");
     f.querySelector("button[type=submit]").disabled = !!(j && j.state === "running");
     clearTimeout(tpTimer);
-    if (j && j.state === "running") tpTimer = setTimeout(loadTrip, 2000);
+    if (r.loading || (j && j.state === "running")) tpTimer = setTimeout(loadTrip, 2000);
     const t = tpNow = r.trip;
     $("#tp-trip").hidden = !t;
     const now = clear($("#tr-now")), going = t && t.stops[t.next];

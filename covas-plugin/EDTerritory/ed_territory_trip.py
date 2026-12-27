@@ -286,9 +286,14 @@ class Trips:
         os.replace(tmp, self._path())
 
     # ----------------------------------------------------------------- reading ---
+    def _loading(self) -> bool:
+        """The journals are still being read for the first time: with two commanders on this PC the newest one changes
+        from file to file, so nobody is picked until it is done."""
+        return not getattr(self.sensor(), "loaded", True)
+
     def _here(self, cmdr: str | None) -> tuple[str | None, dict]:
         s = self.sensor()
-        if not s:
+        if not s or self._loading():
             return cmdr, {}
         try:
             with s.lock:
@@ -300,6 +305,34 @@ class Trips:
         except Exception:  # noqa: BLE001
             return cmdr, {}
 
+    def _who(self, cmdr: str | None) -> tuple[str | None, dict]:
+        """_here, after giving the commander any route asked for before they were known."""
+        pick, here = self._here(cmdr)
+        if pick:
+            self._adopt(pick, here.get("system"))
+        return pick, here
+
+    def _adopt(self, cmdr: str, system: str | None = None) -> None:
+        """A route asked for while the journals are still being read is kept under no name. Move it to the commander
+        once they are known, or nobody would find it. A trip of theirs that is newer stays."""
+        with self.lock:
+            job = self.jobs.pop("", None)
+            if job:
+                self.jobs[cmdr] = job
+            t = self.trips.pop("", None)
+            if not t:
+                return
+            mine = self.trips.get(cmdr)
+            if mine and str(mine.get("created")) > str(t.get("created")):
+                t = None
+            else:
+                if system and t["next"] == 0 and t["stops"][0]["name"].lower() == system.lower():
+                    t["next"] = 1
+                self.trips[cmdr] = t
+            self._save()
+        if t:
+            self.changed(cmdr, t)
+
     def _threat(self, names: list[str]) -> dict:
         try:
             import ed_territory_route as troute
@@ -308,17 +341,18 @@ class Trips:
             return {}
 
     def status(self, cmdr: str | None = None) -> dict:
-        pick, here = self._here(cmdr)
+        loading = self._loading()    # asked first, so a page told it is ready got the commander's own trip
+        pick, here = self._who(cmdr)
         key = pick or ""
         with self.lock:
-            return {"commander": pick, "trip": self.trips.get(key), "job": self.jobs.get(key),
+            return {"loading": loading, "commander": pick, "trip": self.trips.get(key), "job": self.jobs.get(key),
                     "kinds": {k: v["label"] for k, v in KINDS.items()},
                     "defaults": {"from": here.get("system") or "", "range": here.get("jump") or ""}}
 
     # ---------------------------------------------------------------- planning ---
     def plan(self, cmdr: str | None, kind: str, p: dict, run: Callable = None) -> dict:
         """Start a Spansh route (in the background) or a safe route; the trip replaces the commander's last one."""
-        pick, here = self._here(cmdr)
+        pick, here = self._who(cmdr)
         key = pick or ""
         if kind not in KINDS:
             raise TripError("Unknown route kind.")
@@ -328,22 +362,23 @@ class Trips:
         with self.lock:
             if (self.jobs.get(key) or {}).get("state") == "running":
                 raise TripError("A route is already being made.")
-            self.jobs[key] = {"state": "running", "kind": kind, "note": f"Asking Spansh for a {KINDS[kind]['label']} route."}
+            job = {"state": "running", "kind": kind, "note": f"Asking Spansh for a {KINDS[kind]['label']} route."}
+            self.jobs[key] = job
 
         def work() -> None:
             try:
                 st = stops(kind, self.spansh(kind, form))
                 if len(st) < 1:
                     raise TripError("Spansh found no route for that.")
-                self._start(key, kind, form, st, here)
+                t = self._start(key, kind, form, st, here)
                 with self.lock:
-                    self.jobs[key] = {"state": "ok", "kind": kind, "note": self.trips[key]["summary"]}
+                    self.jobs[key] = {"state": "ok", "kind": kind, "note": t["summary"]}
             except Exception as e:  # noqa: BLE001
                 with self.lock:
                     self.jobs[key] = {"state": "error", "kind": kind,
                                       "note": str(e) if isinstance(e, TripError) else f"Spansh could not be reached ({type(e).__name__})."}
         (run or (lambda f: threading.Thread(target=f, daemon=True, name="ed-territory-trip").start()))(work)
-        return dict(self.jobs[key])
+        return dict(self.jobs.get(key) or job)
 
     def _plan_safe(self, key: str, here: dict, p: dict) -> dict:
         import ed_territory_route as troute
@@ -363,12 +398,12 @@ class Trips:
                        "plot": True, "note": "", "threat": leg.get("threat", 0), "level": leg.get("level"),
                        "why": leg.get("why") or []})
             last = k
-        self._start(key, "safe", {"to": dest}, st, here, summary=r.get("summary"))
+        t = self._start(key, "safe", {"to": dest}, st, here, summary=r.get("summary"))
         with self.lock:
-            self.jobs[key] = {"state": "ok", "kind": "safe", "note": self.trips[key]["summary"]}
+            self.jobs[key] = {"state": "ok", "kind": "safe", "note": t["summary"]}
             return dict(self.jobs[key])
 
-    def _start(self, key: str, kind: str, form: dict, st: list[dict], here: dict, summary: str | None = None) -> None:
+    def _start(self, key: str, kind: str, form: dict, st: list[dict], here: dict, summary: str | None = None) -> dict:
         if kind != "safe":
             th = self.threat([s["name"] for s in st])
             for s in st:
@@ -382,15 +417,16 @@ class Trips:
         if danger:
             summary += " Dangerous stops: " + ", ".join(f"{s['name']} ({s['level']})" for s in danger[:5]) + "."
         with self.lock:
-            self.trips[key] = {"kind": kind, "label": KINDS[kind]["label"], "form": form, "stops": st, "next": nxt,
-                               "follow": False, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                               "summary": summary, "log": []}
+            t = self.trips[key] = {"kind": kind, "label": KINDS[kind]["label"], "form": form, "stops": st, "next": nxt,
+                                   "follow": False, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                   "summary": summary, "log": []}
             self._save()
-        self.changed(key, self.trips[key])
+        self.changed(key, t)
+        return t
 
     def restore(self, cmdr: str | None, old: dict) -> dict:
         """Start a trip from the history or the favourites again, from its first stop. It replaces the current trip."""
-        pick, here = self._here(cmdr)
+        pick, here = self._who(cmdr)
         if old.get("kind") not in KINDS or not old.get("stops"):
             return {"error": "That trip has no stops to follow."}
         self._start(pick or "", old["kind"], old.get("form") or {}, [dict(s) for s in old["stops"]], here)
@@ -443,6 +479,7 @@ class Trips:
                   f"the star. Turn away from the star, about 30 degrees, before charging.")
 
     def arrived(self, cmdr: str, system: str) -> None:
+        self._who(None)
         with self.lock:
             t = self.trips.get(cmdr)
             if not t or t["next"] >= len(t["stops"]):
@@ -495,7 +532,7 @@ class Trips:
         return None
 
     def plot_next(self, cmdr: str | None, auto: bool = False) -> dict:
-        pick, _ = self._here(cmdr)
+        pick, _ = self._who(cmdr)
         key = pick or ""
         with self.lock:
             t = self.trips.get(key)
@@ -535,8 +572,10 @@ class Trips:
         return f" The game's route passes {h} ({x.get('level')} threat{': ' + why if why else ''}){more}."
 
     def action(self, cmdr: str | None, a: str, body: dict) -> dict:
-        pick, _ = self._here(cmdr)
+        pick, _ = self._who(cmdr)
         key = pick or ""
+        if not pick and self._loading():
+            return {"ok": False, "text": "Still reading your journals. Try again in a few seconds."}
         if a == "plot_next":
             return self.plot_next(key or None)
         with self.lock:

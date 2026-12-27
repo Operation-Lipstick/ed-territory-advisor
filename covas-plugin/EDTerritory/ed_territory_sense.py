@@ -728,6 +728,7 @@ class Sensor:
         self._last_scan = 0.0
         self._rec_sizes: dict[str, int] = {}
         self.started = time.time()
+        self.loaded = False              # True once every journal was read; before that the newest commander can change
         self.video = Vision() if video else None
         self._disengage: dict[str, bool] = {}
         self._hwnd: dict[str, int] = {}
@@ -792,9 +793,12 @@ class Sensor:
         if now - self._last_scan > 2.0:
             self._scan_files(now)
             self._last_scan = now
-        for path in list(self.files):
-            self._tail(path, now)
-        self._read_status(now)
+        try:
+            for path in list(self.files):
+                self._tail(path, now)
+            self._read_status(now)
+        finally:
+            self.loaded = True
         with self.lock:
             self.core.flush()
         self._check_alerts(now)
