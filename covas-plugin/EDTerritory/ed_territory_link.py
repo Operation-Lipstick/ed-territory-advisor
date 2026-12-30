@@ -51,7 +51,7 @@ MAY_GET = frozenset("/api/" + x for x in """
     learnings listen live/alerts live/faction live/power live/region log map/bookmarks map/colors map/faction map/history map/power
     map/recs map/region map/region/system map/route map/saferoute map/seed map/snapshot map/system map/team market/best
     market/commodities market/commodity market/material market/station market/stations market/system missions overview pilot
-    pilot/live pilot/map pilot/settings plans playbook pp_learning report routes setup squadron sysinfo system sysview trip uikeys voice
+    pilot/live pilot/map pilot/settings plans playbook pp_learning report routes setup shop squadron sysinfo system sysview trip uikeys voice
     """.split())
 MAY_POST = frozenset("/api/" + x for x in """
     active/plot builds campaign changes command controls/press goal listen log map/ask map/bookmarks map/color map/plot

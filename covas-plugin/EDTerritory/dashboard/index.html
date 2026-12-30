@@ -343,13 +343,25 @@
 
     <section class="view" id="v-missions">
       <h1 class="vh">Missions</h1>
-      <p class="plain-p">First the missions you carry now, with what each needs and where to buy it. Then the missions that help your campaigns most, nearest first among work of the same value: which faction to work for, which mission types count in its state right now, and whose missions to skip. Built from your plans, targets, goals and power.</p>
+      <p class="plain-p">First what to buy for your builds and missions, market by market. Then each build, the missions you carry now, and the missions that help your campaigns most, nearest first among work of the same value: which faction to work for, which mission types count in its state right now, and whose missions to skip. Built from your plans, targets, goals and power.</p>
       <div class="inline">
         <button class="btn" type="button" id="ms-refresh">Refresh</button>
         <label class="check"><input type="checkbox" id="ms-safe"> Safe routes</label>
         <span class="note" id="ms-note"></span>
       </div>
       <p class="ms-warn" id="ms-warn" hidden>Safe routes try to avoid enemy factions and powers. They can take more jumps, and safety is not guaranteed: it is space after all. Sometimes there is no way round. Settings are on the Galaxy Map, under Routes.</p>
+      <div class="block">
+        <h2>What to buy <small>for your builds and missions, by nearest market</small></h2>
+        <div class="inline">
+          <button class="btn small" type="button" id="sh-refresh">Refresh</button>
+          <label class="sh-pick">For <select id="sh-what">
+            <option value="all">builds and missions</option><option value="builds">builds only</option><option value="missions">missions only</option></select></label>
+          <label class="sh-pick">Nearest to <select id="sh-near">
+            <option value="me">you</option><option value="site">the build or hand-in</option></select></label>
+          <span class="note" id="sh-note" role="status"></span>
+        </div>
+        <ol class="plans ms-rows sh-rows" id="sh-rows"></ol>
+      </div>
       <div class="block">
         <h2>Builds <small>colony ships and construction sites: each commodity needed, delivered and left</small></h2>
         <div class="inline">
