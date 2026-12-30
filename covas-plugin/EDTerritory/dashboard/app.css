@@ -932,3 +932,16 @@ html.phone .btn, html.phone .tab, html.phone .grp { min-height: 40px; }
 }
 @keyframes ios-up { from { transform: translateY(40px); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ios-sheet, .mk-drawer { animation: none; } }
+
+/* What to buy, by market */
+.sh-rows .p-name .mk-link { font-size: 16px; }
+.sh-pick { font-size: 13px; color: var(--text-dim); }
+.sh-pick select { margin-left: 4px; }
+.sh-mk td.num, .sh-mk th:nth-child(n+2):nth-child(-n+4), .sh-more td.num, .sh-more th:nth-child(2), .sh-more th:nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; }
+.sh-for { font-size: 12px; }
+.sh-more { margin-top: 8px; }
+.sh-more summary { cursor: pointer; color: var(--line); font-size: 13px; padding: 4px 0; }
+.sh-good { margin-left: 14px; }
+.sh-more .sh-good summary { color: var(--text-hi); }
+.sh-mk td.num, .sh-more td.num { white-space: nowrap; }
+.sh-rows .ac-urgent { color: #ffcf40; }

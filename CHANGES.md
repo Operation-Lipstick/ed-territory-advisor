@@ -2,6 +2,10 @@
 
 What changed in each version and why. Newest first.
 
+## 2.14.0: what to buy, market by market
+
+- **What to buy, at the top of Missions.** Everything your builds and missions still need is added up, less what is in your hold, and grouped by the nearest market that sells it: its name, system, distance, pad, stock, prices and what each good is for. Under each market a menu opens a list of other markets for every good. Markets that sell several of the goods are used together when that costs at most 10 ly (or a quarter) more than going to each good's own nearest one. Markets with too little stock, old prices or enemies are passed over when there is something better. Choose builds, missions or both, and nearest to you or to the build or hand-in. The searches run in the background, so the page fills in as they finish (`ed_territory_shop.py`).
+
 ## 2.13.2: a route planned right after the start no longer disappears
 
 - **A route planned right after the start no longer disappears.** For a few seconds after starting, the app is still reading the journals and does not know the commander. A trip planned then was made, but kept under no name, or under the wrong one with two commanders on the same PC, so the Trips page never showed it. It now waits for the journals and then goes to the right commander. A newer trip of theirs is never replaced. The page checks again by itself until the journals are read.

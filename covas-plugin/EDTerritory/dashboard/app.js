@@ -64,7 +64,7 @@
   }
   // Questions the PC passes on to outside sites can take ten seconds. A browser has six connections to one place, so these
   // get three at most and the map, the search and the ship's status always have the others.
-  const SLOW = /^\/api\/(active|builds|missions|market\/|system\?|live\/)/, line = [];
+  const SLOW = /^\/api\/(active|shop|builds|missions|market\/|system\?|live\/)/, line = [];
   let slowNow = 0;
   async function inTurn(path) {
     if (!SLOW.test(path)) return askPc(path);
@@ -1769,6 +1769,7 @@
 
   async function loadMissions() {
     setSafe(!!safeCfg().on);
+    loadShop();
     loadBuilds();
     loadActive();             // on top of the tab, and its market lookup is the slow part
     let b;
@@ -1818,6 +1819,77 @@
       ol.append(li);
     }
   }
+
+  // What to buy, by market. The searches run on the PC in the background, so this asks again until none is left and
+  // draws only when something changed. What you opened stays open.
+  const shOpen = new Set();
+  let shTimer = 0, shShown = "", shAsked = 0;
+  for (const id of ["what", "near"]) {
+    const s = $("#sh-" + id);
+    try { const v = localStorage.getItem("ed-shop-" + id); if ([...s.options].some((o) => o.value === v)) s.value = v; } catch (e) { /* ignore */ }
+    s.addEventListener("change", () => { try { localStorage.setItem("ed-shop-" + id, s.value); } catch (e) { /* ignore */ } shShown = ""; loadShop(); });
+  }
+  async function loadShop() {
+    clearTimeout(shTimer);
+    const mine = ++shAsked;
+    if (!shShown) note("#sh-note", "Reading what you need.");
+    let b;
+    try { b = await api(`/api/shop?what=${$("#sh-what").value}&near=${$("#sh-near").value}`); }
+    catch (e) { if (mine === shAsked) note("#sh-note", e.message, true); return; }
+    if (mine !== shAsked) return;
+    const left = b.pending.length, now = JSON.stringify([b.groups, b.missing, left > 0]);
+    note("#sh-note", left ? `Looking up ${left} more ${left === 1 ? "good" : "goods"}: ${b.pending.slice(0, 3).join(", ")}${left > 3 ? " and others" : ""}.`
+      : b.groups.length ? `${fmt(b.tonnes)} t to buy at ${b.groups.length} ${b.groups.length === 1 ? "market" : "markets"}.` + (b.here && b.near === "me" ? ` From ${b.here}.` : "") : "");
+    if (now !== shShown) { shShown = now; renderShop(b); }
+    if (left && !$("#v-missions").hidden && $("#v-missions").offsetParent !== null) shTimer = setTimeout(loadShop, 2000);
+  }
+  const shWhere = (r, from) => [r.system, r.ly < 0.05 ? "same system" : `${r.ly} ly${from}`, `${fmt(r.ls)} ls from the star`, padText(r)].filter(Boolean).join(", ");
+  const shAge = (r) => el("td", { class: r.age_days === null || r.age_days > 14 ? "ac-old" : "" }, r.age_days === null ? "age unknown" : ageText(r.age_days));
+  const shEnemy = (r) => r.enemy ? el("span", { class: "ac-enemy-tag", title: r.enemy }, "Enemy") : null;
+  function shFor(list) {
+    return list.map((f) => el("div", { class: "sh-for" }, `${f.title}${list.length > 1 ? `: ${fmt(f.need)} t` : ""}`,
+      f.left_s !== null && f.left_s < 3 * 3600 ? el("span", { class: "ac-urgent" }, `, ${leftText(f.left_s)}`) : null));
+  }
+  function renderShop(b) {
+    const op = clear($("#sh-rows"));
+    if (!b.groups.length && !b.missing.length)
+      op.append(el("li", { class: "empty" }, b.pending.length ? "Looking up who sells what you need. The first time can take a minute." : "Nothing to buy: no open build or mission needs goods you don't already have."));
+    for (const g of b.groups) {
+      const m = g.market, from = b.near === "site" ? ` from ${g.ref}` : "", id = `${m.market_id}|${g.ref}`;
+      const what = g.goods.some((r) => r.for.some((f) => f.kind === "mission")) ? "mission" : "build";
+      const body = el("tbody", {}, g.goods.map((r) => el("tr", {},
+        el("td", {}, r.name), el("td", { class: "num" }, `${fmt(r.need)} t`),
+        el("td", { class: "num" + (r.short ? " ac-low" : ""), title: r.short ? "Less than you need" : null }, fmt(r.stock)),
+        el("td", { class: "num" }, `${fmt(r.price)} cr`), el("td", {}, shFor(r.for)))));
+      // One fold for the market and, with several goods, one inside it for each: a build can need a dozen.
+      const fold = (key, cls, head, ...inside) => {
+        const d = el("details", { class: cls, open: shOpen.has(key) }, el("summary", {}, head), ...inside);
+        d.addEventListener("toggle", () => { if (d.open) shOpen.add(key); else shOpen.delete(key); });
+        return d;
+      };
+      const lists = g.goods.map((r) => [r, r.others.length
+          ? el("table", { class: "ac-mk" }, el("thead", {}, el("tr", {}, ["Market", "Stock", "Price", "Data", ""].map((h) => el("th", {}, h)))),
+            el("tbody", {}, r.others.map((o) => el("tr", { class: o.enemy ? "ac-enemy" : "" },
+              el("td", {}, shEnemy(o), stationLink(o), el("div", { class: "ac-body" }, shWhere(o, from))),
+              el("td", { class: "num" + (o.stock < r.need ? " ac-low" : "") }, fmt(o.stock)), el("td", { class: "num" }, `${fmt(o.price)} cr`), shAge(o),
+              el("td", {}, el("button", { class: "btn small ghost", type: "button", onclick: () => activePlot(o.system, { purpose: what, what: `Buy ${r.name}` }) }, "Plot"))))))
+          : el("p", { class: "p-line" }, "No other market found in range.")]);
+      const others = fold(id, "sh-more", lists.length === 1 ? `Other markets for ${g.goods[0].name}` : "Other markets for these goods",
+        lists.length === 1 ? lists[0][1] : lists.map(([r, list]) => fold(`${id}|${r.key}`, "sh-good",
+          `${r.name}: ${r.others.length ? `${r.others.length} more, nearest ${r.others[0].station}, ${r.others[0].ly} ly` : "no other market in range"}`, list)));
+      op.append(el("li", {},
+        el("div", { class: "p-head" }, shEnemy(m), el("span", { class: "p-name" }, stationLink(m)), el("span", { class: "p-meta" }, shWhere(m, from)),
+          el("span", { class: "p-ops" }, el("button", { class: "btn small", type: "button",
+            onclick: () => activePlot(m.system, { purpose: what, what: `Buy ${g.goods.map((r) => r.name).slice(0, 3).join(", ")}` }) }, safeCfg().on ? "Safe route" : "Plot route"))),
+        el("p", { class: "p-line" }, `${fmt(g.tonnes)} t here${g.runs > 1 ? `, ${g.runs} full holds` : ""}, about ${fmt(g.cost)} cr. Prices `,
+          m.age_days === null ? "of unknown age." : m.age_days < 1 ? "from today." : el("span", { class: m.age_days > 14 ? "ac-urgent" : "" }, `${Math.round(m.age_days)} days old.`)),
+        m.enemy ? el("p", { class: "p-line ms-skip" }, `Enemy ground, but nobody else in range sells this: ${m.enemy}.`) : null,
+        el("table", { class: "ac-mk sh-mk" }, el("thead", {}, el("tr", {}, ["Commodity", "To buy", "In stock", "Price", "For"].map((h) => el("th", {}, h)))), body), others));
+    }
+    if (b.missing.length) op.append(el("li", {}, el("div", { class: "p-head" }, el("span", { class: "p-name" }, "Not found at a market")),
+      b.missing.map((r) => el("p", { class: "p-line" }, `${r.name}, ${fmt(r.need)} t. ${r.why}`))));
+  }
+  $("#sh-refresh").addEventListener("click", loadShop);
 
   // Active missions: what each needs, progress, time left, and for goods to find the nearest
   // markets ranked by the whole trip. Legs plot one at a time (the game takes one destination).

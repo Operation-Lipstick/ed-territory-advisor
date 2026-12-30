@@ -88,7 +88,7 @@ MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
 SCENARIO_KEEP = 40   # cached scenarios, so many different system names cannot grow memory without end
-VERSION = "2.13.2"
+VERSION = "2.14.0"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -1282,6 +1282,9 @@ def _make_handler(dash: Dashboard):
                 return tbodies.report(dash.data_dir, _clean(q.get("system"), 64) or None)
             if path == "/api/builds":
                 return tactive.builds(data_dir=dash.data_dir)
+            if path == "/api/shop":
+                import ed_territory_shop as tshop
+                return tshop.board(_clean(q.get("what"), 10), _clean(q.get("near"), 10), dash.data_dir)
             if path == "/api/active":
                 return tactive.board(dash.data_dir, markets=q.get("markets") != "0")
             if path == "/api/market/best":

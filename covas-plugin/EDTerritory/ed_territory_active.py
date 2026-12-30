@@ -965,19 +965,32 @@ def _looks_like_system(n: str) -> bool:
     return any(ch.isdigit() for ch in n) or len(words) <= 3
 
 
+_shop: dict[str, tuple[float, str]] = {}        # lower case -> (time, name): the shopping list's markets
+
+
+def note_markets(names: set[str]) -> None:
+    """Systems the shopping list has shown, so their Plot buttons work."""
+    now = time.time()
+    for k in [k for k, v in list(_shop.items()) if now - v[0] > 3600]:
+        _shop.pop(k, None)
+    _shop.update({n.lower(): (now, n) for n in names if n})
+
+
 def known_name(name: Any, data_dir: str | None = None) -> str | None:
-    """A name from the last board, safe to put in a plot message.
+    """A name from the last board or shopping list, safe to put in a plot message.
 
     Names from the journal are the game's own. Market system names come from
     players' uploads, so they must also look like a system name and have a
     known position. The stored name is returned, never the caller's text."""
-    if not isinstance(name, str) or time.time() - _last.get("t", 0) >= 3600:
+    if not isinstance(name, str):
         return None
     lc = name.strip().lower()
-    n = (_last.get("names") or {}).get(lc)
+    last = _last if time.time() - _last.get("t", 0) < 3600 else {}
+    n = (last.get("names") or {}).get(lc)
     if n and SAFE_NAME.match(n):
         return n
-    n = (_last.get("market_names") or {}).get(lc)
+    t, shop = _shop.get(lc, (0.0, None))
+    n = (last.get("market_names") or {}).get(lc) or (shop if time.time() - t < 3600 else None)
     if n and SAFE_NAME.match(n) and _looks_like_system(n) and system_pos(n, data_dir):
         return n
     return None
