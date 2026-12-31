@@ -923,8 +923,8 @@
     S.overview = o;
     S.camp = o.campaign || {};
     const ctx = o.context || {};
-    $("#ro-system").textContent = ctx.system || S.camp.home_system || "Unknown";
-    $("#ro-station").textContent = stationName(ctx.station) || "In space";
+    $("#ro-system").textContent = ctx.system || "Unknown";
+    $("#ro-station").textContent = stationName(ctx.station) || (ctx.system ? "In space" : "Unknown");
     $("#ro-tick").textContent = o.tick ? o.tick + " UTC" : "Unknown";
     const lv = o.live || {};
     const feed = $("#ro-feed");

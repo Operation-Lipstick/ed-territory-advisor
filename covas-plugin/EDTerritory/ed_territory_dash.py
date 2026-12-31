@@ -255,7 +255,7 @@ class Dashboard:
         self.data_dir = data_dir or sim.data_dir_default()
         os.makedirs(self.data_dir, exist_ok=True)
         self.send_to_covas = send_to_covas
-        self.context = context or (lambda: {})
+        self.context = context or self._live_context   # the COVAS:NEXT plugin passes its own
         self.on_review = on_review   # COVAS:NEXT speaks review results through this
         self.port = port or self._saved_port()
         self.token = self._token()
@@ -448,6 +448,13 @@ class Dashboard:
         return "Dashboard opened in the browser."
 
     # ------------------------------------------------------------ data ---
+
+    @staticmethod
+    def _live_context() -> dict:
+        """Where the commander is, from the same source as the status strip, so the two always agree."""
+        s = tsense.running()
+        here = s.strip() if s else {}
+        return {"system": here.get("system") or "", "station": here.get("station") or ""}
 
     def overview(self) -> dict:
         camp = core.load_campaign(self.data_dir)
