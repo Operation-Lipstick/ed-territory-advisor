@@ -2,7 +2,7 @@
 
 What changed in each version and why. Newest first.
 
-## Not released yet: the app is now called EDICT
+## 2.14.1: the app is now called EDICT
 
 - **New name: EDICT, the ED Influence Command Tool.** It long ago stopped being only a territory advisor. The dashboard, the tray icon, the Start menu entry, the installer, the EDMC tab, the guides and the project page all say EDICT. The old Start menu entry is removed when the new one is made.
 - **Nothing else moves.** The GitHub address, the download's file name, the install and data folders, your settings, your campaign, paired phones and the character rules block keep their old names inside, so updates from older versions work and nothing has to be set up again. "Check for ED Territory updates" still works in Claude Code.
