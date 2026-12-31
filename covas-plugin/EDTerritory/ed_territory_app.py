@@ -12,7 +12,7 @@ It writes app_alive.txt every 30 s. While that is fresh, the COVAS:NEXT plugin s
 listener and stops logging, and the EDMC plugin stands by; both take over again within a minute or two after the app
 quits. Only one copy runs: starting it again opens the dashboard.
 
-Tray icon: click opens the dashboard; right click for the map, start with Windows, and quit.
+Tray icon: click opens the dashboard; right click for the map, check for updates, start with Windows, and quit.
 
     pythonw ed_territory_app.py            no console window
     python ed_territory_app.py --console   log lines in the console, Ctrl+C to quit (no tray icon)
@@ -509,6 +509,59 @@ class Tray:
             self.u.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
 
 
+class TrayUpdate:
+    """The tray menu's update line: "Check for updates", or "Update to x.y.z" once a newer version is known.
+    Checking asks GitHub now, whatever the time of the last check. Updating downloads the release (checked against
+    GitHub like the dashboard's bar), then installs it, which closes the app and starts it again."""
+
+    def __init__(self, data: str, installed: str, notify: Callable[[str, str], None]):
+        import ed_territory_update as tupdate
+        self.t, self.data, self.installed, self.notify = tupdate, data, installed, notify
+        self.lock = threading.Lock()   # a second click while one is at work does nothing twice
+
+    def label(self) -> str:
+        v = self.t.newer(self.data, self.installed)
+        return f"Update to {v}" if v else "Check for updates"
+
+    def click(self) -> None:
+        if not self.lock.acquire(blocking=False):
+            self.notify(APP_NAME, "Still working on the update.")
+            return
+        try:
+            v = self.t.newer(self.data, self.installed)
+            self.update(v) if v else self.check()
+        except Exception as e:  # noqa: BLE001
+            log(f"update from the tray: {type(e).__name__}: {e}")
+            self.notify(APP_NAME, f"The update did not work: {e}")
+        finally:
+            self.lock.release()
+
+    def check(self) -> None:
+        r = self.t.check(self.data, self.installed, force=True)
+        if r["available"]:
+            self.notify(f"{APP_NAME} {r['latest']} is out",
+                        f"You have {self.installed}. Right click the icon and choose Update to {r['latest']}.")
+        elif r["error"]:
+            self.notify(APP_NAME, f"Could not check for updates: {r['error']}.")
+        else:
+            self.notify(APP_NAME, f"You have the newest version, {self.installed}.")
+
+    def update(self, version: str) -> None:
+        job = self.t._job
+        if job["state"] == "installing":
+            self.notify(APP_NAME, job["note"])
+            return
+        if job["state"] != "ready" or job["version"] != version:
+            self.notify(APP_NAME, f"Downloading version {version}. The app closes and starts again when it is ready.")
+            self.t.start_download(self.data, self.installed, app=True)
+            while job["state"] in ("downloading", "unpacking"):
+                time.sleep(0.3)
+        if job["state"] == "ready":
+            log("update: " + self.t.install_now(self.data, job["folder"], job["version"]))
+        elif job["state"] == "failed":
+            self.notify(APP_NAME, job["note"])
+
+
 # ------------------------------------------------------------------- main ---
 
 def main(argv: list[str]) -> int:
@@ -553,10 +606,12 @@ def main(argv: list[str]) -> int:
         except OSError as e:
             log(f"start with Windows: {e}")
 
+    from ed_territory_dash import VERSION
+    upd = TrayUpdate(data, VERSION, lambda title, text: tray.notify(title, text) if tray else None)
     app.on_quit = lambda: tray.close() if tray else None
     tray = Tray(f"{APP_NAME} (dashboard on port {app.dashboard.port})", icon_file(data), app.open,
                 lambda: [("Open dashboard", app.open, False), ("Open map", lambda: app.open("map.html"), False),
-                         None, ("Start with Windows", toggle_autostart, autostart_on()), None,
+                         None, (upd.label(), upd.click, False), ("Start with Windows", toggle_autostart, autostart_on()), None,
                          ("Quit", quit_app, False)])
     if "--no-open" not in argv and not os.environ.get("ED_TERRITORY_NO_OPEN"):   # the variable: tests only
         threading.Thread(target=app.open, daemon=True).start()

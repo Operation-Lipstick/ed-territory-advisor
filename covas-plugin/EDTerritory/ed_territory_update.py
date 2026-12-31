@@ -123,6 +123,12 @@ def check(data_dir: str, installed: str, force: bool = False, network: bool = Tr
             "page": PAGE_URL, "job": dict(_job), "claude_cli": _claude_cli()}
 
 
+def newer(data_dir: str, installed: str) -> str:
+    """The version waiting on GitHub as of the last check, or "". Reads the cache only, so a menu can ask."""
+    latest = _read_cache(data_dir).get("latest")
+    return str(latest) if latest and _vt(latest) > _vt(installed) else ""
+
+
 _which: dict = {"t": 0.0, "found": False}
 
 

@@ -2,6 +2,11 @@
 
 What changed in each version and why. Newest first.
 
+## 2.14.6: check for updates from the tray icon
+
+- **Check for updates.** Right click the EDICT icon by the clock and choose it to ask GitHub right away, instead of waiting for the check every six hours. It tells you when you already have the newest version.
+- **Update to a new version from there too.** When one is out, the same line says "Update to" and the version. It downloads the release, checks it against GitHub's, installs it and starts the app again, the same as Download and Install now in the dashboard. The game keeps running.
+
 ## 2.14.5: the Phone page shows where the iPhone app's code is
 
 - **Pairing the iPhone app starts in EDRCync.** EDICT 2.0 for iPhone works by itself and gets your game's logs through EDRCync, so it takes only EDRCync's code. Settings, Phone still showed the code for the old app, which 2.0 refuses. It now gives the steps for EDRCync 1.4.18 or newer. The old code is in a fold below, for version 1 of the iPhone app.
