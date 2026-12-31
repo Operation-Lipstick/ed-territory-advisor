@@ -16,7 +16,8 @@ bodies.json
 tour.json
 market_snaps.json
 market_prefs.json
-commodity_names.json
+commodity_names*.json
+material_names.json
 outbox.jsonl
 team_log.json
 team_*.jsonl
@@ -36,6 +37,36 @@ seen_events.json
 covas_alive.txt
 *.tmp
 Microsoft/
+
+# more files the app writes in its data folder, which is the plugin folder when it runs from source.
+# tools/build.py reads this file too: a name listed here is never copied into a build.
+app.log
+app_alive.txt
+builds_local.json
+gridtrack.json
+link.dat
+listen.json
+map_bookmarks.json
+map_colors.json
+map_snapshot.gz*
+no_live.txt
+observations.jsonl
+outcomes.jsonl
+phone.json
+plans_review.*
+plans_settings.json
+region_cache.json
+route_log.json
+sc_speed.json
+seed_*.json.gz*
+seed_stage.db*
+setup.json
+sim_history.jsonl
+state.db*
+trips.json
+update_check.json
+update_install.log
+voice.json
 
 # this squadron's own server settings (Cloudflare account and database ids); wrangler.example.toml is the template
 server/wrangler.toml

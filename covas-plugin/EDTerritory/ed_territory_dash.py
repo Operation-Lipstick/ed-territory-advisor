@@ -88,7 +88,7 @@ MAX_BODY = 64_000
 COMMS_KEEP = 300
 SCENARIO_TTL = 600
 SCENARIO_KEEP = 40   # cached scenarios, so many different system names cannot grow memory without end
-VERSION = "2.14.3"
+VERSION = "2.14.4"
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -213,6 +213,8 @@ CLAUDE_COMMANDS = [   # the elite-territory skill's commands (ed_territory.py), 
     ("goto", "Resolve a station, outpost, settlement or planet in this system for the autopilot"),
     ("fix", "The ship's position in the system frame, and the distance and direction to every body"),
     ("course", "The ship's grid point, heading and line to the locked destination, from the Navigation panel"),
+    ("align", "Point the ship at the locked destination by its grid heading, for the autopilot"),
+    ("destdist", "The locked destination's distance in km, from the last Navigation panel reading"),
     ("scspeed", "Fit supercruise time against distance from your past legs, for the trip estimates"),
     ("tour", "Shortest visit to a system's bodies from where you are, legs to lock one by one"),
     ("sweep [--power P]", "Rank every rival system on a power's border"),
