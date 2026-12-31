@@ -759,8 +759,19 @@
 
     <section class="view" id="v-phone">
       <h1 class="vh">Phone</h1>
-      <div class="block" id="lk-block">
-        <h2>EDICT app <small>the advisor on your iPhone, from anywhere</small></h2>
+      <div class="block">
+        <h2>EDICT app <small>on your iPhone, from anywhere</small></h2>
+        <p>The iPhone app pairs with EDRCync, the companion program on this PC, not with this page.</p>
+        <ol class="ph-steps">
+          <li>Open EDRCync from its icon by the Windows clock. It needs version 1.4.18 or newer.</li>
+          <li>Press Pairing code for the EDICT app.</li>
+          <li>On the iPhone, open EDICT, tap Scan pairing code and point it at that code.</li>
+          <li>The phone shows a number. When the same number shows in EDRCync, press Approve.</li>
+        </ol>
+        <p class="note">EDICT reads your game's logs through EDRCync and can plot a route. It never flies the ship.</p>
+      </div>
+      <details class="block" id="lk-block">
+        <summary>EDICT app version 1, which shows this PC's page</summary>
         <p class="ct-line" id="lk-line" role="status"></p>
         <ul class="su-rows lk-phones" id="lk-phones"></ul>
         <div class="inline">
@@ -782,7 +793,7 @@
         <p class="note">Everything between phone and PC is encrypted with a key that is only in this code. The pairing service in
           between passes on what it cannot read. A paired phone can use the advisor as you do, plotting routes and pressing
           controls included. Pilot goals, updates, binds and pairing stay on this PC. Remove a phone you no longer have.</p>
-      </div>
+      </details>
       <details class="block" id="ph-block">
         <summary>Any phone browser, over your own Tailscale network</summary>
         <p class="ct-line" id="ph-line" role="status"></p>
