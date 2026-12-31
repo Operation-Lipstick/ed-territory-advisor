@@ -177,7 +177,7 @@ def _voice_row(dash) -> dict:
     row = {"id": "voice", "label": "Voice", "tab": "voice"}
     v = getattr(dash, "voice", None)
     if not v:
-        return dict(row, state="optional", text="Voice runs in the Territory Advisor app.")
+        return dict(row, state="optional", text="Voice runs in the EDICT app.")
     import ed_territory_voice as tvoice
     # Not v.status(): it lists every installed voice, 2 to 3 s on a cold call; this row needs only these.
     with v.lock:
@@ -203,7 +203,7 @@ def bundled() -> bool:
 
 def _get(what: str, pip: str) -> str:
     if bundled():
-        return f"run the Territory Advisor installer again and tick {what}."
+        return f"run the EDICT installer again and tick {what}."
     return f"run: pip install {pip}"
 
 
@@ -211,7 +211,7 @@ def _mic_row(dash) -> dict:
     row = {"id": "mic", "label": "Microphone", "tab": "voice"}
     e = getattr(dash, "ears", None)
     if not e:
-        return dict(row, state="optional", text="Listening runs in the Territory Advisor app.")
+        return dict(row, state="optional", text="Listening runs in the EDICT app.")
     st = e.status()
     pk = st.get("packages") or {}
     lack = [n for n, k in (("sounddevice", "sounddevice"), ("faster-whisper", "faster_whisper")) if not pk.get(k)]
@@ -239,7 +239,7 @@ def _advisor_row(dash, settings: dict) -> dict:
            "model": str(settings.get("advisor_model") or ""), "models": [{"id": i, "label": l} for i, l in MODELS]}
     ai = getattr(dash, "ai", None)
     if not ai:
-        return dict(row, state="optional", text="The advisor AI runs in the Territory Advisor app; inside COVAS:NEXT "
+        return dict(row, state="optional", text="The advisor AI runs in the EDICT app; inside COVAS:NEXT "
                                                 "its own AI answers.")
     if not row["on"]:
         return dict(row, state="optional", text="Off. Chat lines and speech only run instant commands and /commands.")
@@ -260,7 +260,7 @@ def _advisor_row(dash, settings: dict) -> dict:
 def _autostart_row(app_mode: bool) -> dict:
     row = {"id": "autostart", "label": "Start with Windows"}
     if not app_mode:
-        return dict(row, state="optional", text="Only for the Territory Advisor app.", on=False)
+        return dict(row, state="optional", text="Only for the EDICT app.", on=False)
     import ed_territory_app as tapp
     on = tapp.autostart_on()
     return dict(row, state="ok" if on else "optional", on=on,
@@ -281,7 +281,7 @@ def _updates_row(dash, app_mode: bool) -> dict:
     elif u["error"]:
         have += f" The last check {u['error']}."
     if not app_mode:
-        return dict(row, state="optional", text=have + " Only the Territory Advisor app installs updates by itself.", on=False)
+        return dict(row, state="optional", text=have + " Only the EDICT app installs updates by itself.", on=False)
     on = tupdate.get_auto(dash.data_dir)
     return dict(row, state="ok" if on else "optional", on=on, text=have + (
         " New versions download and install by themselves while the game is closed." if on else
@@ -422,13 +422,13 @@ def action(dash, app_mode: bool, body: dict, settings_get, settings_save) -> dic
         return {"ok": True}
     if a == "autostart":
         if not app_mode:
-            return {"error": "Only the Territory Advisor app can start with Windows."}
+            return {"error": "Only the EDICT app can start with Windows."}
         import ed_territory_app as tapp
         tapp.set_autostart(body.get("on") is True)
         return {"ok": True}
     if a == "updates":
         if not app_mode:
-            return {"error": "Only the Territory Advisor app updates by itself."}
+            return {"error": "Only the EDICT app updates by itself."}
         import ed_territory_update as tupdate
         tupdate.set_auto(d, body.get("on") is True)
         return {"ok": True}

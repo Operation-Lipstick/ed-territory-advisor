@@ -1,6 +1,6 @@
 ---
 name: elite-territory
-description: Use when the user asks about taking over, flipping, holding or destabilising star systems, sectors or regions in Elite Dangerous; minor faction influence (BGS), elections, wars, expansion, retreat; Powerplay 2.0 reinforcement, undermining or acquisition; or planning a quiet, low-combat territory campaign. Also covers the companion COVAS:NEXT plugin (ED Territory Advisor) and EDCoPilot setup.
+description: Use when the user asks about taking over, flipping, holding or destabilising star systems, sectors or regions in Elite Dangerous; minor faction influence (BGS), elections, wars, expansion, retreat; Powerplay 2.0 reinforcement, undermining or acquisition; or planning a quiet, low-combat territory campaign. Also covers the companion COVAS:NEXT plugin (EDICT) and EDCoPilot setup.
 ---
 
 # Elite Dangerous territory strategist

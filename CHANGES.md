@@ -2,6 +2,11 @@
 
 What changed in each version and why. Newest first.
 
+## Not released yet: the app is now called EDICT
+
+- **New name: EDICT, the ED Influence Command Tool.** It long ago stopped being only a territory advisor. The dashboard, the tray icon, the Start menu entry, the installer, the EDMC tab, the guides and the project page all say EDICT. The old Start menu entry is removed when the new one is made.
+- **Nothing else moves.** The GitHub address, the download's file name, the install and data folders, your settings, your campaign, paired phones and the character rules block keep their old names inside, so updates from older versions work and nothing has to be set up again. "Check for ED Territory updates" still works in Claude Code.
+
 ## 2.14.0: what to buy, market by market
 
 - **What to buy, at the top of Missions.** Everything your builds and missions still need is added up, less what is in your hold, and grouped by the nearest market that sells it: its name, system, distance, pad, stock, prices and what each good is for. Under each market a menu opens a list of other markets for every good. Markets that sell several of the goods are used together when that costs at most 10 ly (or a quarter) more than going to each good's own nearest one. Markets with too little stock, old prices or enemies are passed over when there is something better. Choose builds, missions or both, and nearest to you or to the build or hand-in. The searches run in the background, so the page fills in as they finish (`ed_territory_shop.py`).

@@ -1,6 +1,6 @@
-"""Build the Windows installer for the Territory Advisor app with Inno Setup.
+"""Build the Windows installer for the EDICT app with Inno Setup.
 
-  python tools/build_installer.py            -> dist/TerritoryAdvisor-Setup-<version>.exe
+  python tools/build_installer.py            -> dist/EDICT-Setup-<version>.exe
   python tools/build_installer.py --test     -> a test build: own AppId, "(test)" Start menu name, never stops
                                                 or removes anything of the real app
   python tools/build_installer.py --stage    -> stage the files and write the script only, no compile
@@ -238,7 +238,7 @@ def main() -> None:
     r = subprocess.run([exe, "/Q", iss], cwd=OUT)
     if r.returncode:
         raise SystemExit(f"ISCC failed ({r.returncode}).")
-    name = f"TerritoryAdvisor-Setup-{version}{'-test' if a.test else ''}.exe"
+    name = f"EDICT-Setup-{version}{'-test' if a.test else ''}.exe"
     print("setup   :", os.path.join(ROOT, "dist", name), mb(os.path.getsize(os.path.join(ROOT, "dist", name))))
 
 

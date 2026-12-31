@@ -1,4 +1,4 @@
-"""Voice for the Territory Advisor app (stand-alone plan, Step 5): text to speech and event reactions.
+"""Voice for the EDICT app (stand-alone plan, Step 5): text to speech and event reactions.
 
 Off until the player turns it on (Voice tab), so nothing talks over COVAS:NEXT unasked.
 

@@ -1,6 +1,6 @@
 # Guided install
 
-The easy way to install ED Territory Advisor: open [Claude Code](https://claude.com/claude-code) on the Windows PC you play on, paste this repo's address and say "install this":
+The easy way to install EDICT: open [Claude Code](https://claude.com/claude-code) on the Windows PC you play on, paste this repo's address and say "install this":
 
 ```
 https://github.com/Operation-Lipstick/ed-territory-advisor
@@ -138,7 +138,7 @@ Ask whether they want to plan from Claude Code between sessions too. Install one
 
 Either takes effect in a new Claude Code session.
 
-Also offer the **update skill** to everyone, whichever of the above they chose: `python tools/install.py update-skill`. Afterwards "check for ED Territory updates" in Claude Code runs `check-update` and, on a yes, pulls the new version, reinstalls and restarts COVAS:NEXT.
+Also offer the **update skill** to everyone, whichever of the above they chose: `python tools/install.py update-skill`. Afterwards "check for EDICT updates" in Claude Code runs `check-update` and, on a yes, pulls the new version, reinstalls and restarts COVAS:NEXT.
 
 ## Start COVAS:NEXT and check
 
@@ -177,7 +177,7 @@ Tell the player, briefly:
 - In COVAS:NEXT they still set their microphone, push-to-talk key and voice if they have not.
 - Things to try in game: "brief me", "simulate this system", "next target", "open the dashboard".
 - Their old settings are in `config.json.ed-territory-*.bak` next to the settings file if anything needs undoing.
-- To update later: say "check for ED Territory updates" in Claude Code if they took the update skill. Otherwise `git pull` in the repo folder (or download again), then run this guide again. Every step is safe to repeat; the character step keeps their personality and refreshes only the block.
+- To update later: say "check for EDICT updates" in Claude Code if they took the update skill. Otherwise `git pull` in the repo folder (or download again), then run this guide again. Every step is safe to repeat; the character step keeps their personality and refreshes only the block.
 
 ## By hand, without Claude
 

@@ -1,7 +1,7 @@
 """edterritory: the tool server the advisor AI answers through (MCP over stdio, standard library only).
 
 Started once by ed_territory_ai.py for the app's long-running advisor session, with ED_DASH_URL, ED_DASH_KEY and
-ED_AI_ACT set (ED_AI_CMDR empty: the dashboard's selected commander). Every call goes to the Territory Advisor
+ED_AI_ACT set (ED_AI_CMDR empty: the dashboard's selected commander). Every call goes to the EDICT
 dashboard. ED_AI_ACT is the session's act key: the dashboard lets control and plot count as the player's own press
 (the Controls tab's gates still apply) only while the session answers a question from the player; otherwise they need
 Fly mode like Claude's pilot.
@@ -124,7 +124,7 @@ def handle(m: dict) -> dict | None:
         return {"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": (m.get("params") or {}).get("protocolVersion", "2024-11-05"),
             "capabilities": {"tools": {}}, "serverInfo": {"name": "edterritory", "version": "1.0"},
-            "instructions": "Territory Advisor: game state, the advisor's commands, controls and plotting."}}
+            "instructions": "EDICT: game state, the advisor's commands, controls and plotting."}}
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
     if method == "tools/call":

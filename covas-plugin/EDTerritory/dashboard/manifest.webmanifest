@@ -1,6 +1,6 @@
 {
-  "name": "Territory Command",
-  "short_name": "Territory",
+  "name": "EDICT",
+  "short_name": "EDICT",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

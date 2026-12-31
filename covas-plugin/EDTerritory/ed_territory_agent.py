@@ -89,7 +89,7 @@ class Runner:
                     "args": [os.path.join(HERE, "ed_territory_pilot_mcp.py")],
                     "env": {"ED_DASH_URL": self.dash_url, "ED_DASH_KEY": self.dash_key, "ED_PILOT_CMDR": cmdr}}}}, fh)
             brief = (f"Goal from the Pilot tab: {goal}\n\nCommander: {cmdr}. You are running in the background from the "
-                     "Territory Advisor dashboard. Use only the edpilot tools to see and fly the ship (state, wait, look, "
+                     "EDICT dashboard. Use only the edpilot tools to see and fly the ship (state, wait, look, "
                      "order, press, decide). Call decide for every choice you make, with the reason. Call state first.")
             # Files the session may change, relative to its folder: its notes and its manual, nothing else.
             writable = [w for w in (s.get("pilot_agent_writable") or WRITABLE)

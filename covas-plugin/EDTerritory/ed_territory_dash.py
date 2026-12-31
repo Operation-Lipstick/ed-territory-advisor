@@ -625,11 +625,11 @@ class Dashboard:
                 return {"ok": True, "job": tupdate.start_download(self.data_dir, VERSION, app=self.app_mode)}
             if action == "install":
                 if not self.app_mode:
-                    return {"error": "Only the Territory Advisor app installs updates by itself; use Install with Claude."}
+                    return {"error": "Only the EDICT app installs updates by itself; use Install with Claude."}
                 return {"ok": True, "note": tupdate.install_now(self.data_dir, job.get("folder", ""), job.get("version", ""))}
             if action == "auto":
                 if not self.app_mode:
-                    return {"error": "Only the Territory Advisor app updates by itself."}
+                    return {"error": "Only the EDICT app updates by itself."}
                 tupdate.set_auto(self.data_dir, bool(body.get("on")))
                 return {"ok": True, "note": "Updates install by themselves while the game is closed." if body.get("on")
                         else "Updates wait for you to press Install now."}
@@ -1135,7 +1135,7 @@ def _make_handler(dash: Dashboard):
         def _talk(self) -> dict:
             """Hold-to-talk on the phone: one recorded line, turned into text here like the PC microphone's."""
             if not dash.ears:
-                return {"error": "Talking runs in the Territory Advisor app."}
+                return {"error": "Talking runs in the EDICT app."}
             ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             if not (ctype.startswith("audio/") or ctype == "video/mp4"):
                 return {"error": "bad request"}
@@ -1245,7 +1245,7 @@ def _make_handler(dash: Dashboard):
             # Voice (stand-alone plan, Step 5): only in the stand-alone app; COVAS:NEXT has its own.
             if path == "/api/voice":
                 return dash.voice.status() if dash.voice else {
-                    "available": False, "text": "Voice runs in the Territory Advisor app (not inside COVAS:NEXT or EDMC)."}
+                    "available": False, "text": "Voice runs in the EDICT app (not inside COVAS:NEXT or EDMC)."}
             if path == "/api/link":
                 return self._local() and dash.link.status() or {"error": "Pairing is done on the PC."}
             if path == "/api/phone":
@@ -1253,7 +1253,7 @@ def _make_handler(dash: Dashboard):
                             talk=bool(dash.ears))
             if path == "/api/listen":
                 return dash.ears.status() if dash.ears else {
-                    "available": False, "text": "Listening runs in the Territory Advisor app (not inside COVAS:NEXT or EDMC)."}
+                    "available": False, "text": "Listening runs in the EDICT app (not inside COVAS:NEXT or EDMC)."}
             # Control boards (stand-alone plan, Step 2): one action list, gated by the live Status.json.
             if path == "/api/controls":
                 return tsense.shared().controls().boards(_clean(q.get("cmdr"), 40) or None)
@@ -1408,7 +1408,7 @@ def _make_handler(dash: Dashboard):
                                   dash.who(body), fallback=False)
             if path in ("/api/voice", "/api/voice/say", "/api/voice/stop"):
                 if not dash.voice:
-                    return {"error": "Voice runs in the Territory Advisor app."}
+                    return {"error": "Voice runs in the EDICT app."}
                 if path == "/api/voice/stop":
                     dash.voice.stop()
                     return {"ok": True}
@@ -1435,7 +1435,7 @@ def _make_handler(dash: Dashboard):
                 return {"error": "bad request"}
             if path in ("/api/listen", "/api/listen/learn"):
                 if not dash.ears:
-                    return {"error": "Listening runs in the Territory Advisor app."}
+                    return {"error": "Listening runs in the EDICT app."}
                 if path == "/api/listen/learn":
                     return dash.ears.learn()
                 return dash.ears.save(body if isinstance(body, dict) else {})

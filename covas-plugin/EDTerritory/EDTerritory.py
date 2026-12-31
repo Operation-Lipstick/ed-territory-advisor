@@ -274,7 +274,7 @@ class EDTerritory(PluginBase):
         helper.register_status_generator(self.status)
         self._background_sync()
         if core.app_running(self.data_dir):
-            log("info", "EDTerritory: the Territory Advisor app is running; it hosts the dashboard and logging")
+            log("info", "EDTerritory: the EDICT app is running; it hosts the dashboard and logging")
         else:
             self._start_live()
             self._start_dashboard()
@@ -291,10 +291,10 @@ class EDTerritory(PluginBase):
             try:
                 if core.app_running(self.data_dir):
                     if self.dashboard or self.listener:
-                        log("info", "EDTerritory: the Territory Advisor app started; handing the dashboard over")
+                        log("info", "EDTerritory: the EDICT app started; handing the dashboard over")
                         self._stop_hosting()
                 elif not self.dashboard:
-                    log("info", "EDTerritory: the Territory Advisor app is gone; hosting the dashboard again")
+                    log("info", "EDTerritory: the EDICT app is gone; hosting the dashboard again")
                     self._start_live()
                     self._start_dashboard()
             except Exception as e:

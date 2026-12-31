@@ -1,6 +1,6 @@
 """The advisor AI for the stand-alone app (stand-alone plan, Step 5): answers the chat box and the microphone.
 
-When the Territory Advisor app hosts the dashboard and COVAS:NEXT is not there, a line that is not a local /command
+When the EDICT app hosts the dashboard and COVAS:NEXT is not there, a line that is not a local /command
 and not an instant command comes here. The app keeps ONE Claude session running for as long as it runs:
 
     claude -p --input-format stream-json --output-format stream-json --verbose --mcp-config <edterritory>
@@ -38,7 +38,7 @@ IDLE_S = 30 * 60      # a session idle this long is started fresh (old game talk
 MAX_TURNS = 40        # and after this many questions, to keep its context small
 MAX_ANSWER = 1200
 
-BRIEF = """You are the ship's advisor in Territory Advisor, a companion app for Elite Dangerous. You help one commander
+BRIEF = """You are the ship's advisor in EDICT, a companion app for Elite Dangerous. You help one commander
 with the background simulation (faction influence, states, expansion, retreat), Powerplay, missions, markets and the
 ship itself.
 

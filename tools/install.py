@@ -1,4 +1,4 @@
-"""Install and set up ED Territory Advisor on this PC.
+"""Install and set up EDICT on this PC.
 
 Written so Claude Code can run the whole setup for a player (see
 docs/INSTALL.md), but every step also works by hand. Each command is safe to
@@ -417,7 +417,7 @@ def install_update_skill(dry: bool) -> str:
     os.makedirs(update_skill_dir(), exist_ok=True)
     with open(dst, "w", encoding="utf-8") as fh:
         fh.write(text)
-    return f"Update skill: written to {dst}. It works in a new Claude Code session; say \"check for ED Territory updates\"."
+    return f"Update skill: written to {dst}. It works in a new Claude Code session; say \"check for EDICT updates\"."
 
 
 def install_pilot_skill(dry: bool) -> str:
@@ -466,8 +466,16 @@ def app_python() -> str:
     raise SystemExit("No pythonw.exe found. Install Python 3.11 or newer from python.org, then try again.")
 
 
-def app_shortcut() -> str:
-    return os.path.join(_env("APPDATA"), "Microsoft", "Windows", "Start Menu", "Programs", "Territory Advisor.lnk")
+def app_shortcut(name: str = "EDICT") -> str:
+    return os.path.join(_env("APPDATA"), "Microsoft", "Windows", "Start Menu", "Programs", f"{name}.lnk")
+
+
+def drop_old_shortcut() -> None:
+    """The Start menu entry from before the app was renamed to EDICT. Only called once the new one exists."""
+    try:
+        os.remove(app_shortcut("Territory Advisor"))
+    except OSError:
+        pass
 
 
 def app_running() -> bool:
@@ -522,14 +530,16 @@ def install_app(dry: bool, start: bool = False, open_page: bool = True) -> str:
     target = os.path.join(app_dir(), "ed_territory_app.py")
     ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:EDT_LNK);"
           "$s.TargetPath=$env:EDT_PY;$s.Arguments='\"'+$env:EDT_MAIN+'\"';"
-          "$s.WorkingDirectory=$env:EDT_DIR;$s.Description='Territory Advisor';"
+          "$s.WorkingDirectory=$env:EDT_DIR;$s.Description='EDICT';"
           "if(Test-Path $env:EDT_ICO){$s.IconLocation=$env:EDT_ICO};$s.Save()")
     env = dict(os.environ, EDT_LNK=lnk, EDT_PY=py, EDT_MAIN=target, EDT_DIR=app_dir(),
                EDT_ICO=os.path.join(app_data_dir(), "app.ico"))
     r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], env=env, capture_output=True, text=True, timeout=30)
+    if r.returncode == 0 and os.path.exists(lnk):
+        drop_old_shortcut()
     short = f"Start menu entry: {lnk}" if r.returncode == 0 else f"Start menu entry not made: {r.stderr.strip()[:200]}"
     again = " " + app_start(open_page) if (was or start) else ""
-    return f"Territory Advisor app {repo_version()}: {msg}. {short}.{again}"
+    return f"EDICT app {repo_version()}: {msg}. {short}.{again}"
 
 
 def _vtuple(v: str | None) -> tuple:
@@ -591,7 +601,8 @@ def verify() -> dict:
         try:
             with open(f, encoding="utf-8", errors="replace") as fh:
                 for line in fh:
-                    if "Loaded manifest for ED Territory Advisor" in line:
+                    # The plugin was called ED Territory Advisor before 2.15.0.
+                    if "Loaded manifest for EDICT" in line or "Loaded manifest for ED Territory Advisor" in line:
                         loaded = True
                     if "Failed to load plugin" in line and "EDTerritory" in line:
                         failed, detail = True, line.strip()[:400]
@@ -645,7 +656,7 @@ def status() -> dict:
 # -------------------------------------------------------------------- CLI ---
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description="Install and set up ED Territory Advisor.")
+    p = argparse.ArgumentParser(description="Install and set up EDICT.")
     p.add_argument("--dry-run", action="store_true", help="show what would change, change nothing")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
