@@ -2,6 +2,11 @@
 
 What changed in each version and why. Newest first.
 
+## 2.14.3: the top bar shows where you are
+
+- **Location and Station show your live position.** In the EDICT app the top bar showed your campaign's home system and "In space", wherever you were, because it only got your position from COVAS:NEXT. It now reads it from the same place as the status strip. With no position yet it says "Unknown".
+- **The simulator starts from where you are.** With no system typed, it uses your current system instead of the home system.
+
 ## 2.14.2: tap systems on the map, and a legend that follows it
 
 - **Systems on the map open with a tap.** On a phone or tablet a tap on a star or its name did nothing, because the map only knew what a mouse was over. A tap on the star, the name or a region plan pick now opens its panel, and the same tap can no longer press a button in the panel that just opened. Dragging and pinching open nothing. The system view got the same change.
