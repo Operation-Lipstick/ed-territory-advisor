@@ -2,6 +2,11 @@
 
 What changed in each version and why. Newest first.
 
+## 2.14.4: private data files stay out of local builds
+
+- **Builds you make yourself leave your data out.** A zip or installer built on your own PC with `tools/build.py` could pick up files the app had saved there, such as the markets you visited. The build now skips every data file the app writes. The release downloads were made another way and never held them.
+- **The command list is complete.** The dashboard's list of Claude skill commands now shows `align` and `destdist`.
+
 ## 2.14.3: the top bar shows where you are
 
 - **Location and Station show your live position.** In the EDICT app the top bar showed your campaign's home system and "In space", wherever you were, because it only got your position from COVAS:NEXT. It now reads it from the same place as the status strip. With no position yet it says "Unknown".
