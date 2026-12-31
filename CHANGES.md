@@ -2,6 +2,12 @@
 
 What changed in each version and why. Newest first.
 
+## 2.14.2: tap systems on the map, and a legend that follows it
+
+- **Systems on the map open with a tap.** On a phone or tablet a tap on a star or its name did nothing, because the map only knew what a mouse was over. A tap on the star, the name or a region plan pick now opens its panel, and the same tap can no longer press a button in the panel that just opened. Dragging and pinching open nothing. The system view got the same change.
+- **The legend shows what the map shows.** With the region plan on, it explains the region plan instead of powers or factions. Otherwise it lists the powers your filters leave on, with how many systems each has, or the factions. Below that come only the layers you have switched on.
+- **Tours of a system plan much faster.** A tour of every body in Sol took over half a minute to work out and now takes under a second. The route is the same.
+
 ## 2.14.1: the app is now called EDICT
 
 - **New name: EDICT, the ED Influence Command Tool.** It long ago stopped being only a territory advisor. The dashboard, the tray icon, the Start menu entry, the installer, the EDMC tab, the guides and the project page all say EDICT. The old Start menu entry is removed when the new one is made.

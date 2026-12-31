@@ -1184,34 +1184,90 @@ function createMap(root, opts) {
     return li;
   }
 
+  // A ring as the map draws it around a star, a line for a route, and a small heading between groups.
+  function ringKey(rgb) { const i = swatch(rgb, 'sw ring'); i.style.borderColor = i.style.background; i.style.background = 'none'; return i; }
+  function legendHead(text) { const li = document.createElement('li'); li.className = 'hd'; li.textContent = text; return li; }
+  const legendRegion = () => region.on && !!region.plan;
+
+  // The legend names what the map draws now: the region plan while it is on, else the powers or
+  // factions the filters leave, then the marks and lines of the layers that are switched on.
   function renderLegend() {
     const ul = q('.m-legend-rows'), head = q('.m-legend-head'), foot = q('.m-legend-foot');
     ul.textContent = ''; foot.textContent = '';
     if (!snap) return;
-    if (st.focus) {
+    const stars = st.ov.systems, add = (sw, name, count = null) => ul.append(legendRow(sw, name, count));
+    if (legendRegion()) {
+      const P = region.plan, n = { ours: 0, rival: 0, col: 0, claimed: 0, permit: 0, open: 0, far: 0 };
+      for (const s of P.systems) { const k = s.k === 'open' && !s.now ? 'far' : s.k; if (k in n) n[k] += 1; }
+      head.textContent = 'Region plan';
+      if (P.picks.length) add(ringKey([0.275, 0.839, 1]), 'Best picks', Math.min(P.picks.length, REGION_LABELS));
+      for (const [k, name] of [['open', 'Unclaimed, in reach'], ['far', 'Unclaimed, out of reach'], ['ours', 'Ours'], ['col', 'Inhabited'],
+        ['rival', `${P.rival || 'Rival'} (rival)`], ['claimed', 'Being built'], ['permit', "Can't be colonised"]]) {
+        if (!n[k]) continue;
+        const sw = swatch(RG_COLOR[k], 'sw dot');
+        if (k === 'rival') sw.style.boxShadow = '0 0 0 2px #ff4a3a';
+        add(sw, name, n[k]);
+      }
+      add(swatch([1, 0.784, 0.227], 'sw line'), `Claim range (${P.claim} ly) and the region's edge`);
+    } else if (!stars) {
+      head.textContent = 'Systems are switched off';
+    } else if (st.focus) {
       head.textContent = 'Focus';
-      ul.append(legendRow(swatch(st.focus.rgb), st.focus.name, st.focus.inf.size));
+      add(swatch(st.focus.rgb), st.focus.name, st.focus.inf.size);
       foot.textContent = 'Every system it is in, controlled or not. Opacity is its influence there.';
     } else if (st.color === 'power') {
-      // The powers themselves are listed in the menu with their colors and counts.
-      head.textContent = 'Data';
-      const c = counts();
+      head.textContent = 'Powers';
+      const S = snap.sys, per = new Map();
+      for (let i = 0; i < N; i++) if (vis[i] === 1) per.set(S.pp[i], (per.get(S.pp[i]) || 0) + 1);
+      for (const code of PP_CODES) {
+        if (!per.get(code)) continue;
+        if (code >= 0) add(swatch(powRGB[code]), snap.powers.name[code], per.get(code));
+        else add(swatch(code === -1 ? NO_POWER_RGB : UNKNOWN_RGB, 'sw dot'), code === -1 ? 'No power' : 'Powerplay not known yet', per.get(code));
+      }
       const seed = snap.seed;
       if (seed && seed.powerplay && seed.at) foot.textContent = `Seed from ${String(seed.at).slice(0, 10)}. Powerplay changes every week; live data replaces it as it arrives.`;
-      else if (c.unknown) foot.textContent = 'Powerplay fills in as the live feed, your journals and your squadron report systems.';
+      else if (per.get(-2)) foot.textContent = 'Powerplay fills in as the live feed, your journals and your squadron report systems.';
     } else {
       head.textContent = 'Factions';
       const camp = snap.campaign || {};
-      ul.append(legendRow(swatch([0.227, 0.843, 1]), camp.our_faction || 'Our faction (not set)', null));
-      ul.append(legendRow(swatch([1, 0.165, 0.165]), camp.target_faction || 'Target (not set)', null));
-      ul.append(legendRow(swatch(NO_OWNER_RGB, 'sw dot'), 'Other factions: stars in their own color', null));
+      add(swatch([0.227, 0.843, 1]), camp.our_faction || 'Our faction (not set)');
+      add(swatch([1, 0.165, 0.165]), camp.target_faction || 'Target (not set)');
+      add(swatch(NO_OWNER_RGB, 'sw dot'), 'Other factions: stars in their own color');
     }
+    const marks = [];
+    if (stars) {
+      if (st.ov.targets && targetIdx.length) marks.push([ringKey([1, 1, 1]), 'Campaign target']);
+      if (st.ov.conflicts) marks.push([ringKey([1, 0.28, 0.12]), 'War or election']);
+      if (st.ov.states) marks.push([ringKey([0.55, 0.9, 0.4]), 'Boom'], [ringKey([1, 0.75, 0.2]), 'Trouble']);
+      if (st.ov.pp) marks.push([ringKey([1, 0.85, 0.3]), 'Stronghold'], [ringKey([0.55, 0.85, 1]), 'Fortified'], [ringKey([0.7, 0.7, 0.7]), 'Exploited'], [ringKey([1, 0.35, 0.9]), 'Contested']);
+      if (st.ov.changes && recent) marks.push([ringKey([1, 1, 1]), Q().fx ? 'Pulsing: control changed in the last 24 h' : 'Larger: control changed in the last 24 h']);
+    }
+    if (st.ov.recs && recIdx.size) marks.push([swatch([1, 0.76, 0.29], 'sw line'), 'Recommended for your goals']);
+    if (st.ov.team && team.length) marks.push([swatch([0.616, 1, 0.541], 'sw line'), 'Teammate']);
+    if (st.ov.you && (here >= 0 || herePos)) marks.push([swatch([0.486, 0.953, 1], 'sw dot'), 'You']);
+    if (st.ov.route && route.hops.length > 1) marks.push([swatch([0.49, 0.95, 1], 'sw line'), 'Plotted route']);
+    if (safeLine.visible) {
+      const i = swatch([0.45, 1, 0.55], 'sw line'); i.style.background = 'linear-gradient(90deg, #73ff8c, #ffd94d, #ff4d40)';
+      marks.push([i, 'Safe route: green is calm, red is risky']);
+    }
+    if (tripLine.visible) marks.push([swatch([1, 0.62, 0.12], 'sw line'), 'Your trip']);
+    if (marks.length) { ul.append(legendHead('On the map')); for (const [sw, name] of marks) add(sw, name); }
+    if (!stars) return;
     const keys = document.createElement('div'); keys.className = 'm-keys';
     for (const [cls, txt] of [['k solid', 'Verified (own or squadron)'], ['k dash', 'Unverified (feed or dump)'], ['k fade', 'Older data fades to gray']]) {
       const s = document.createElement('span'); const i = document.createElement('i'); i.className = cls;
       s.append(i, txt); keys.append(s);
     }
     foot.append(keys);
+  }
+  // Checked on every drawn frame, so no switch, filter or route has to remember to update the legend.
+  let legendKey = '';
+  function legendSync() {
+    const P = region.plan;
+    const key = [st.color, visRev, JSON.stringify(st.ov), st.focus ? st.focus.name : '', legendRegion() ? `${P.center.n}:${P.radius}:${P.claim}:${P.ls}:${P.fetched}` : '',
+      route.hops.length > 1, safeLine.visible, tripLine.visible, team.length > 0, recIdx.size > 0, targetIdx.length > 0, recent > 0, Q().fx, here >= 0 || !!herePos].join('|');
+    if (key === legendKey) return;
+    legendKey = key; renderLegend();
   }
 
   function setSheet(name) {
@@ -2009,17 +2065,17 @@ function createMap(root, opts) {
     body.append(cr);
   }
   // Hover: the nearest region system within a few pixels of the pointer, before ordinary stars.
-  function regionPick() {
-    if (!region.on || !region.plan || !pointer) return -1;
+  function regionPick(at = pointer, reach = 12) {
+    if (!region.on || !region.plan || !at) return -1;
     const L = region.plan.systems, m = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const e = m.elements, w = canvas.clientWidth, h = canvas.clientHeight, fy = 1 - st.flat;
-    let best = -1, bd = 12 * 12;
+    let best = -1, bd = reach * reach;
     for (let k = 0; k < L.length; k++) {
       const x = L[k].x, y = L[k].y * fy, z = -L[k].z;
       const cw = e[3] * x + e[7] * y + e[11] * z + e[15];
       if (cw <= 0) continue;
-      const sx = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / cw + 1) / 2 * w - pointer[0];
-      const sy = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / cw) / 2 * h - pointer[1];
+      const sx = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / cw + 1) / 2 * w - at[0];
+      const sy = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / cw) / 2 * h - at[1];
       const d = sx * sx + sy * sy;
       if (d < bd) { bd = d; best = k; }
     }
@@ -2465,13 +2521,14 @@ function createMap(root, opts) {
   const labelsEl = q('.m-labels');
   // Labels are reused and only touched when something about them changed; they move by
   // transform, which needs no layout.
-  function label(i, n, cls, x, y, text) {
+  function label(i, n, cls, x, y, text, pick) {
     let el = labelPool[n];
     if (!el) { el = document.createElement('span'); labelsEl.appendChild(el); labelPool[n] = el; }
     const t = text || snap.sys.n[i];
     if (el._t !== t) { el.textContent = t; el._t = t; }
     if (el.className !== cls) el.className = cls;
     if (el.hidden) el.hidden = false;
+    el._i = i; el._pick = cls === 'rg' ? pick : null;
     el.style.transform = `translate(${(x + 10).toFixed(1)}px, ${y.toFixed(1)}px) translateY(-50%)`;
     return el;
   }
@@ -2586,7 +2643,7 @@ function createMap(root, opts) {
       if ((!cls || cls === 'rc' || cls === 'rg' || (cls === 't' && SMALL.matches)) && boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) return;
       if (!cls) plain++;
       boxes.push(b);
-      label(i, n++, cls, p[0], p[1], text);
+      label(i, n++, cls, p[0], p[1], text, pt);
     }
     if (SMALL.matches) show.sort((a, b) => (a[1] === 't') - (b[1] === 't'));   // little room: your own label first, targets where they fit
     for (const [i, cls, text, pt] of show) place(i, cls, text, pt);
@@ -2620,6 +2677,34 @@ function createMap(root, opts) {
   let pointer = null, pickQueued = false;
   const tip = q('.m-tip');
   const SRC = ['seed dump', 'live feed', 'live feed, confirmed', 'squadron', 'your journal'];
+  // The shown system nearest to a point on the screen, within reach pixels; -1 for none.
+  function starAt(at, reach) {
+    const S = snap.sys, m = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const e = m.elements, w = canvas.clientWidth, h = canvas.clientHeight, fy = 1 - st.flat;
+    let best = -1, bd = reach * reach;
+    for (let i = 0; i < N; i++) {
+      if (!shown(i)) continue;
+      const x = S.x[i], y = S.y[i] * fy, z = -S.z[i];
+      const cw = e[3] * x + e[7] * y + e[11] * z + e[15];
+      if (cw <= 0) continue;
+      const sx = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / cw + 1) / 2 * w - at[0];
+      const sy = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / cw) / 2 * h - at[1];
+      const d = sx * sx + sy * sy;
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+  // The name under a point of the window, with a little room around it and around its star, which
+  // is drawn 10 px to its left: a system's, or a region plan pick's.
+  function nameAt(x, y) {
+    for (const el of labelPool) {
+      if (el.hidden || !(el._i >= 0 || el._pick)) continue;
+      const b = el.getBoundingClientRect();
+      if (x >= b.left - 2 && x <= b.right + 4 && y >= b.top - 5 && y <= b.bottom + 5) return el;
+      if (Math.hypot(x - b.left + 10, y - (b.top + b.bottom) / 2) <= 14) return el;
+    }
+    return null;
+  }
   function pick() {
     pickQueued = false;
     if (pointer && !down) {
@@ -2637,19 +2722,7 @@ function createMap(root, opts) {
       }
     }
     if (!pointer || !snap || !N || !st.ov.systems || down) { if (region.hover < 0) tip.hidden = true; return; }   // no picking while dragging
-    const S = snap.sys, m = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    const e = m.elements, w = canvas.clientWidth, h = canvas.clientHeight, fy = 1 - st.flat;
-    let best = -1, bd = 100;
-    for (let i = 0; i < N; i++) {
-      if (!shown(i)) continue;
-      const x = S.x[i], y = S.y[i] * fy, z = -S.z[i];
-      const cw = e[3] * x + e[7] * y + e[11] * z + e[15];
-      if (cw <= 0) continue;
-      const sx = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / cw + 1) / 2 * w - pointer[0];
-      const sy = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / cw) / 2 * h - pointer[1];
-      const d = sx * sx + sy * sy;
-      if (d < bd) { bd = d; best = i; }
-    }
+    const S = snap.sys, best = starAt(pointer, 10);
     if (best !== st.hover) { st.hover = best; dirty = true; }
     if (best < 0) { tip.hidden = true; return; }
     const owner = S.c[best] >= 0 ? snap.factions.name[S.c[best]] : 'no controlling faction';
@@ -2668,22 +2741,49 @@ function createMap(root, opts) {
   });
   canvas.addEventListener('pointerleave', () => { pointer = null; st.hover = -1; region.hover = -1; tip.hidden = true; dirty = true; });
   let down = null;
-  canvas.addEventListener('pointerdown', (ev) => { down = [ev.offsetX, ev.offsetY]; });
+  let fingers = false;               // a second finger came down: a pinch or a turn, never a tap
+  // A finger never hovers, covers more than a mouse and is less steady. What it means is what lies under it when it
+  // lands: the slip before it lifts already moves the map a little, and names come and go with that.
+  let tapped = null;
+  function under(ev) {
+    const at = [ev.offsetX, ev.offsetY], el = nameAt(ev.clientX, ev.clientY);
+    if (el && el._i >= 0) return { sys: el._i, rk: -1, named: true };        // a name wins over a star that happens to lie under it
+    const pk = el && region.plan ? region.plan.systems.findIndex((x) => x.n === el._pick.name) : -1;
+    const rk = pk >= 0 ? pk : regionPick(at, 24);
+    return { sys: rk < 0 && st.ov.systems ? starAt(at, 24) : -1, rk, named: false };
+  }
+  canvas.addEventListener('pointerdown', (ev) => {
+    if (!ev.isPrimary) { fingers = true; return; }
+    fingers = false; down = [ev.offsetX, ev.offsetY]; tapped = ev.pointerType === 'mouse' || !snap ? null : under(ev);
+  });
+  canvas.addEventListener('pointercancel', () => { down = null; });
+  // The browser follows a tap with a click at the same spot. By then the system's panel is open there, so the
+  // click pressed its Close button or a link in it. The tap was handled already; the search field still lets go.
+  canvas.addEventListener('touchend', (ev) => {
+    if (ev.cancelable) ev.preventDefault();
+    if (document.activeElement && root.contains(document.activeElement)) document.activeElement.blur();
+  }, { passive: false });
   // A click on a star selects the system; on a shell, its power (or our or the target
   // faction in Faction mode); on empty space twice, lets go. Zoomed out past FAR_PICK ly
   // a star is under every pixel, so there a click over a shell picks the shell. Clicks
   // that are not on a star wait a moment, so a double click (select the 100 ly sector
   // under the cursor) can win.
-  let emptyClicks = 0, clickTimer = 0;
+  let emptyClicks = 0, clickTimer = 0, lastTap = 0;
   canvas.addEventListener('pointerup', (ev) => {
-    const click = down && Math.hypot(ev.offsetX - down[0], ev.offsetY - down[1]) < 4;
-    down = null;
-    if (!click || !snap) return;
-    if (region.hover >= 0) { emptyClicks = 0; selectRegion(region.hover); return; }
+    if (!ev.isPrimary) return;
+    const touch = ev.pointerType !== 'mouse', at = [ev.offsetX, ev.offsetY], t = tapped;
+    const click = down && !fingers && Math.hypot(at[0] - down[0], at[1] - down[1]) < (touch ? 12 : 4);
+    down = null; tapped = null;
+    if (!click || !snap || (touch && !t)) return;
+    const rk = touch ? t.rk : region.hover, hit = touch ? t.sys : st.hover;
+    if (rk >= 0 && region.plan && region.plan.systems[rk]) { emptyClicks = 0; selectRegion(rk); return; }
+    if (touch && t.named) { emptyClicks = 0; selectSystem(hit); return; }
     const far = camera.position.distanceTo(controls.target) > FAR_PICK && !(st.sel && st.sel.kind === 'power');
-    if (st.hover >= 0 && !far) { emptyClicks = 0; selectSystem(st.hover); return; }
-    const px = ev.offsetX, py = ev.offsetY, star = st.hover;
+    if (hit >= 0 && !far) { emptyClicks = 0; selectSystem(hit); return; }
+    const px = at[0], py = at[1], star = hit;
     clearTimeout(clickTimer);
+    if (touch && performance.now() - lastTap < 260) { lastTap = 0; sectorAt(px, py); return; }   // a double tap
+    lastTap = performance.now();
     clickTimer = setTimeout(() => {
       const i = shellHit(px, py);
       if (i < 0 && star >= 0) { emptyClicks = 0; selectSystem(star); return; }
@@ -2700,9 +2800,12 @@ function createMap(root, opts) {
   canvas.addEventListener('dblclick', (ev) => {
     clearTimeout(clickTimer);
     if (!snap || (st.hover >= 0 && camera.position.distanceTo(controls.target) <= FAR_PICK)) return;
-    const h = planeHit(ev.offsetX, ev.offsetY);
-    if (h) selectSector(Math.floor(h.x / 100), Math.floor(h.z / 100));
+    sectorAt(ev.offsetX, ev.offsetY);
   });
+  function sectorAt(x, y) {
+    const h = planeHit(x, y);
+    if (h) selectSector(Math.floor(h.x / 100), Math.floor(h.z / 100));
+  }
 
   // ------------------------------------------------------------- controls ---
   qa('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
@@ -3121,6 +3224,7 @@ function createMap(root, opts) {
     rgDots.visible = rgPicks.visible = rgRival.visible = rgRings.visible = region.on && !!region.plan;
     const rh = rgDots.visible && (region.hover >= 0 || (st.sel && st.sel.kind === 'region')) ? (region.hover >= 0 ? region.plan.systems[region.hover] : st.sel.rs) : null;
     rgHover.visible = !!rh;
+    legendSync();
     if (rh && rgHover.userData.n !== rh.n + st.flat) {
       rgHoverGeo.setAttribute('position', new THREE.Float32BufferAttribute([rh.x, rh.y * (1 - st.flat), -rh.z], 3));
       rgHover.userData.n = rh.n + st.flat;
