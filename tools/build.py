@@ -29,6 +29,17 @@ PRIVATE = ("__pycache__", "*.pyc", "campaign.json", "snapshot.json", "report.txt
            "outbox.jsonl", "team_*", "create_key.txt", "tick.json", "live.db", "live.db-wal", "live.db-shm", "state.db*", "no_live.txt", "no_dashboard.txt", "dash_token.txt", "dash_port.txt", "addresses.json", "missions_open.json", "model.json", "observations.jsonl", "outcomes.jsonl", "scenarios",
            "sim_history.jsonl", "stations.json", "pp_seen.json", "merits_log.json", "seen_events.json",
            "covas_alive.txt", "map_colors.json", "map_bookmarks.json", "market_cache.json", "bodies.json", "tour.json", "route_log.json", "link.dat", "map_snapshot.gz*", "sysview", "trips.json", "builds_local.json", "seed_stage.db*", "seed_*.json.gz*", "*.tmp", "node_modules", ".wrangler")
+
+
+def _gitignored() -> tuple[str, ...]:
+    """The plain names in .gitignore, so a data file listed there stays out of builds as well. Lines with a folder
+    in them are left out on purpose: a squadron may bake its server.txt into its own zip (docs/SQUADRON.md)."""
+    with open(os.path.join(ROOT, ".gitignore"), encoding="utf-8") as fh:
+        names = [ln.strip().rstrip("/") for ln in fh]
+    return tuple(n for n in names if n and not n.startswith(("#", "!")) and "/" not in n)
+
+
+PRIVATE += _gitignored()
 IGNORE = shutil.ignore_patterns(*PRIVATE)
 EDMC_SRC = os.path.join(ROOT, "edmc-plugin", "EDTerritory")
 EDMC_OUT = os.path.join(DIST, "EDMC", "EDTerritory")
