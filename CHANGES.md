@@ -2,6 +2,10 @@
 
 What changed in each version and why. Newest first.
 
+## 2.14.5: the Phone page shows where the iPhone app's code is
+
+- **Pairing the iPhone app starts in EDRCync.** EDICT 2.0 for iPhone works by itself and gets your game's logs through EDRCync, so it takes only EDRCync's code. Settings, Phone still showed the code for the old app, which 2.0 refuses. It now gives the steps for EDRCync 1.4.18 or newer. The old code is in a fold below, for version 1 of the iPhone app.
+
 ## 2.14.4: private data files stay out of local builds
 
 - **Builds you make yourself leave your data out.** A zip or installer built on your own PC with `tools/build.py` could pick up files the app had saved there, such as the markets you visited. The build now skips every data file the app writes. The release downloads were made another way and never held them.
