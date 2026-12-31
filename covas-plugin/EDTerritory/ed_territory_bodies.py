@@ -23,6 +23,7 @@ after its journal is gone. Newer readings of the same body replace older ones.
 from __future__ import annotations
 
 import calendar
+import functools
 import glob
 import json
 import math
@@ -1602,6 +1603,7 @@ def _path_len(order: list[int], dist) -> float:
 
 def _order(start: int, stops: list[int], dist) -> list[int]:
     """An open path from start through every stop: nearest neighbour, then 2-opt."""
+    dist = functools.cache(dist)     # each distance places every body on its orbit: asked for once, Sol takes 0.3 s, not 36
     left, path = set(stops), [start]
     while left:
         nxt = min(left, key=lambda s: (dist(path[-1], s), s))

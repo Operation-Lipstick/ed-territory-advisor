@@ -399,10 +399,10 @@ export function openSystemView(root, opts) {
 
   // --------------------------------------------------------------- pointer ---
   const down = new Map();
-  let moved = 0, pinch = 0;
+  let moved = 0, pinch = 0, slack = 5;               // slack: how far a press may slip and still pick; a finger is less steady than a mouse
   const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   function zoom(px, py, f) { const n = Math.min(4, Math.max(0.2, k * f)); ox = px - (px - ox) * n / k; oy = py - (py - oy) * n / k; k = n; clampView(); draw(); }
-  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); down.set(e.pointerId, at(e)); if (down.size === 1) moved = 0; pinch = 0; });
+  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); down.set(e.pointerId, at(e)); if (down.size === 1) { moved = 0; slack = e.pointerType === 'mouse' ? 5 : 14; } pinch = 0; });
   canvas.addEventListener('pointermove', (e) => {
     if (!map) return;
     const p = at(e), was = down.get(e.pointerId);
@@ -414,10 +414,11 @@ export function openSystemView(root, opts) {
       pinch = d; moved = 99; return;
     }
     moved += Math.abs(p[0] - was[0]) + Math.abs(p[1] - was[1]);
-    if (moved > 5) { ox += p[0] - was[0]; oy += p[1] - was[1]; clampView(); draw(); }
+    if (moved > slack) { ox += p[0] - was[0]; oy += p[1] - was[1]; clampView(); draw(); }
   });
-  const up = (e) => { const p = down.get(e.pointerId); down.delete(e.pointerId); pinch = 0; if (e.type === 'pointerup' && p && moved <= 5 && !down.size) { const it = hit(...p); if (it) pick(it); else pick(null); } };
+  const up = (e) => { const p = down.get(e.pointerId); down.delete(e.pointerId); pinch = 0; if (e.type === 'pointerup' && p && moved <= slack && !down.size) { const it = hit(...p); if (it) pick(it); else pick(null); } };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+  canvas.addEventListener('touchend', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });   // no second click, on what the tap opened
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (map) zoom(...at(e), Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
   const onKey = (e) => { if (e.key !== 'Escape' || !box.offsetParent) return; e.stopImmediatePropagation(); if (sel) pick(null); else close(); };
   window.addEventListener('keydown', onKey, true);
