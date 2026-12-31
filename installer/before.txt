@@ -1,4 +1,4 @@
-Territory Advisor
+EDICT
 =================
 
 A companion app for Elite Dangerous: it reads the game's own files, gives BGS and Powerplay advice for taking and holding systems, shows a galaxy map and the live galaxy feed, speaks game events, and listens when you talk to it. It does not need COVAS:NEXT or EDCoPilot.
@@ -7,7 +7,7 @@ It installs for your Windows user only, in your own AppData folder. It brings it
 
 On the next pages you choose the parts. Here is what each one gives, and what you go without if you leave it out.
 
-Territory Advisor (always installed)
+EDICT (always installed)
   Gives: the dashboard, the galaxy map, reading the game as you play, BGS and Powerplay advice and plans, the galaxy feed, Windows voices, the Setup page.
 
 Microsoft Edge voices

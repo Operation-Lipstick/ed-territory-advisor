@@ -1,4 +1,4 @@
-// Territory Command dashboard. Talks only to the local advisor server.
+// EDICT dashboard. Talks only to the local advisor server.
 // Every piece of text from the game, the feed or teammates is shown with
 // textContent, never as HTML.
 "use strict";
@@ -110,7 +110,7 @@
     document.body.append(el("div", { class: "pair", id: "pair", role: "dialog", "aria-label": "Pair this phone" },
       el("div", { class: "pair-box" },
         el("h1", {}, "Pair this phone"),
-        el("p", {}, "On the PC, open Territory Command, go to Settings, then Phone, and press Pair a phone. Type the 6-digit code here."),
+        el("p", {}, "On the PC, open EDICT, go to Settings, then Phone, and press Pair a phone. Type the 6-digit code here."),
         form, msg)));
     input.focus();
   }

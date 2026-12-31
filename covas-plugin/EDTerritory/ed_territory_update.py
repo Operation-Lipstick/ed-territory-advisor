@@ -320,7 +320,7 @@ def auto_tick(data_dir: str, installed: str, in_game=game_running) -> str:
 def claude_prompt(folder: str, version: str) -> str:
     """The fixed request Claude gets. Only the folder and version are filled in,
     both made here, never taken from the download's text."""
-    return (f"Update ED Territory Advisor to version {version}. The new copy is already downloaded and "
+    return (f"Update EDICT to version {version}. The new copy is already downloaded and "
             f"unpacked in this folder: {folder}\n"
             "Follow install.md in that folder for an update, using that folder as the repo (do not download "
             "it again or git pull). Ask me before closing or restarting COVAS:NEXT, update the EDMC plugin if "

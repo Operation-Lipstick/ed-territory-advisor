@@ -4,7 +4,7 @@ A 3D map of the populated galaxy inside the dashboard, coloured by who holds wha
 
 ## What it needs
 
-- **ED Territory Advisor 2.8.0 or newer**, installed through COVAS:NEXT (or EDMC, or the Claude skill's `map open`).
+- **EDICT 2.8.0 or newer**, installed through COVAS:NEXT (or EDMC, or the Claude skill's `map open`).
 - **A browser with WebGL.** Any current Chrome, Edge or Firefox. A graphics card helps but is not required: without one the map lowers its own quality to stay smooth.
 - **Disk space** for the galaxy data, only if you fill the map (see below): about 330 MB for the full Spansh import, much less for EDSM, nothing for live only.
 - **Internet** for the one-time download if you choose to fill the map. Nothing else is downloaded.

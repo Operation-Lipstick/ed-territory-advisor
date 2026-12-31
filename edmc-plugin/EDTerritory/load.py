@@ -1,4 +1,4 @@
-"""ED Territory Advisor for EDMC (Elite Dangerous Market Connector).
+"""EDICT for EDMC (Elite Dangerous Market Connector).
 
 Logs your BGS and Powerplay work into the same campaign folder that the
 COVAS:NEXT plugin and the command line use, so squadron members who fly with
@@ -38,8 +38,8 @@ except ImportError:  # running outside EDMC (tests)
 import ed_territory_core as core  # noqa: E402
 import ed_territory_sim as sim  # noqa: E402
 
-PLUGIN_NAME = "ED Territory"
-VERSION = "2.14.0"
+PLUGIN_NAME = "EDICT"
+VERSION = "2.14.1"
 COVAS_FRESH_S = 180          # COVAS:NEXT writes a heartbeat every minute while the game runs
 CONFIG_KEY = "edterritory_data_dir"
 CONTEXT_EVENTS = {"Docked", "Location", "FSDJump", "CarrierJump", "SupercruiseEntry",
@@ -76,7 +76,7 @@ def covas_running(d: str) -> bool:
 
 def _handle(entry: dict, system: str | None, station: str | None, faction: str | None, carrier: bool) -> None:
     d = data_dir()
-    if covas_running(d) or core.app_running(d):   # COVAS:NEXT or the Territory Advisor app logs this game
+    if covas_running(d) or core.app_running(d):   # COVAS:NEXT or the EDICT app logs this game
         _state["standby"] = True
         return
     _state["standby"] = False
@@ -103,7 +103,7 @@ def _work() -> None:
             _state["error"] = ""
         except Exception as e:  # never let one odd event stop logging
             _state["error"] = type(e).__name__
-            logger.exception("ED Territory could not log an event")
+            logger.exception("EDICT could not log an event")
 
 
 # ------------------------------------------------------------ EDMC hooks ---
@@ -119,7 +119,7 @@ def plugin_start3(plugin_dir: str) -> str:
         import ed_territory_plans as tplans
         tplans.start_watcher(data_dir(), stop=_stop)
     except Exception:
-        logger.exception("ED Territory plan watcher did not start")
+        logger.exception("EDICT plan watcher did not start")
     return PLUGIN_NAME
 
 
@@ -153,13 +153,13 @@ def journal_entry(cmdr, is_beta, system, station, entry, state):
         _q.put_nowait((dict(entry), system or entry.get("StarSystem"), _state["station"],
                        _state["faction"], _state["carrier"]))
     except queue.Full:
-        logger.warning("ED Territory is behind; an event was skipped")
+        logger.warning("EDICT is behind; an event was skipped")
     return None
 
 
 def _status_text() -> str:
     if _state["standby"]:
-        return ("The Territory Advisor app is logging; standing by" if core.app_running(data_dir())
+        return ("The EDICT app is logging; standing by" if core.app_running(data_dir())
                 else "COVAS:NEXT is logging; standing by")
     if _state["error"]:
         return f"Problem logging ({_state['error']}), see EDMC log"
@@ -179,7 +179,7 @@ def _open_dashboard() -> None:
             _dash.start()
         _dash.open_window()
     except Exception:
-        logger.exception("ED Territory dashboard did not start")
+        logger.exception("EDICT dashboard did not start")
         _state["error"] = "dashboard"
 
 
@@ -207,7 +207,7 @@ def plugin_prefs(parent, cmdr, is_beta):
     frame = nb.Frame(parent)
     frame.columnconfigure(0, weight=1)
     _dir_var = tk.StringVar(value=(config.get_str(CONFIG_KEY) if config else "") or "")
-    nb.Label(frame, text=f"ED Territory Advisor {VERSION}").grid(row=0, column=0, sticky=tk.W, padx=10, pady=(10, 4))
+    nb.Label(frame, text=f"EDICT {VERSION}").grid(row=0, column=0, sticky=tk.W, padx=10, pady=(10, 4))
     nb.Label(frame, text="Campaign data folder. Leave blank to share it with COVAS:NEXT and the command line.").grid(
         row=1, column=0, sticky=tk.W, padx=10)
     nb.Entry(frame, textvariable=_dir_var, width=70).grid(row=2, column=0, sticky=tk.EW, padx=10, pady=4)

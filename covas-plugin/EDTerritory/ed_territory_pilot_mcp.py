@@ -1,7 +1,7 @@
 """edpilot: the tool server a Claude session flies one commander through (MCP over stdio, standard library only).
 
 Started by ed_territory_agent.py for a goal from the Pilot tab, with ED_DASH_URL, ED_DASH_KEY and ED_PILOT_CMDR set.
-Every call goes to the Territory Advisor dashboard, so the one running pilot (ed_territory_act) does the sending, with
+Every call goes to the EDICT dashboard, so the one running pilot (ed_territory_act) does the sending, with
 its rules: keys only to that commander's own window, only while it is in front, reflexes always on. The commander is
 fixed by ED_PILOT_CMDR: this server cannot see or touch any other game.
 
@@ -93,7 +93,7 @@ def _call(path: str, body: dict | None = None, timeout: float = 15) -> dict:
         except ValueError:
             return {"error": f"HTTP {e.code}"}
     except (urllib.error.URLError, OSError) as e:
-        return {"error": f"the dashboard did not answer ({e}); is Territory Advisor running?"}
+        return {"error": f"the dashboard did not answer ({e}); is EDICT running?"}
 
 
 def _live(since: int = 0) -> dict:
@@ -239,7 +239,7 @@ def handle(m: dict) -> dict | None:
         return {"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": (m.get("params") or {}).get("protocolVersion", "2024-11-05"),
             "capabilities": {"tools": {}}, "serverInfo": {"name": "edpilot", "version": "1.0"},
-            "instructions": f"Flies CMDR {CMDR} through the Territory Advisor pilot. Locked to this commander."}}
+            "instructions": f"Flies CMDR {CMDR} through the EDICT pilot. Locked to this commander."}}
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
     if method == "tools/call":

@@ -1,9 +1,9 @@
 ---
 name: ed-territory-update
-description: Check whether a newer version of ED Territory Advisor (the Elite Dangerous BGS and Powerplay plugin for COVAS:NEXT and EDMC) is out, and install it. Use when the player asks to check for updates, update ED Territory, update the territory plugin or skill, or asks which version they have.
+description: Check whether a newer version of EDICT (the Elite Dangerous BGS and Powerplay plugin for COVAS:NEXT and EDMC) is out, and install it. Use when the player asks to check for updates, update EDICT, check for ED Territory updates (its old name), update the territory plugin or skill, or asks which version they have.
 ---
 
-# ED Territory Advisor: check for updates and update
+# EDICT: check for updates and update
 
 The advisor's files are in this folder (written in when this skill was installed):
 

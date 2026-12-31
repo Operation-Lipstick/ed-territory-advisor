@@ -20,7 +20,7 @@
     });
     var v = document.getElementById(id);
     var title = v && v.querySelector(".vh");
-    document.title = (title ? title.textContent + " | " : "") + "ED Territory Advisor";
+    document.title = (title ? title.textContent + " | " : "") + "EDICT";
     window.scrollTo(0, 0);
     if (focus && title) { title.setAttribute("tabindex", "-1"); title.focus({ preventScroll: true }); }
   }

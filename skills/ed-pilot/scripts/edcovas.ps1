@@ -1,5 +1,5 @@
 ﻿<#
-Send plain text to COVAS:NEXT through the local Territory Command dashboard (same as its comms box),
+Send plain text to COVAS:NEXT through the local EDICT dashboard (same as its comms box),
 or read the newest comms lines. Local only (127.0.0.1), using the dashboard's own key file.
   edcovas.ps1 "Claude is flying now, hands off the controls"
   edcovas.ps1 -Read 8        last 8 comms lines

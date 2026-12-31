@@ -24,8 +24,8 @@ const IDLE_ROOM = 7 * 24 * 3600 * 1000;    // a room without an approved phone i
 const HOUR = 3600 * 1000, MAX_HOUR = 1_000_000_000, KEEP_EVERY = 500_000;               // bytes one room may pass in an hour
 const SAFE = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
   "Strict-Transport-Security": "max-age=31536000" };
-const HOME = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Territory Advisor pairing</title></head>
-<body><h1>Territory Advisor pairing</h1><p>This only introduces your phone to the advisor on your PC. To pair, open the advisor on the PC, go to Settings, then Phone.</p></body></html>`;
+const HOME = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>EDICT pairing</title></head>
+<body><h1>EDICT pairing</h1><p>This only introduces your phone to the advisor on your PC. To pair, open the advisor on the PC, go to Settings, then Phone.</p></body></html>`;
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...SAFE } });
 const rand = (n) => crypto.getRandomValues(new Uint8Array(n));

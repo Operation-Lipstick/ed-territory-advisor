@@ -1,4 +1,4 @@
-"""Territory Advisor as its own app: runs everything without COVAS:NEXT, with an icon in the Windows tray.
+"""EDICT as its own app: runs everything without COVAS:NEXT, with an icon in the Windows tray.
 
 Step 4 of the stand-alone plan (docs/STANDALONE-PLAN.md), 2026-12-14. It hosts what the COVAS:NEXT plugin used to:
 
@@ -35,7 +35,7 @@ if HERE not in sys.path:
 
 import ed_territory_core as core  # noqa: E402
 
-APP_NAME = "Territory Advisor"
+APP_NAME = "EDICT"
 MUTEX = "Local\\EDTerritoryAdvisorApp"
 BEAT_S = 30
 PORT_WAIT_S = 45            # how long to wait for the COVAS:NEXT plugin to let go of the dashboard's port

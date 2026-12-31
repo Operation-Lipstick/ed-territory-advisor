@@ -1,10 +1,10 @@
 @echo off
-rem Territory Advisor installer for new players. Installs the app for this Windows user only
+rem EDICT installer for new players. Installs the app for this Windows user only
 rem (no administrator rights), adds a Start menu entry and starts it; the Setup page opens.
 rem It downloads nothing. It needs Python 3.11 or newer from python.org.
 setlocal
 cd /d "%~dp0"
-title Territory Advisor installer
+title EDICT installer
 
 set "PY="
 py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 3)" >nul 2>&1
@@ -15,19 +15,19 @@ if not defined PY (
 )
 if not defined PY goto nopython
 
-echo Installing Territory Advisor for %USERNAME%...
+echo Installing EDICT for %USERNAME%...
 echo.
 %PY% -I "%~dp0tools\install.py" app install --start
 if errorlevel 1 goto failed
 echo.
-echo Done. Territory Advisor is running: its icon is by the clock, and the Setup page shows
-echo what works and what is missing. Start it later from the Start menu: Territory Advisor.
+echo Done. EDICT is running: its icon is by the clock, and the Setup page shows
+echo what works and what is missing. Start it later from the Start menu: EDICT.
 echo.
 pause
 exit /b 0
 
 :nopython
-echo Territory Advisor needs Python 3.11 or newer, and none was found.
+echo EDICT needs Python 3.11 or newer, and none was found.
 echo.
 echo  1. Get Python from https://www.python.org/downloads/windows/
 echo  2. In its installer, tick "Add python.exe to PATH".
